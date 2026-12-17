@@ -95,6 +95,16 @@ export function getStatisticsDetail(params) {
   return request.get('/admin/dashboard/statistics/detail', { params })
 }
 
+// 近 N 天平台 GMV & 订单量趋势（管理端看板"运营趋势"数据源）
+export function getSalesTrend(days = 30) {
+  return request.get('/admin/dashboard/sales-trend', { params: { days } })
+}
+
+// 推荐引擎状态 + 推荐效果监控（各推荐位 CTR / 近 14 天趋势 / 算法来源分布）
+export function getRecommendStats() {
+  return request.get('/admin/dashboard/recommend-stats')
+}
+
 export function getLogs(params) {
   return request.get('/admin/system/logs', { params })
 }
@@ -195,6 +205,8 @@ export default {
   updateShopLevel,
   getDashboard,
   getStatisticsDetail,
+  getSalesTrend,
+  getRecommendStats,
   getLogs,
   getDicts,
   createDict,

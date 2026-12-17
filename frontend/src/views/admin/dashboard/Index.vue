@@ -1,77 +1,195 @@
 <template>
   <div class="admin-dashboard">
+    <!-- 1. 核心指标卡 -->
     <div class="stat-row">
-      <el-card class="stat-card"
-        ><div class="stat">
-          <div class="label">GMV</div>
-          <div class="value">{{ dashboard.gmv }}</div>
-        </div></el-card
-      >
-      <el-card class="stat-card"
-        ><div class="stat">
-          <div class="label">订单数</div>
-          <div class="value">{{ dashboard.orderCount }}</div>
-        </div></el-card
-      >
-      <el-card class="stat-card"
-        ><div class="stat">
-          <div class="label">新增用户</div>
-          <div class="value">{{ dashboard.newUserCount }}</div>
-        </div></el-card
-      >
-      <el-card class="stat-card"
-        ><div class="stat">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat">
+          <div class="label">GMV（累计实付）</div>
+          <div class="value money">{{ formatMoney(dashboard.gmv) }}</div>
+        </div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat">
+          <div class="label">今日有效订单</div>
+          <div class="value">{{ formatCount(dashboard.orderCount) }}</div>
+        </div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat">
+          <div class="label">今日新增用户</div>
+          <div class="value">{{ formatCount(dashboard.newUserCount) }}</div>
+        </div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat">
           <div class="label">订单转化率</div>
           <div class="value">{{ formatConversionRate(dashboard.conversionRate) }}</div>
-        </div></el-card
-      >
-      <el-card class="stat-card"
-        ><div class="stat">
-          <div class="label">推荐点击率</div>
+        </div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat">
+          <div class="label">推荐点击率（近 7 天）</div>
           <div class="value">{{ dashboard.recommendCtr }}</div>
-        </div></el-card
-      >
+        </div>
+      </el-card>
     </div>
 
-    <el-row :gutter="20" style="margin-top: 20px">
+    <!-- 2. 推荐引擎状态条 + 一键全量刷新 -->
+    <el-card class="engine-bar" shadow="never">
+      <div class="engine-info">
+        <div class="engine-title">
+          <span class="dot" :class="{ online: Number(engine.totalResults) > 0 }"></span>
+          <span class="name">推荐引擎</span>
+          <el-tag v-if="engine.strategy" size="small" type="primary" effect="plain">{{ engine.strategy }}</el-tag>
+          <el-tag v-if="engine.candidatePool" size="small" type="info" effect="plain">
+            候选池 {{ engine.candidatePool }} 条/用户
+          </el-tag>
+        </div>
+        <div class="engine-metrics">
+          <span>已覆盖用户 <b>{{ formatCount(engine.coveredUsers) }}</b></span>
+          <span>推荐结果总数 <b>{{ formatCount(engine.totalResults) }}</b></span>
+          <span>最近计算时间 <b>{{ engine.lastGenerateTime || '暂无' }}</b></span>
+        </div>
+      </div>
+      <el-button
+        type="primary"
+        :loading="refreshing"
+        :disabled="refreshing"
+        @click="handleRefresh"
+      >
+        {{ refreshing ? '刷新中…' : '立即全量刷新推荐' }}
+      </el-button>
+    </el-card>
+
+    <!-- 3. 近 30 天 GMV & 订单趋势 -->
+    <el-card class="chart-card" shadow="never">
+      <div class="card-head">
+        <h4>近 {{ trendDays }} 天平台 GMV 与订单量趋势</h4>
+        <span class="sub">口径：已支付订单（排除待付款 / 已取消 / 已退款），无订单日期补 0</span>
+      </div>
+      <BaseChart v-if="salesTrend.length" :option="salesTrendOption" height="320px" />
+      <el-empty v-else description="暂无订单数据" :image-size="72" />
+    </el-card>
+
+    <!-- 4. 推荐效果 2×2 网格 -->
+    <el-row :gutter="20">
       <el-col :span="12">
-        <el-card>
-          <h4>转化漏斗</h4>
+        <el-card class="chart-card" shadow="never">
+          <div class="card-head">
+            <h4>各推荐位曝光 / 点击 / CTR</h4>
+            <span class="sub">近 {{ recommendStats.sceneWindowDays || 30 }} 天</span>
+          </div>
+          <BaseChart v-if="sceneCtr.length" :option="sceneCtrOption" height="300px" />
+          <el-empty v-else description="暂无曝光数据" :image-size="72" />
+        </el-card>
+      </el-col>
+      <el-col :span="12">
+        <el-card class="chart-card" shadow="never">
+          <div class="card-head">
+            <h4>近 {{ recommendStats.trendWindowDays || 14 }} 天推荐曝光 / 点击 / CTR 趋势</h4>
+            <span class="sub">按天聚合，无曝光日期补 0</span>
+          </div>
+          <BaseChart v-if="exposureTrend.length" :option="exposureTrendOption" height="300px" />
+          <el-empty v-else description="暂无曝光数据" :image-size="72" />
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <el-row :gutter="20">
+      <el-col :span="12">
+        <el-card class="chart-card" shadow="never">
+          <div class="card-head">
+            <h4>推荐策略来源占比</h4>
+            <span class="sub">按 recommend_result.algorithm_type 统计</span>
+          </div>
+          <BaseChart v-if="hasAlgorithmData" :option="algorithmOption" height="300px" />
+          <el-empty v-else description="暂无推荐结果" :image-size="72" />
+        </el-card>
+      </el-col>
+      <el-col :span="12">
+        <el-card class="chart-card" shadow="never">
+          <div class="card-head">
+            <h4>转化漏斗</h4>
+            <span class="sub">浏览 → 加购 → 下单 → 支付（事件次数）</span>
+          </div>
           <!-- F-1 统一图表封装（按需引入） -->
           <BaseChart v-if="funnelOption.series.length" :option="funnelOption" height="300px" />
         </el-card>
       </el-col>
-      <el-col :span="12">
-        <el-card>
-          <h4>流量指标</h4>
-          <div style="padding: 20px 0">
-            <div class="metric-row">
-              <span class="metric-label">PV（页面浏览量）</span><span class="metric-value">{{ detail.pv }}</span>
-            </div>
-            <div class="metric-row">
-              <span class="metric-label">UV（独立访客）</span><span class="metric-value">{{ detail.uv }}</span>
-            </div>
-            <div class="metric-row">
-              <span class="metric-label">跳出率</span><span class="metric-value">{{ detail.bounceRate }}%</span>
-            </div>
-            <div class="metric-row">
-              <span class="metric-label">平均停留时长</span
-              ><span class="metric-value">{{ detail.avgStayDuration }} 秒</span>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
     </el-row>
+
+    <!-- 5. 流量指标 -->
+    <el-card class="chart-card" shadow="never">
+      <div class="card-head">
+        <h4>流量指标</h4>
+        <span class="sub">近 30 天页面访问日志</span>
+      </div>
+      <div class="metric-grid">
+        <div class="metric-tile">
+          <span class="metric-label">PV（页面浏览量）</span>
+          <span class="metric-value">{{ formatCount(detail.pv) }}</span>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">UV（独立访客）</span>
+          <span class="metric-value">{{ formatCount(detail.uv) }}</span>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">跳出率</span>
+          <span class="metric-value">{{ detail.bounceRate }}%</span>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">平均停留时长</span>
+          <span class="metric-value">{{ detail.avgStayDuration }} 秒</span>
+        </div>
+      </div>
+    </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import BaseChart from '@/components/BaseChart.vue'
 import request from '@/api/admin'
 
 const dashboard = ref({ gmv: '0', orderCount: 0, newUserCount: 0, conversionRate: 0, recommendCtr: '0%' })
 const detail = ref({ pv: 0, uv: 0, bounceRate: 0, avgStayDuration: 0, funnel: {} })
+const salesTrend = ref([])
+const recommendStats = ref({
+  engine: {},
+  sceneCtr: [],
+  exposureTrend: [],
+  algorithmDistribution: [],
+  sceneWindowDays: 30,
+  trendWindowDays: 14
+})
+const trendDays = ref(30)
+const refreshing = ref(false)
+let refreshTimer = null
+
+const engine = computed(() => recommendStats.value.engine || {})
+const sceneCtr = computed(() => recommendStats.value.sceneCtr || [])
+const exposureTrend = computed(() => recommendStats.value.exposureTrend || [])
+const algorithmDistribution = computed(() => recommendStats.value.algorithmDistribution || [])
+const hasAlgorithmData = computed(() =>
+  algorithmDistribution.value.some((item) => Number(item.resultCount) > 0)
+)
+
+// ---------------- 数值格式化 ----------------
+function formatMoney(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return '¥0.00'
+  return `¥${num.toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`
+}
+
+function formatCount(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return '0'
+  return num.toLocaleString('zh-CN')
+}
 
 // 转化率格式化：后端返回小数（如 0.12 → 12.00%），兼容字符串百分比/小数
 function formatConversionRate(rate) {
@@ -82,6 +200,12 @@ function formatConversionRate(rate) {
   return `${(num * 100).toFixed(2)}%`
 }
 
+function toNumber(value) {
+  const num = Number(value)
+  return Number.isFinite(num) ? num : 0
+}
+
+// ---------------- 图表 option ----------------
 // F-1：漏斗图 option（computed 响应 detail 变化）
 const funnelOption = computed(() => {
   const f = detail.value.funnel || {}
@@ -105,6 +229,156 @@ const funnelOption = computed(() => {
   }
 })
 
+// 近 30 天 GMV（柱）+ 订单量（折线）双轴图
+const salesTrendOption = computed(() => {
+  const list = salesTrend.value
+  return {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['GMV（元）', '订单量'], top: 0 },
+    grid: { left: 60, right: 60, top: 40, bottom: 30 },
+    xAxis: {
+      type: 'category',
+      data: list.map((item) => item.date),
+      axisLabel: { formatter: (value) => String(value).slice(5) }
+    },
+    yAxis: [
+      { type: 'value', name: 'GMV(元)' },
+      { type: 'value', name: '订单量', splitLine: { show: false } }
+    ],
+    series: [
+      {
+        name: 'GMV（元）',
+        type: 'bar',
+        barMaxWidth: 22,
+        itemStyle: { color: '#6366f1', borderRadius: [4, 4, 0, 0] },
+        data: list.map((item) => toNumber(item.gmv))
+      },
+      {
+        name: '订单量',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbolSize: 6,
+        itemStyle: { color: '#f59e0b' },
+        data: list.map((item) => toNumber(item.orderCount))
+      }
+    ]
+  }
+})
+
+// 各推荐位曝光 / 点击（柱）+ CTR（折线）对比图
+const sceneCtrOption = computed(() => {
+  const list = sceneCtr.value
+  return {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['曝光数', '点击数', 'CTR(%)'], top: 0 },
+    grid: { left: 55, right: 55, top: 40, bottom: 30 },
+    xAxis: {
+      type: 'category',
+      data: list.map((item) => item.label || item.source),
+      axisLabel: { interval: 0, fontSize: 11 }
+    },
+    yAxis: [
+      { type: 'value', name: '次数' },
+      { type: 'value', name: 'CTR(%)', splitLine: { show: false } }
+    ],
+    series: [
+      {
+        name: '曝光数',
+        type: 'bar',
+        barMaxWidth: 20,
+        itemStyle: { color: '#60a5fa', borderRadius: [4, 4, 0, 0] },
+        data: list.map((item) => toNumber(item.exposures))
+      },
+      {
+        name: '点击数',
+        type: 'bar',
+        barMaxWidth: 20,
+        itemStyle: { color: '#34d399', borderRadius: [4, 4, 0, 0] },
+        data: list.map((item) => toNumber(item.clicks))
+      },
+      {
+        name: 'CTR(%)',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbolSize: 7,
+        itemStyle: { color: '#f97316' },
+        data: list.map((item) => toNumber(item.ctr))
+      }
+    ]
+  }
+})
+
+// 近 14 天曝光 / 点击（柱）+ CTR（折线）趋势图
+const exposureTrendOption = computed(() => {
+  const list = exposureTrend.value
+  return {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['曝光数', '点击数', 'CTR(%)'], top: 0 },
+    grid: { left: 55, right: 55, top: 40, bottom: 30 },
+    xAxis: {
+      type: 'category',
+      data: list.map((item) => item.date),
+      axisLabel: { formatter: (value) => String(value).slice(5) }
+    },
+    yAxis: [
+      { type: 'value', name: '次数' },
+      { type: 'value', name: 'CTR(%)', splitLine: { show: false } }
+    ],
+    series: [
+      {
+        name: '曝光数',
+        type: 'bar',
+        barMaxWidth: 16,
+        itemStyle: { color: '#93c5fd', borderRadius: [3, 3, 0, 0] },
+        data: list.map((item) => toNumber(item.exposures))
+      },
+      {
+        name: '点击数',
+        type: 'bar',
+        barMaxWidth: 16,
+        itemStyle: { color: '#6ee7b7', borderRadius: [3, 3, 0, 0] },
+        data: list.map((item) => toNumber(item.clicks))
+      },
+      {
+        name: 'CTR(%)',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbolSize: 6,
+        itemStyle: { color: '#fb923c' },
+        data: list.map((item) => toNumber(item.ctr))
+      }
+    ]
+  }
+})
+
+// 推荐策略来源占比环形图
+const algorithmOption = computed(() => {
+  const list = algorithmDistribution.value.filter((item) => toNumber(item.resultCount) > 0)
+  return {
+    tooltip: { trigger: 'item', formatter: '{b}<br/>{c} 条（{d}%）' },
+    legend: { bottom: 0, itemWidth: 10, itemHeight: 10 },
+    color: ['#6366f1', '#34d399', '#f59e0b', '#f43f5e'],
+    series: [
+      {
+        type: 'pie',
+        radius: ['42%', '68%'],
+        center: ['50%', '45%'],
+        avoidLabelOverlap: true,
+        itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
+        label: { formatter: '{d}%', fontSize: 12 },
+        data: list.map((item) => ({
+          name: item.label || `策略 ${item.algorithmType}`,
+          value: toNumber(item.resultCount)
+        }))
+      }
+    ]
+  }
+})
+
+// ---------------- 数据加载 ----------------
 async function loadDashboard() {
   try {
     dashboard.value = await request.getDashboard()
@@ -122,13 +396,79 @@ async function loadDetail() {
   }
 }
 
+async function loadSalesTrend() {
+  try {
+    const data = await request.getSalesTrend(trendDays.value)
+    salesTrend.value = Array.isArray(data) ? data : []
+  } catch {
+    salesTrend.value = []
+  }
+}
+
+async function loadRecommendStats() {
+  try {
+    const data = await request.getRecommendStats()
+    recommendStats.value = data || recommendStats.value
+  } catch {
+    recommendStats.value = {
+      engine: {},
+      sceneCtr: [],
+      exposureTrend: [],
+      algorithmDistribution: [],
+      sceneWindowDays: 30,
+      trendWindowDays: 14
+    }
+  }
+}
+
+// 立即全量刷新推荐：二次确认 + loading 防连点，提交后数秒自动回读统计
+async function handleRefresh() {
+  if (refreshing.value) return
+  try {
+    await ElMessageBox.confirm(
+      '将触发全量重算所有用户的推荐结果（覆盖现有推荐缓存），确认继续？',
+      '立即全量刷新推荐',
+      { confirmButtonText: '确认刷新', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return // 用户取消
+  }
+  refreshing.value = true
+  try {
+    await request.recommendRefresh()
+    ElMessage.success('刷新任务已提交后台执行，约 5 秒后自动更新统计')
+    refreshTimer = setTimeout(async () => {
+      await loadRecommendStats()
+      refreshing.value = false
+      refreshTimer = null
+    }, 5000)
+  } catch (error) {
+    refreshing.value = false
+    ElMessage.error(error?.message || '刷新提交失败，请稍后重试')
+  }
+}
+
 onMounted(() => {
   loadDashboard()
   loadDetail()
+  loadSalesTrend()
+  loadRecommendStats()
+})
+
+onBeforeUnmount(() => {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer)
+    refreshTimer = null
+  }
 })
 </script>
 
 <style scoped>
+.admin-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
 .stat-row {
   display: flex;
   gap: 20px;
@@ -138,33 +478,112 @@ onMounted(() => {
 }
 .stat {
   text-align: center;
-  padding: 20px;
+  padding: 12px 8px;
 }
 .stat .label {
-  color: #999;
-  font-size: 14px;
+  color: #909399;
+  font-size: 13px;
 }
 .stat .value {
-  font-size: 28px;
-  font-weight: bold;
+  font-size: 26px;
+  font-weight: 700;
   color: #409eff;
-  margin-top: 10px;
+  margin-top: 8px;
+  white-space: nowrap;
 }
-.metric-row {
+.stat .value.money {
+  color: #f59e0b;
+}
+.engine-bar {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 12px 0;
-  border-bottom: 1px solid #f0f0f0;
+  gap: 16px;
 }
-.metric-row:last-child {
-  border-bottom: none;
+.engine-bar :deep(.el-card__body) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+.engine-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.engine-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.engine-title .name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+}
+.engine-title .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c0c4cc;
+}
+.engine-title .dot.online {
+  background: #67c23a;
+  box-shadow: 0 0 0 3px rgba(103, 194, 58, 0.18);
+}
+.engine-metrics {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #606266;
+}
+.engine-metrics b {
+  color: #303133;
+  font-weight: 600;
+}
+.chart-card :deep(.el-card__body) {
+  padding-top: 12px;
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.card-head h4 {
+  margin: 0;
+  font-size: 15px;
+  color: #303133;
+}
+.card-head .sub {
+  font-size: 12px;
+  color: #909399;
+}
+.metric-grid {
+  display: flex;
+  gap: 16px;
+}
+.metric-tile {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 8px;
+  background: #f7f9fc;
+  border-radius: 8px;
 }
 .metric-label {
-  color: #666;
+  color: #909399;
+  font-size: 13px;
 }
 .metric-value {
-  font-weight: bold;
-  color: #333;
-  font-size: 18px;
+  font-weight: 700;
+  color: #303133;
+  font-size: 20px;
 }
 </style>

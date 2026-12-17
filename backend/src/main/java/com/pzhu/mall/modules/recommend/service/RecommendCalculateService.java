@@ -65,8 +65,8 @@ public class RecommendCalculateService {
     /** 热门商品权重：浏览量（交互次数） */
     private static final double HOT_W2 = 0.3;
 
-    /** 推荐结果条数（放宽到 20，支撑前端"换一批"分批轮换展示） */
-    private static final int RECOMMEND_NUM = 20;
+    /** 推荐结果条数（放宽到 20，支撑前端"换一批"分批轮换展示）；管理端统计接口会引用该值 */
+    public static final int RECOMMEND_NUM = 20;
 
     /** 多样性重排：同一二级分类连续出现的最大条数 */
     private static final int MAX_CONSECUTIVE_SAME_CATEGORY = 2;

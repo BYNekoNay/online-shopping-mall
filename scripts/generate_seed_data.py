@@ -20,6 +20,7 @@
 
 用法：python scripts/generate_seed_data.py
 """
+import math
 import os
 import random
 import re
@@ -802,6 +803,17 @@ def build():
     ]
 
     # ---------------- 曝光 / 点击日志 ----------------
+    # 4 个推荐位与前端 RecommendList.vue 的 SOURCE_MAP 一一对应：
+    #   home-guess 首页猜你喜欢 / product-similar 详情相似商品 /
+    #   home-history 浏览历史推荐 / home-purchase 购买过同类
+    # (source, 流量权重, 点击率)
+    SOURCE_PLAN = [
+        ('home-guess', 0.45, 0.19),
+        ('product-similar', 0.25, 0.27),
+        ('home-history', 0.18, 0.23),
+        ('home-purchase', 0.12, 0.31),
+    ]
+    source_weights = [s[1] for s in SOURCE_PLAN]
     exposure_rows = []
     exp_id = 0
     for _ in range(260):
@@ -810,8 +822,8 @@ def build():
         clusters = cluster_of[uid] or ['digital']
         cname = random.choice(clusters)
         pid = random.choice(sorted(online_by_cluster[cname]))
-        source = random.choice(['home-guess', 'product-similar'])
-        clicked = 1 if random.random() < 0.22 else 0
+        source, _, click_rate = random.choices(SOURCE_PLAN, weights=source_weights)[0]
+        clicked = 1 if random.random() < click_rate else 0
         exposure_rows.append((exp_id, uid, source, pid, clicked,
                               ago(days=random.randint(0, 13), hours=random.randint(0, 23))))
 
@@ -847,38 +859,91 @@ def build():
     for uid, pid, btype, weight, texpr in behaviors:
         interacted.setdefault(uid, set()).add(pid)
 
-    hot_global = sorted([p[0] for p in PRODUCTS if p[8] == 1], key=lambda x: -product_by_id[x][7])
+    hot_global = sorted([p[0] for p in PRODUCTS if p[8] == 1], key=lambda x: (-product_by_id[x][7], x))
+
+    # 与后端 RecommendCalculateService 保持一致的常量（保证导入后首页"换一批"直接可用）
+    RECOMMEND_NUM = 20        # 每用户生成池大小（对齐 RECOMMEND_NUM=20）
+    PAGE_SIZE = 10            # 多样性约束按"页"生效（前端每批展示 10 条）
+    MAX_CONSECUTIVE = 2       # 同二级分类连续出现上限
+    MAX_CATEGORY_SHARE = 0.4  # 单页同二级分类占比上限
+    T_LOW = 5                 # 行为数低于该阈值走冷启动（热门兜底）口径
+
+    def category_of(pid):
+        return product_by_id[pid][2]
+
+    def diversify(candidates, limit):
+        """类目打散重排（与后端 diversifyByCategory 同口径）。
+
+        输入为已按分数降序排列的候选商品 id，输出为满足多样性约束的前 limit 条：
+        每页（PAGE_SIZE 条）内同二级分类连续 <= MAX_CONSECUTIVE 且占比 <= MAX_CATEGORY_SHARE，
+        约束无法满足时按原顺序顺延补位，保证推荐条数不缩水。
+        """
+        remaining = list(candidates)
+        selected = []
+        while len(selected) < limit and remaining:
+            page_limit = min(PAGE_SIZE, limit - len(selected))
+            max_per_category = max(MAX_CONSECUTIVE, int(math.ceil(MAX_CATEGORY_SHARE * page_limit)))
+            page = []
+            category_count = {}
+            while len(page) < page_limit and remaining:
+                pick = -1
+                for i, pid in enumerate(remaining):
+                    cat = category_of(pid)
+                    if category_count.get(cat, 0) >= max_per_category:
+                        continue  # 单页占比已超限
+                    if len(page) >= MAX_CONSECUTIVE and all(
+                            category_of(page[j]) == cat
+                            for j in range(len(page) - MAX_CONSECUTIVE, len(page))):
+                        continue  # 会造成同分类连续超过上限
+                    pick = i
+                    break
+                if pick < 0:
+                    pick = 0  # 当前页无法满足约束 → 按分数顺延补位
+                chosen = remaining.pop(pick)
+                category_count[category_of(chosen)] = category_count.get(category_of(chosen), 0) + 1
+                page.append(chosen)
+            selected.extend(page)
+        return selected
 
     recommend_rows = []
     rec_id = 0
     for uid in consumer_ids:
         seen = interacted.get(uid, set())
         clusters = cluster_of[uid]
-        if not clusters:
-            # 纯新用户：走全局热门兜底
-            cand = [p for p in hot_global if p not in seen][:10]
-            for rank, pid in enumerate(cand):
-                rec_id += 1
-                recommend_rows.append((rec_id, uid, pid, 4, round(0.95 - rank * 0.07, 4), 'NOW()'))
-            continue
+        # 1) 个性化候选：本兴趣簇内未交互商品，按销量降序（销量相同按 id 升序，保证可复现）
         cand = []
         for cname in clusters:
             cand.extend([p for p in online_by_cluster[cname] if p not in seen])
-        if not cand:
+        cand = sorted(set(cand), key=lambda x: (-product_by_id[x][7], x))
+        if not cand and clusters:
             cand = [p for p in online_by_cluster['digital'] if p not in seen]
-        cand = sorted(set(cand), key=lambda x: -product_by_id[x][7])[:10]
+        personalized = set(cand)
+        # 2) 热门补位：候选不足 RECOMMEND_NUM 时用全局热门（未交互、未入选）补齐
+        for pid in hot_global:
+            if len(cand) >= RECOMMEND_NUM:
+                break
+            if pid not in seen and pid not in personalized:
+                cand.append(pid)
         if not cand:
             continue
-        algo = 3 if len(seen) >= 5 else 4
-        for rank, pid in enumerate(cand):
+        cand = cand[:RECOMMEND_NUM]
+        # 3) 分数按候选名次线性递减（0.95 → 0.05），与后端"分数降序 + 重排"的语义一致
+        step = 0.9 / max(len(cand) - 1, 1)
+        score_of = {pid: round(max(0.95 - i * step, 0.05), 4) for i, pid in enumerate(cand)}
+        # 4) 类目打散重排（分数随商品走，重排后不强制单调，贴合后端真实输出）
+        ordered = diversify(cand, RECOMMEND_NUM)
+        # 5) 算法来源：行为数 >= T_LOW 的个性化结果记混合(3)，热门补位与冷启动用户记热门兜底(4)
+        base_algo = 3 if len(seen) >= T_LOW else 4
+        for pid in ordered:
             rec_id += 1
-            score = round(0.95 - rank * 0.07, 4)
-            recommend_rows.append((rec_id, uid, pid, algo, max(score, 0.05), 'NOW()'))
+            algo = base_algo if pid in personalized else 4
+            recommend_rows.append((rec_id, uid, pid, algo, score_of[pid], 'NOW()'))
 
-    # 全局热门兜底（未登录）
-    for rank, pid in enumerate(hot_global[:10]):
+    # 全局热门兜底（未登录），同样预置 RECOMMEND_NUM 条支撑"换一批"
+    hot_step = 0.9 / max(RECOMMEND_NUM - 1, 1)
+    for rank, pid in enumerate(hot_global[:RECOMMEND_NUM]):
         rec_id += 1
-        recommend_rows.append((rec_id, None, pid, 4, round(0.95 - rank * 0.07, 4), 'NOW()'))
+        recommend_rows.append((rec_id, None, pid, 4, round(max(0.95 - rank * hot_step, 0.05), 4), 'NOW()'))
 
     # ---------------- 用户积分（与流水一致） ----------------
     points_sum = {}
@@ -1091,7 +1156,8 @@ def build():
     w('')
 
     # 推荐结果
-    w('-- 22. 预生成推荐结果（3 混合 / 4 热门兜底；user_id 为 NULL 表示未登录全局热门）')
+    w('-- 22. 预生成推荐结果（每用户 20 条候选池 + 类目打散重排，支撑首页"换一批"；'
+      '3 混合 / 4 热门兜底；user_id 为 NULL 表示未登录全局热门）')
     w('INSERT INTO `recommend_result` (`id`, `user_id`, `product_id`, `algorithm_type`, `score`, `generate_time`) VALUES')
     w(',\n'.join('  (%d, %s, %d, %d, %.4f, %s)'
                  % (r[0], 'NULL' if r[1] is None else str(r[1]), r[2], r[3], r[4], r[5])
@@ -1196,6 +1262,18 @@ def build():
           % (len(coupons), len(user_coupons), len(promotions), len(points_goods)))
     print('曝光日志 %d / 搜索 %d / 页面 %d / 操作 %d / 推荐结果 %d'
           % (len(exposure_rows), len(search_rows), len(page_rows), len(op_rows), len(recommend_rows)))
+    rec_per_user = {}
+    for r in recommend_rows:
+        if r[1] is not None:
+            rec_per_user[r[1]] = rec_per_user.get(r[1], 0) + 1
+    print('推荐结果分布：%d 个登录用户（每用户目标 %d 条）+ 未登录全局热门 %d 条'
+          % (len(rec_per_user), RECOMMEND_NUM, len(recommend_rows) - sum(rec_per_user.values())))
+    demo_names = {c[0]: c[1] for c in CONSUMERS if c[4] in ('demo', 'cold', 'new')}
+    print('  演示用户预置条数：' + ' / '.join(
+        '%s=%d' % (name, rec_per_user.get(uid, 0)) for uid, name in sorted(demo_names.items())))
+    short_users = [(uid, cnt) for uid, cnt in rec_per_user.items() if cnt < RECOMMEND_NUM]
+    if short_users:
+        problems.append('推荐结果不足 %d 条的用户：%s' % (RECOMMEND_NUM, short_users))
     print('图片引用 %d 个，缺失 %d 个 %s' % (len(img_refs), len(missing), missing if missing else ''))
     print('表结构静态校验：%d 张表 / %d 条 INSERT，字段全部来自 V1__init_schema.sql'
           % (len(schema), insert_checked))
