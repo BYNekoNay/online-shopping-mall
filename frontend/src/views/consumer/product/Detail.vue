@@ -55,7 +55,7 @@
               <h4>选择规格</h4>
               <div class="sku-options">
                 <el-radio-group v-model="selectedSkuId" @change="onSkuChange">
-                  <el-radio v-for="sku in product.skuList" :key="sku.id" :label="sku.id" border>
+                  <el-radio v-for="sku in product.skuList" :key="sku.id" :value="sku.id" border>
                     {{ sku.specJson }} ¥{{ sku.price }}
                   </el-radio>
                 </el-radio-group>
@@ -177,16 +177,31 @@ const safeDetail = computed(() => {
   })
 })
 
-// D-1 多图轮播：images 逗号分隔 → 数组；空则回退主图；全部经占位图兜底
+// D-1 多图轮播：images 为 JSON 数组字符串（V1 schema: `images` JSON COMMENT '多图URL数组'），
+// 兼容历史"逗号分隔"写法；空则回退主图；全部经占位图兜底。
+// E2E 实测修复：原实现只按逗号切分，JSON 数组字符串会被当成整体路径
+// （src 变成 '["/images/p106.jpg"]' → 404 → el-image 显示 FAILED），商品详情页主图全部破图。
 const galleryImages = computed(() => {
   const raw = product.value.images
   const seed = productId.value || product.value.id || 'default'
   let list = []
-  if (raw) {
-    list = raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
+  if (Array.isArray(raw)) {
+    list = raw.map((s) => String(s || '').trim()).filter(Boolean)
+  } else if (raw) {
+    const trimmed = String(raw).trim()
+    if (trimmed.startsWith('[')) {
+      try {
+        const arr = JSON.parse(trimmed)
+        list = Array.isArray(arr) ? arr.map((s) => String(s || '').trim()).filter(Boolean) : []
+      } catch {
+        list = []
+      }
+    } else {
+      list = trimmed
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    }
   }
   if (list.length === 0 && product.value.mainImage) list = [product.value.mainImage]
   if (list.length === 0) list = ['']

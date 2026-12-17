@@ -459,8 +459,46 @@ class RecommendServiceTest {
 
         assertEquals(1, result.size());
         assertEquals(10L, result.get(0).getProductId());
-        // 回源后写 Redis（opsForZSet().add 被调用）
-        verify(zsetOps, atLeastOnce()).add(eq("mall:recommend:100"), eq("10"), anyDouble());
+        // E2E 修复后：DB 回源结果的 algorithmType 必须原样返回（不再被写死为 3）
+        assertEquals(1, result.get(0).getAlgorithmType());
+        // 回源后写 Redis（member 为 "productId:algorithmType"，保留推荐来源供缓存命中时还原）
+        verify(zsetOps, atLeastOnce()).add(eq("mall:recommend:100"), eq("10:1"), anyDouble());
+    }
+
+    @Test
+    void guessYouLike_dbBackfill_keepsScoreDescOrder() {
+        // E2E 修复回归：DB 回源结果必须按 score 降序输出，
+        // 不能按 selectBatchIds 的返回顺序（主键序）遍历，否则 Top-1 会变成池内最低分商品
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:100"), eq(0L), anyLong()))
+                .thenReturn(Collections.emptySet());
+
+        RecommendResult high = new RecommendResult();
+        high.setProductId(20L);
+        high.setScore(new BigDecimal("0.9"));
+        high.setAlgorithmType(3);
+        RecommendResult low = new RecommendResult();
+        low.setProductId(10L);
+        low.setScore(new BigDecimal("0.2"));
+        low.setAlgorithmType(4);
+        when(recommendResultMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<RecommendResult> p = inv.getArgument(0);
+                    p.setRecords(List.of(high, low)); // DB 已按 score 降序返回
+                    p.setTotal(2);
+                    return p;
+                });
+        // selectBatchIds 按主键序返回（10 在前），与 score 顺序相反
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(10L, "低分商品", 1), product(20L, "高分商品", 1)));
+
+        List<RecommendVO> result = service.guessYouLike(100L, 10);
+
+        assertEquals(2, result.size());
+        assertEquals(20L, result.get(0).getProductId(), "Top-1 必须是最高分商品");
+        assertEquals(10L, result.get(1).getProductId());
+        assertEquals(4, result.get(1).getAlgorithmType(), "热门补位商品的 algorithmType 不能被覆盖");
     }
 
     @Test

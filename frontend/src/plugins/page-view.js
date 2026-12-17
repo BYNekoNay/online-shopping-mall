@@ -37,10 +37,15 @@ function reportPageEnter(to, requestFn) {
     referrerPage: sessionStorage.getItem('last_page_path') || ''
   })
     .then((id) => {
-      // 存储当前页面信息，供 leave 使用
-      sessionStorage.setItem('current_page_view_id', String(id))
+      // E2E 实测修复：匿名用户后端不落库（recordPageEnter 返回 null），
+      // 不能再把 String(null)='null' 写进 sessionStorage，
+      // 否则离开时会请求 PUT /api/behavior/page-view/null/leave → 后端 Long 转换失败 400（控制台报错）
+      sessionStorage.removeItem('current_page_view_id')
       sessionStorage.setItem('current_page_path', to.fullPath)
       sessionStorage.setItem('current_page_enter_time', enterTime)
+      if (id !== null && id !== undefined && id !== '') {
+        sessionStorage.setItem('current_page_view_id', String(id))
+      }
     })
     .catch(() => {
       // 进入上报失败不影响业务，静默忽略
@@ -52,7 +57,8 @@ function reportPageLeave(_requestFn) {
   // 雪花 ID 修复：current_page_view_id 为后端返回的 19 位 Long，必须保持字符串
   // 直接放入 URL；Number() 会丢精度导致 leave 接口 404。
   const id = sessionStorage.getItem('current_page_view_id')
-  if (!id) return
+  // 兜底：历史版本可能写入过 'null' / 'undefined' 字符串，同样不能发请求
+  if (!id || id === 'null' || id === 'undefined') return
 
   const enterStr = sessionStorage.getItem('current_page_enter_time')
   let stayDuration = null

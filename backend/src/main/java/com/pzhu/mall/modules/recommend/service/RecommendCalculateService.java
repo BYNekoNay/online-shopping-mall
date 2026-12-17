@@ -108,18 +108,23 @@ public class RecommendCalculateService {
         // 1. 分页加载全量行为数据（避免 OOM）
         List<UserBehavior> allBehaviors = new ArrayList<>();
         int pageNum = 1;
-        int pageSize = 1000;
+        int effectivePageSize = 1000;
         List<UserBehavior> pageData;
         long maxRows = 500_000L; // R3: 50万条以上记录日志告警
         do {
-            Page<UserBehavior> page = new Page<>(pageNum++, pageSize);
+            Page<UserBehavior> page = new Page<>(pageNum++, effectivePageSize);
             pageData = userBehaviorMapper.selectPage(page,
                     new LambdaQueryWrapper<UserBehavior>()
                             .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
                             .orderByAsc(UserBehavior::getUserId)
             ).getRecords();
             allBehaviors.addAll(pageData);
-        } while (pageData.size() == pageSize);
+            // E2E 实测修复：MyBatis-Plus 分页插件会把超大 pageSize 截断为 maxLimit（MyBatisPlusConfig=100），
+            // 若仍用"请求的 pageSize"判断是否还有下一页，第一页取回 100 条 ≠ 1000 会被误判为最后一页，
+            // 导致全量计算只覆盖前 100 条行为对应的极少数用户（实测 908 条行为仅算到 4 个用户、
+            // 推荐结果由 720 条骤降为 54 条）。改用实际生效的 page.getSize() 判断。
+            effectivePageSize = (int) page.getSize();
+        } while (!pageData.isEmpty() && pageData.size() >= effectivePageSize);
         log.info("[推荐-全量计算] 加载行为数据 {} 条（分页加载）", allBehaviors.size());
         if (allBehaviors.size() > maxRows) {
             log.warn("[推荐-全量计算] 行为数据量 {} 超过阈值 {}，可能导致 OOM 或长时间计算", allBehaviors.size(), maxRows);

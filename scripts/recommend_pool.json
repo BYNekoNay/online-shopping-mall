@@ -1,0 +1,2793 @@
+{
+ "_comment": "由 scripts/dump_recommend_pool.py 从后端算法真实输出导出（顺序=类目打散重排后的展示顺序）",
+ "pool": {
+  "2": [
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 129,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   }
+  ],
+  "3": [
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   }
+  ],
+  "4": [
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 126,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   }
+  ],
+  "5": [
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   }
+  ],
+  "6": [
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 129,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   }
+  ],
+  "7": [
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   }
+  ],
+  "8": [
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 129,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   }
+  ],
+  "9": [
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   }
+  ],
+  "10": [
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 129,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   },
+   {
+    "productId": 126,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   }
+  ],
+  "11": [
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   }
+  ],
+  "12": [
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   }
+  ],
+  "13": [
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   }
+  ],
+  "14": [
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   }
+  ],
+  "15": [
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   }
+  ],
+  "16": [
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   }
+  ],
+  "17": [
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   }
+  ],
+  "18": [
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   }
+  ],
+  "19": [
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   }
+  ],
+  "20": [
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   }
+  ],
+  "21": [
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 4
+   },
+   {
+    "productId": 123,
+    "algorithmType": 4
+   },
+   {
+    "productId": 147,
+    "algorithmType": 4
+   },
+   {
+    "productId": 121,
+    "algorithmType": 4
+   },
+   {
+    "productId": 128,
+    "algorithmType": 4
+   },
+   {
+    "productId": 153,
+    "algorithmType": 4
+   },
+   {
+    "productId": 126,
+    "algorithmType": 4
+   },
+   {
+    "productId": 107,
+    "algorithmType": 4
+   },
+   {
+    "productId": 139,
+    "algorithmType": 4
+   }
+  ],
+  "23": [
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 126,
+    "algorithmType": 3
+   },
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   }
+  ],
+  "24": [
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   }
+  ],
+  "25": [
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   }
+  ],
+  "26": [
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 126,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 129,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   }
+  ],
+  "27": [
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   }
+  ],
+  "28": [
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   }
+  ],
+  "29": [
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   }
+  ],
+  "30": [
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   }
+  ],
+  "31": [
+   {
+    "productId": 127,
+    "algorithmType": 3
+   },
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 126,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   }
+  ],
+  "32": [
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 107,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 116,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   }
+  ],
+  "33": [
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 120,
+    "algorithmType": 3
+   },
+   {
+    "productId": 135,
+    "algorithmType": 3
+   },
+   {
+    "productId": 106,
+    "algorithmType": 3
+   },
+   {
+    "productId": 133,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 118,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 143,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   }
+  ],
+  "34": [
+   {
+    "productId": 102,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 105,
+    "algorithmType": 3
+   },
+   {
+    "productId": 104,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 134,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 142,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 122,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 117,
+    "algorithmType": 3
+   },
+   {
+    "productId": 128,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 121,
+    "algorithmType": 3
+   },
+   {
+    "productId": 130,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   }
+  ],
+  "35": [
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 112,
+    "algorithmType": 3
+   },
+   {
+    "productId": 119,
+    "algorithmType": 3
+   },
+   {
+    "productId": 108,
+    "algorithmType": 3
+   },
+   {
+    "productId": 110,
+    "algorithmType": 3
+   },
+   {
+    "productId": 154,
+    "algorithmType": 3
+   },
+   {
+    "productId": 145,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 153,
+    "algorithmType": 3
+   },
+   {
+    "productId": 136,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 100,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 113,
+    "algorithmType": 3
+   },
+   {
+    "productId": 147,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 101,
+    "algorithmType": 3
+   }
+  ],
+  "36": [
+   {
+    "productId": 131,
+    "algorithmType": 3
+   },
+   {
+    "productId": 123,
+    "algorithmType": 3
+   },
+   {
+    "productId": 129,
+    "algorithmType": 3
+   },
+   {
+    "productId": 125,
+    "algorithmType": 3
+   },
+   {
+    "productId": 126,
+    "algorithmType": 3
+   },
+   {
+    "productId": 115,
+    "algorithmType": 3
+   },
+   {
+    "productId": 155,
+    "algorithmType": 3
+   },
+   {
+    "productId": 111,
+    "algorithmType": 3
+   },
+   {
+    "productId": 139,
+    "algorithmType": 3
+   },
+   {
+    "productId": 152,
+    "algorithmType": 3
+   },
+   {
+    "productId": 148,
+    "algorithmType": 3
+   },
+   {
+    "productId": 140,
+    "algorithmType": 3
+   },
+   {
+    "productId": 150,
+    "algorithmType": 3
+   },
+   {
+    "productId": 109,
+    "algorithmType": 3
+   },
+   {
+    "productId": 103,
+    "algorithmType": 3
+   },
+   {
+    "productId": 141,
+    "algorithmType": 3
+   },
+   {
+    "productId": 146,
+    "algorithmType": 3
+   },
+   {
+    "productId": 149,
+    "algorithmType": 3
+   },
+   {
+    "productId": 151,
+    "algorithmType": 3
+   },
+   {
+    "productId": 137,
+    "algorithmType": 3
+   }
+  ]
+ }
+}

@@ -81,6 +81,9 @@ public class BehaviorController {
         if (dto == null || dto.getSource() == null || dto.getProductIds() == null || dto.getProductIds().isEmpty()) {
             return Result.success();
         }
+        // E2E 实测修复：曝光埋点必须回填登录用户（与 recommend-click 的 M-11 修复同口径），
+        // 否则 recommend_exposure_log.user_id 落库为 NULL，管理端按用户归因/去重失效
+        dto.setUserId(userId);
         behaviorService.recordRecommendExposure(dto);
         return Result.success();
     }

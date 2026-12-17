@@ -20,6 +20,7 @@
 
 用法：python scripts/generate_seed_data.py
 """
+import json
 import math
 import os
 import random
@@ -907,9 +908,45 @@ def build():
 
     recommend_rows = []
     rec_id = 0
+    # 商品 -> 兴趣簇（用于按"行为亲和度"补位，避免所有用户补位商品完全雷同）
+    cluster_of_product = {}
+    for cname, pids in online_by_cluster.items():
+        for pid in pids:
+            cluster_of_product[pid] = cname
+
+    # 0) 优先使用"后端算法真实输出"的推荐池（scripts/recommend_pool.json，由 dump_recommend_pool.py 导出）：
+    #    导入种子后首页"猜你喜欢"直接就是算法结果，无需先手动点"立即全量刷新推荐"；
+    #    文件缺失 / 商品或用户对不上时，自动回退到下方的离线模拟逻辑。
+    algo_pool = {}
+    pool_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recommend_pool.json')
+    if os.path.exists(pool_file):
+        try:
+            with open(pool_file, encoding='utf-8') as f:
+                raw_pool = json.load(f).get('pool', {})
+            online_ids = {p[0] for p in PRODUCTS if p[8] == 1}
+            for uid_str, items in raw_pool.items():
+                uid = int(uid_str)
+                valid = [it for it in items if it.get('productId') in online_ids]
+                if uid in consumer_ids and len(valid) >= RECOMMEND_NUM:
+                    algo_pool[uid] = valid[:RECOMMEND_NUM]
+        except Exception as exc:  # 池文件损坏时不阻塞种子生成
+            print('读取 recommend_pool.json 失败，回退离线模拟：%s' % exc)
+            algo_pool = {}
+
     for uid in consumer_ids:
         seen = interacted.get(uid, set())
         clusters = cluster_of[uid]
+        if uid in algo_pool:
+            # 算法真实输出：商品与顺序（=类目打散重排后的展示顺序）来自后端；
+            # score 沿用本种子既有口径"推荐池内名次分"（0.95 → 0.05），
+            # 保证接口按 score 降序返回时即为重排后的多样性顺序（算法真实分数见刷新后的 recommend_result）
+            items = algo_pool[uid]
+            step = 0.9 / max(len(items) - 1, 1)
+            for rank, it in enumerate(items):
+                rec_id += 1
+                recommend_rows.append((rec_id, uid, it['productId'], it['algorithmType'],
+                                       round(max(0.95 - rank * step, 0.05), 4), 'NOW()'))
+            continue
         # 1) 个性化候选：本兴趣簇内未交互商品，按销量降序（销量相同按 id 升序，保证可复现）
         cand = []
         for cname in clusters:
@@ -918,21 +955,36 @@ def build():
         if not cand and clusters:
             cand = [p for p in online_by_cluster['digital'] if p not in seen]
         personalized = set(cand)
-        # 2) 热门补位：候选不足 RECOMMEND_NUM 时用全局热门（未交互、未入选）补齐
-        for pid in hot_global:
+        # 2) 亲和度补位：按用户历史行为在各兴趣簇的分布（跨簇浏览/收藏为弱信号）排序，
+        #    优先补位"用户有过行为"的关联簇商品，最后才用全局热门兜底。
+        #    E2E 实测修复：原实现直接用全局热门补位，导致不同账号 20 条池交集高达 15/20，
+        #    首页"猜你喜欢"看起来千人一面；亲和度补位后各账号补位商品明显不同。
+        affinity = {}
+        for pid in seen:
+            cname = cluster_of_product.get(pid)
+            if cname:
+                affinity[cname] = affinity.get(cname, 0) + 1
+        related = [c for c in sorted(affinity, key=lambda c: (-affinity[c], c)) if c not in clusters]
+        pad_pool = []
+        for cname in related:
+            pad_pool.extend(sorted([p for p in online_by_cluster[cname] if p not in seen],
+                                   key=lambda x: (-product_by_id[x][7], x)))
+        pad_pool.extend([p for p in hot_global if p not in seen and p not in personalized])
+        for pid in pad_pool:
             if len(cand) >= RECOMMEND_NUM:
                 break
-            if pid not in seen and pid not in personalized:
+            if pid not in cand:
                 cand.append(pid)
         if not cand:
             continue
         cand = cand[:RECOMMEND_NUM]
-        # 3) 分数按候选名次线性递减（0.95 → 0.05），与后端"分数降序 + 重排"的语义一致
-        step = 0.9 / max(len(cand) - 1, 1)
-        score_of = {pid: round(max(0.95 - i * step, 0.05), 4) for i, pid in enumerate(cand)}
-        # 4) 类目打散重排（分数随商品走，重排后不强制单调，贴合后端真实输出）
+        # 3) 类目打散重排
         ordered = diversify(cand, RECOMMEND_NUM)
-        # 5) 算法来源：行为数 >= T_LOW 的个性化结果记混合(3)，热门补位与冷启动用户记热门兜底(4)
+        # 4) 分数按"重排后"名次线性递减（0.95 → 0.05），
+        #    保证接口按 score 降序返回时即为打散后的展示顺序（多样性约束真正生效）
+        step = 0.9 / max(len(ordered) - 1, 1)
+        score_of = {pid: round(max(0.95 - i * step, 0.05), 4) for i, pid in enumerate(ordered)}
+        # 5) 算法来源：行为数 >= T_LOW 的个性化结果记混合(3)，热门/亲和补位与冷启动用户记热门兜底(4)
         base_algo = 3 if len(seen) >= T_LOW else 4
         for pid in ordered:
             rec_id += 1
@@ -1158,6 +1210,10 @@ def build():
     # 推荐结果
     w('-- 22. 预生成推荐结果（每用户 20 条候选池 + 类目打散重排，支撑首页"换一批"；'
       '3 混合 / 4 热门兜底；user_id 为 NULL 表示未登录全局热门）')
+    w('--     商品与顺序来自后端算法真实输出（scripts/recommend_pool.json，'
+      '由 scripts/dump_recommend_pool.py 在全量刷新后导出）；')
+    w('--     score 为推荐池内名次分（0.95 → 0.05），保证接口按 score 降序返回时即为重排后的多样性顺序；')
+    w('--     无行为的冷启动用户（如 user_new）与未登录全局热门由本脚本离线模拟补齐')
     w('INSERT INTO `recommend_result` (`id`, `user_id`, `product_id`, `algorithm_type`, `score`, `generate_time`) VALUES')
     w(',\n'.join('  (%d, %s, %d, %d, %.4f, %s)'
                  % (r[0], 'NULL' if r[1] is None else str(r[1]), r[2], r[3], r[4], r[5])

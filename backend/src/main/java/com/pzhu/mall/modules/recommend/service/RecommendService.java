@@ -318,11 +318,23 @@ public class RecommendService {
         }
         List<Long> productIds = new ArrayList<>();
         Map<Long, Double> scoreMap = new HashMap<>();
+        Map<Long, Integer> algoMap = new HashMap<>();
         for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
             try {
-                Long pid = Long.parseLong(t.getValue());
+                // member 格式："productId:algorithmType"（兼容旧格式纯 productId）
+                String member = t.getValue();
+                Long pid;
+                int algoType = 3;
+                int sep = member.indexOf(':');
+                if (sep > 0) {
+                    pid = Long.parseLong(member.substring(0, sep));
+                    algoType = Integer.parseInt(member.substring(sep + 1));
+                } else {
+                    pid = Long.parseLong(member);
+                }
                 productIds.add(pid);
                 scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
+                algoMap.put(pid, algoType);
             } catch (NumberFormatException e) {
                 log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, t.getValue());
             }
@@ -336,7 +348,8 @@ public class RecommendService {
         for (Long pid : productIds) {
             Product p = productMap.get(pid);
             if (p != null && Integer.valueOf(1).equals(p.getStatus())) {
-                vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 3));
+                // E2E 实测修复：algorithmType 从缓存 member 还原，避免缓存命中后推荐理由角标全部退化为"为你智能精选"
+                vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), algoMap.getOrDefault(pid, 3)));
             }
         }
         return vos;
@@ -406,10 +419,13 @@ public class RecommendService {
         String key = RECOMMEND_ZSET_KEY_PREFIX + userId;
         // 先清空旧数据
         stringRedisTemplate.delete(key);
-        // 写入 Sorted Set（score 为推荐分数）
+        // 写入 Sorted Set（score 为推荐分数，member 为 "productId:algorithmType"）
         for (RecommendResult r : results) {
             if (r.getScore() != null) {
-                stringRedisTemplate.opsForZSet().add(key, String.valueOf(r.getProductId()), r.getScore().doubleValue());
+                int algoType = r.getAlgorithmType() != null ? r.getAlgorithmType() : 3;
+                // E2E 实测修复：member 追加 algorithmType，避免缓存命中时丢失推荐来源
+                stringRedisTemplate.opsForZSet().add(key,
+                        r.getProductId() + ":" + algoType, r.getScore().doubleValue());
             }
         }
         // 设置过期时间（24 小时，与定时任务周期匹配）
@@ -494,16 +510,22 @@ public class RecommendService {
      * 将 Product 列表与 RecommendResult 的 score/algorithmType 映射为 RecommendVO。
      */
     private List<RecommendVO> toRecommendVOList(List<Product> products, List<RecommendResult> results) {
-        Map<Long, RecommendResult> scoreMap = results.stream()
-                .collect(Collectors.toMap(RecommendResult::getProductId, r -> r));
-        return products.stream()
-                .map(p -> {
-                    RecommendResult r = scoreMap.get(p.getId());
-                    double score = r != null && r.getScore() != null ? r.getScore().doubleValue() : 0.0;
-                    int algoType = r != null && r.getAlgorithmType() != null ? r.getAlgorithmType() : 3;
-                    return RecommendVO.from(p, score, algoType);
-                })
-                .collect(Collectors.toList());
+        Map<Long, Product> productMap = products.stream()
+                .collect(Collectors.toMap(Product::getId, p -> p));
+        // E2E 实测修复：必须按 results（已按 score 降序）输出，
+        // 不能按 selectBatchIds 的返回顺序（主键序）遍历，否则推荐列表顺序错乱
+        // （实测 Top-1 变成池内最低分商品），前端"换一批"分页也会拿到错序结果。
+        List<RecommendVO> vos = new ArrayList<>();
+        for (RecommendResult r : results) {
+            Product p = productMap.get(r.getProductId());
+            if (p == null) {
+                continue;
+            }
+            double score = r.getScore() != null ? r.getScore().doubleValue() : 0.0;
+            int algoType = r.getAlgorithmType() != null ? r.getAlgorithmType() : 3;
+            vos.add(RecommendVO.from(p, score, algoType));
+        }
+        return vos;
     }
 
     /**
