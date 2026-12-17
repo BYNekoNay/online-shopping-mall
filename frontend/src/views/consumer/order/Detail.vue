@@ -56,6 +56,22 @@
           <el-table-column label="小计" width="120">
             <template #default="{ row }">¥{{ (row.price * row.quantity).toFixed(2) }}</template>
           </el-table-column>
+          <!-- 评价入口：仅已收货(3)/已完成(4) 订单的非赠品行可评价；已评价的展示状态不重复提交 -->
+          <el-table-column label="评价" width="140" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="reviewedMap[row.id]" type="success" size="small" effect="light">已评价</el-tag>
+              <el-button
+                v-else-if="canReview && !row.isGift"
+                type="primary"
+                link
+                size="small"
+                @click="openReviewDialog(row)"
+              >
+                评价商品
+              </el-button>
+              <span v-else class="review-hint">{{ row.isGift ? '赠品不可评价' : '—' }}</span>
+            </template>
+          </el-table-column>
         </el-table>
       </el-card>
 
@@ -97,6 +113,39 @@
           <pre v-else style="white-space: pre-wrap; font-size: 13px; max-height: 400px; overflow-y: auto">{{
             logisticsInfo
           }}</pre>
+        </el-dialog>
+
+        <!-- 评价商品 Dialog（已收货3 / 已完成4 的订单项可评价，后端同一订单项仅可评价一次） -->
+        <el-dialog v-model="reviewDialogVisible" title="评价商品" width="480px">
+          <div v-if="reviewForm.productName" class="review-product">
+            {{ reviewForm.productName }}
+          </div>
+          <el-form :model="reviewForm" label-width="80px">
+            <el-form-item label="评分" required>
+              <el-rate
+                v-model="reviewForm.rating"
+                :max="5"
+                show-text
+                :texts="['很差', '较差', '一般', '较好', '很好']"
+              />
+            </el-form-item>
+            <el-form-item label="评价内容">
+              <el-input
+                v-model="reviewForm.content"
+                type="textarea"
+                :rows="4"
+                maxlength="500"
+                show-word-limit
+                placeholder="说说你的使用感受，帮助其他买家做决定"
+              />
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button :disabled="reviewSubmitting" @click="reviewDialogVisible = false">取消</el-button>
+            <el-button type="primary" :loading="reviewSubmitting" :disabled="reviewSubmitting" @click="submitReview">
+              提交评价
+            </el-button>
+          </template>
         </el-dialog>
 
         <!-- 退款申请 Dialog（R-1：待发货1/已发货2/已收货3/已完成4 可申请） -->
@@ -148,10 +197,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/order'
+import { getProductReviews } from '@/api/product'
 import { queryLogistics } from '@/api/logistics'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
 
@@ -187,6 +237,7 @@ async function loadOrder() {
   try {
     const data = await request.getOrderDetail(route.params.id)
     order.value = data
+    await loadReviewedState()
   } catch {
     ElMessage.error('加载订单失败')
   }
@@ -238,6 +289,81 @@ async function confirmOrder() {
     // ignore
   }
 }
+// ==================== 评价商品（已收货3 / 已完成4） ====================
+const reviewDialogVisible = ref(false)
+const reviewSubmitting = ref(false)
+const reviewForm = ref({ orderItemId: null, productName: '', rating: 5, content: '' })
+/** 已评价的订单项：{ [orderItemId]: true }（雪花 ID 以字符串为键） */
+const reviewedMap = ref({})
+
+/** 后端口径：仅"已收货"(3) / "已完成"(4) 的订单允许评价（ReviewService.submit 同样校验） */
+const canReview = computed(() => [3, 4].includes(order.value.status))
+
+function openReviewDialog(item) {
+  if (reviewedMap.value[item.id]) {
+    ElMessage.info('该商品已评价')
+    return
+  }
+  reviewForm.value = { orderItemId: item.id, productName: item.productName, rating: 5, content: '' }
+  reviewDialogVisible.value = true
+}
+
+/**
+ * 探测订单项是否已评价。
+ * 订单明细接口未返回"已评价"标识，故拉取各商品评价列表（ReviewVO 含 orderItemId）做匹配；
+ * 查询失败静默降级——提交时后端仍有"该订单项已评价"幂等兜底（review 表 order_item_id 唯一）。
+ */
+async function loadReviewedState() {
+  const items = (order.value.items || []).filter((i) => !i.isGift)
+  if (!items.length) {
+    reviewedMap.value = {}
+    return
+  }
+  const map = {}
+  await Promise.all(
+    items.map(async (item) => {
+      try {
+        const res = await getProductReviews(item.productId, { pageNum: 1, pageSize: 100 })
+        const records = res?.records || []
+        if (records.some((r) => String(r.orderItemId) === String(item.id))) {
+          map[item.id] = true
+        }
+      } catch {
+        // 忽略：不影响评价入口展示，提交时后端幂等兜底
+      }
+    })
+  )
+  reviewedMap.value = map
+}
+
+async function submitReview() {
+  if (reviewSubmitting.value) return // 防连点
+  const orderItemId = reviewForm.value.orderItemId
+  if (!orderItemId) return
+  const rating = Number(reviewForm.value.rating)
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    ElMessage.warning('请先选择 1~5 星评分')
+    return
+  }
+  reviewSubmitting.value = true
+  try {
+    await request.reviewOrder(orderItemId, { rating, content: (reviewForm.value.content || '').trim() })
+    reviewedMap.value = { ...reviewedMap.value, [orderItemId]: true }
+    reviewDialogVisible.value = false
+    ElMessage.success('评价成功，感谢你的反馈')
+    await loadOrder() // 刷新当前订单与已评价状态
+  } catch (err) {
+    const msg = String(err?.message || '')
+    if (msg.includes('已评价')) {
+      // 后端幂等兜底：标记为已评价并关闭弹窗，避免重复提交（错误提示已由响应拦截器统一 toast）
+      reviewedMap.value = { ...reviewedMap.value, [orderItemId]: true }
+      reviewDialogVisible.value = false
+    }
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
+
 // ==================== R-1 申请退款（已收货3/已完成4） ====================
 const refundDialogVisible = ref(false)
 const refundSubmitting = ref(false)
@@ -396,6 +522,19 @@ async function showLogistics() {
   flex-shrink: 0;
 }
 .cell-name {
+  font-size: 14px;
+  color: #0f172a;
+}
+.review-hint {
+  color: #cbd5e1;
+  font-size: 12px;
+}
+.review-product {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #eef0f4;
+  border-radius: 10px;
   font-size: 14px;
   color: #0f172a;
 }

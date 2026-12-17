@@ -51,6 +51,14 @@
             <el-button v-if="order.status >= 1 && order.status <= 4" type="warning" plain @click="openRefundDialog(order)"
               >申请退款</el-button
             >
+            <!-- 评价入口：已收货(3)/已完成(4) 的订单可对商品逐项评价（逐项入口与"已评价"状态在订单详情页） -->
+            <el-button
+              v-if="order.status === 3 || order.status === 4"
+              type="primary"
+              plain
+              @click="$router.push(`/orders/${order.orderId}`)"
+              >去评价</el-button
+            >
             <el-button @click="$router.push(`/orders/${order.orderId}`)">查看详情</el-button>
             <!-- B-1：删除订单（仅已取消5/已退款7 显示） -->
             <el-button

@@ -17,8 +17,8 @@ export function getCategories() {
   return request.get('/products/categories/tree')
 }
 
-export function getProductReviews(id) {
-  return request.get(`/products/${id}/reviews`)
+export function getProductReviews(id, params) {
+  return request.get(`/products/${id}/reviews`, { params })
 }
 
 /** 获取商品评分概况 */
