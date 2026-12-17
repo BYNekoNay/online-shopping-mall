@@ -1,5 +1,28 @@
 <template>
-  <div class="recommend-list">
+  <div class="recommend-list" ref="rootRef">
+    <!-- 换一批工具条（候选池 > 单页条数时才出现） -->
+    <div v-if="!loading && canRotate" class="recommend-toolbar">
+      <span class="batch-indicator">{{ batchIndex + 1 }} / {{ batchCount }}</span>
+      <button type="button" class="refresh-btn" :class="{ rotating }" @click="nextBatch">
+        <svg
+          class="refresh-icon"
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <path d="M21 3v6h-6" />
+        </svg>
+        换一批
+      </button>
+    </div>
+
     <!-- 加载骨架屏 -->
     <div v-if="loading" class="product-grid">
       <div v-for="n in 8" :key="n" class="skeleton-card">
@@ -9,7 +32,7 @@
       </div>
     </div>
 
-    <!-- 推荐商品卡片（现代电商风：评分/销量/促销角标/加购按钮） -->
+    <!-- 推荐商品卡片（现代电商风：评分/销量/促销角标/推荐理由/加购按钮） -->
     <el-row v-else :gutter="20">
       <el-col
         :xs="12"
@@ -31,6 +54,16 @@
               @error="handleImgError"
             />
             <span v-if="tagOf(item)" class="card-tag">{{ tagOf(item) }}</span>
+            <!-- 可解释推荐：推荐来源角标（algorithmType / reason），tooltip 展示匹配度 -->
+            <span
+              v-if="reasonOf(item)"
+              class="reason-badge"
+              :class="reasonClass(item)"
+              :title="reasonTitle(item)"
+            >
+              {{ reasonOf(item) }}
+              <em v-if="matchText(item)" class="reason-match">{{ matchText(item) }}</em>
+            </span>
             <button type="button" class="card-add-btn" title="加入购物车" @click.stop="handleAddToCart(item)">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="9" cy="21" r="1.4" />
@@ -63,7 +96,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   getRecommendations,
@@ -80,9 +113,28 @@ const props = defineProps({
 })
 
 const router = useRouter()
-const list = ref([])
+
+/** 候选池大小（一次请求拿够，支撑"换一批"轮换；后端 num 上限 50） */
+const POOL_SIZE = 20
+/** 每批展示条数（与后端多样性重排的"页"大小一致，保证每批都满足类目打散约束） */
+const PAGE_SIZE = 10
+/** 推荐位进入视口比例达到该值才上报曝光 */
+const EXPOSURE_RATIO = 0.3
+
+const rootRef = ref(null)
+const pool = ref([])
+const batchIndex = ref(0)
 const exposed = ref(false)
 const loading = ref(true)
+const rotating = ref(false)
+
+/** 当前批次展示列表 */
+const list = computed(() => {
+  const start = batchIndex.value * PAGE_SIZE
+  return pool.value.slice(start, start + PAGE_SIZE)
+})
+const batchCount = computed(() => Math.max(1, Math.ceil(pool.value.length / PAGE_SIZE)))
+const canRotate = computed(() => pool.value.length > PAGE_SIZE)
 
 // A-1/D-5 扩展：source 语义映射（guess=首页猜你喜欢 / similar=商品详情相似 / history=浏览历史推荐 / purchase=购买推荐）
 const SOURCE_MAP = {
@@ -92,6 +144,14 @@ const SOURCE_MAP = {
   purchase: 'home-purchase'
 }
 const source = () => SOURCE_MAP[props.mode] || 'home-guess'
+
+/** 可解释推荐：算法类型 → 推荐理由文案（后端已返回 reason 时优先用后端文案） */
+const REASON_MAP = {
+  1: '相似口味都在买',
+  2: '与你看过的很相似',
+  3: '为你智能精选',
+  4: '人气热销精选'
+}
 
 /** FRONT-01 修复：埋点仅登录用户生效——无 token 直接跳过，避免匿名用户触发
  *  未登录接口 10002 被请求拦截器强制跳转登录页（阻断匿名浏览）。
@@ -106,12 +166,54 @@ function hasToken() {
   return !!localStorage.getItem('token')
 }
 
-/** 上报推荐位曝光（仅一次，仅登录用户）。 */
+/** 上报推荐位曝光（每批仅一次，仅登录用户）。 */
 function reportExposure() {
   if (exposed.value || !hasToken() || !list.value || list.value.length === 0) return
   exposed.value = true
   const productIds = list.value.map((i) => i.productId)
   recommendExposure({ source: source(), productIds }).catch(() => {})
+}
+
+/** IntersectionObserver：推荐区域进入视口比例 ≥30% 才上报曝光（真实可见才算曝光）。 */
+let observer = null
+
+function observeExposure() {
+  // 环境不支持 IntersectionObserver（如旧浏览器 / 单测环境）→ 兜底为加载后立即上报
+  if (typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function') {
+    reportExposure()
+    return
+  }
+  if (!observer) {
+    observer = new window.IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= EXPOSURE_RATIO) {
+            reportExposure()
+          }
+        }
+      },
+      { threshold: [EXPOSURE_RATIO] }
+    )
+  }
+  const el = rootRef.value
+  if (!el) {
+    reportExposure()
+    return
+  }
+  observer.unobserve(el) // 先解除再观察，确保换批/重新加载后能重新触发一次回调
+  observer.observe(el)
+}
+
+/** 换一批：轮换展示候选池中的下一批，并重新触发该批曝光埋点。 */
+function nextBatch() {
+  if (!canRotate.value) return
+  rotating.value = true
+  batchIndex.value = (batchIndex.value + 1) % batchCount.value
+  exposed.value = false
+  nextTick(() => observeExposure())
+  setTimeout(() => {
+    rotating.value = false
+  }, 450)
 }
 
 /** 上报推荐位点击（记为浏览行为，仅登录用户）。 */
@@ -120,7 +222,7 @@ async function handleClick(item, index) {
     recommendClick({
       source: source(),
       productId: item.productId,
-      position: index + 1 // 1-based
+      position: index + 1 // 1-based（当前批次内位置）
     }).catch(() => {})
   }
 
@@ -168,6 +270,32 @@ function salesOf(item) {
   return Number.isFinite(raw) && raw > 0 ? raw : 0
 }
 
+/** 推荐理由文案：优先后端 reason，其次按 algorithmType 映射。 */
+function reasonOf(item) {
+  if (item?.reason) return String(item.reason)
+  const type = Number(item?.algorithmType)
+  return REASON_MAP[type] || ''
+}
+
+function reasonClass(item) {
+  const type = Number(item?.algorithmType)
+  return `algo-${Number.isFinite(type) ? type : 0}`
+}
+
+/** 匹配度文案：score 为 0~1 的归一化推荐分（热门/混合/ItemCF 均在该区间），超出按 100% 封顶。 */
+function matchText(item) {
+  const raw = Number(item?.score ?? 0)
+  if (!Number.isFinite(raw) || raw <= 0) return ''
+  const pct = Math.min(100, Math.round(raw <= 1 ? raw * 100 : raw))
+  return `匹配度 ${pct}%`
+}
+
+function reasonTitle(item) {
+  const reason = reasonOf(item)
+  const match = matchText(item)
+  return match ? `${reason}（${match}）` : reason
+}
+
 /** 促销角标文案：优先取商品标签/促销名。 */
 function tagOf(item) {
   const p = item || {}
@@ -210,23 +338,26 @@ async function handleAddToCart(item) {
 
 async function loadList() {
   loading.value = true
-  // 切换商品/模式时重置曝光标记，避免新列表不再上报曝光
+  // 切换商品/模式时重置批次与曝光标记，避免新列表不再上报曝光
+  batchIndex.value = 0
   exposed.value = false
   try {
+    let data
     if (props.mode === 'similar' && props.productId) {
-      list.value = await getSimilarProducts(props.productId)
+      data = await getSimilarProducts(props.productId, POOL_SIZE)
     } else if (props.mode === 'history') {
-      list.value = await getHistoryRecommendations()
+      data = await getHistoryRecommendations(POOL_SIZE)
     } else if (props.mode === 'purchase') {
-      list.value = await getPurchaseRecommendations()
+      data = await getPurchaseRecommendations(POOL_SIZE)
     } else {
-      list.value = await getRecommendations()
+      data = await getRecommendations(POOL_SIZE)
     }
-    // 数据加载完成后上报曝光（nextTick 确保 DOM 已渲染，用户真实可见）
+    pool.value = Array.isArray(data) ? data : []
+    // 数据加载完成后挂载曝光观察器（nextTick 确保 DOM 已渲染）
     await nextTick()
-    reportExposure()
+    observeExposure()
   } catch {
-    list.value = []
+    pool.value = []
   } finally {
     loading.value = false
   }
@@ -243,13 +374,93 @@ watch(
 onMounted(loadList)
 
 onBeforeUnmount(() => {
-  // 组件销毁时不再补曝（避免离开页面前重复上报）
+  // 组件销毁时断开观察器，防止内存泄漏与卸载后回调
+  if (observer) {
+    observer.disconnect()
+    observer = null
+  }
 })
 </script>
 
 <style scoped>
 .recommend-list {
   min-height: 120px;
+  position: relative;
 }
-/* 卡片视觉样式见全局 theme.css（.product-card-modern 及子类），此处仅保留布局兜底 */
+/* 卡片视觉样式见全局 theme.css（.product-card-modern 及子类），此处仅保留布局兜底与新增元素 */
+
+/* -------- 换一批工具条 -------- */
+.recommend-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.batch-indicator {
+  font-size: 12px;
+  color: #94a3b8;
+}
+.refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid #e0e7ff;
+  border-radius: 999px;
+  background: #fff;
+  color: #4f46e5;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.refresh-btn:hover {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.12);
+}
+.refresh-icon {
+  transition: transform 0.45s ease;
+}
+.refresh-btn.rotating .refresh-icon {
+  transform: rotate(360deg);
+}
+
+/* -------- 可解释推荐角标 -------- */
+.reason-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 64px);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 2;
+}
+.reason-badge.algo-1 {
+  background: rgba(79, 70, 229, 0.86);
+}
+.reason-badge.algo-2 {
+  background: rgba(14, 165, 233, 0.86);
+}
+.reason-badge.algo-3 {
+  background: rgba(124, 58, 237, 0.86);
+}
+.reason-badge.algo-4 {
+  background: rgba(245, 158, 11, 0.9);
+}
+.reason-match {
+  margin-left: 5px;
+  font-style: normal;
+  font-weight: 500;
+  opacity: 0.92;
+}
 </style>

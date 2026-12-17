@@ -117,6 +117,8 @@ public class RecommendRefreshTask {
             for (Long uid : userIds) {
                 try {
                     recommendCalculateService.calculateForUser(uid);
+                    // 重算后清理该用户推荐缓存（统一走 RecommendService，避免重复实现）
+                    recommendService.evictUserRecommendCache(uid);
                 } catch (Exception e) {
                     // R-7 预案：单用户失败不阻断批量，全量任务次日兜底
                     log.warn("[推荐-增量任务] 用户={} 增量计算失败（全量任务兜底）", uid, e);

@@ -48,6 +48,10 @@ public class BehaviorService {
     @Resource
     private com.pzhu.mall.modules.recommend.service.RecommendCalculateService recommendCalculateService;
 
+    /** 推荐缓存清理统一入口（RecommendCalculateService 不再自行实现，避免循环依赖） */
+    @Resource
+    private com.pzhu.mall.modules.recommend.service.RecommendService recommendService;
+
     /** 安全修复：单用户行为上报频率上限（10 分钟 300 条），防止脚本刷行为污染推荐矩阵 */
     private static final int BEHAVIOR_MAX_PER_WINDOW = 300;
     private static final Duration BEHAVIOR_WINDOW = Duration.ofMinutes(10);
@@ -137,6 +141,8 @@ public class BehaviorService {
                 CompletableFuture.runAsync(() -> {
                     try {
                         recommendCalculateService.calculateForUser(userId);
+                        // 重算后清理该用户推荐 ZSet 缓存，使新结果立即生效（否则最多 24h 后才可见）
+                        recommendService.evictUserRecommendCache(userId);
                     } catch (Exception e) {
                         log.warn("[推荐-准实时] 用户={} 异步刷新失败（定时任务兜底）", userId, e);
                     }

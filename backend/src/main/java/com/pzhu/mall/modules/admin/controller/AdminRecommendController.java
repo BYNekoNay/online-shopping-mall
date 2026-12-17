@@ -1,7 +1,6 @@
 package com.pzhu.mall.modules.admin.controller;
 
 import com.pzhu.mall.common.result.Result;
-import com.pzhu.mall.modules.recommend.service.RecommendCalculateService;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,9 +18,6 @@ import javax.annotation.Resource;
 @RequestMapping("/api/admin/recommend")
 @RequireRole(3)
 public class AdminRecommendController {
-
-    @Resource
-    private RecommendCalculateService recommendCalculateService;
 
     @Resource
     private com.pzhu.mall.modules.recommend.task.RecommendRefreshTask recommendRefreshTask;

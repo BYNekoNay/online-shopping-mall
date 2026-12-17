@@ -23,6 +23,28 @@ public class RecommendVO {
     /** FRONT-QA-02 修复：真实商品销量（product.sales） */
     private Integer sales;
 
+    /**
+     * 可解释推荐理由（可选字段，向后兼容：老前端忽略即可）。
+     *
+     * <p>由 {@link #reasonOf(int)} 按 algorithmType 推导，前端可直接展示为推荐来源角标。
+     */
+    private String reason;
+
+    /**
+     * 按算法类型生成推荐理由文案。
+     *
+     * @param algorithmType 1=UserCF, 2=ItemCF, 3=Hybrid, 4=热门兜底
+     */
+    public static String reasonOf(int algorithmType) {
+        return switch (algorithmType) {
+            case 1 -> "相似口味都在买";
+            case 2 -> "与你看过的很相似";
+            case 3 -> "为你智能精选";
+            case 4 -> "人气热销精选";
+            default -> "为你推荐";
+        };
+    }
+
     public static RecommendVO from(Object product, double score, int algorithmType) {
         RecommendVO vo = new RecommendVO();
         if (product instanceof com.pzhu.mall.modules.product.entity.Product p) {
@@ -34,6 +56,7 @@ public class RecommendVO {
         }
         vo.setScore(score);
         vo.setAlgorithmType(algorithmType);
+        vo.setReason(reasonOf(algorithmType));
         return vo;
     }
 
@@ -53,4 +76,6 @@ public class RecommendVO {
     public void setRating(Double rating) { this.rating = rating; }
     public Integer getSales() { return sales; }
     public void setSales(Integer sales) { this.sales = sales; }
+    public String getReason() { return reason; }
+    public void setReason(String reason) { this.reason = reason; }
 }

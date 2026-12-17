@@ -65,8 +65,17 @@ public class RecommendCalculateService {
     /** 热门商品权重：浏览量（交互次数） */
     private static final double HOT_W2 = 0.3;
 
-    /** 推荐结果条数 */
-    private static final int RECOMMEND_NUM = 10;
+    /** 推荐结果条数（放宽到 20，支撑前端"换一批"分批轮换展示） */
+    private static final int RECOMMEND_NUM = 20;
+
+    /** 多样性重排：同一二级分类连续出现的最大条数 */
+    private static final int MAX_CONSECUTIVE_SAME_CATEGORY = 2;
+
+    /** 多样性重排：单页同一二级分类的占比上限 */
+    private static final double MAX_CATEGORY_SHARE = 0.4;
+
+    /** 推荐位每页条数（多样性约束以"页"为单位生效，前端"换一批"按页轮换） */
+    private static final int PAGE_SIZE = 10;
 
     /** 算法类型：混合推荐（UserCF + ItemCF） */
     private static final int ALGO_HYBRID = 3;
@@ -131,15 +140,15 @@ public class RecommendCalculateService {
                 .collect(Collectors.toMap(Product::getId, p -> p));
         log.info("[推荐-全量计算] 加载上架商品 {} 个", allProducts.size());
 
-        // 4. 计算 UserCF 用户相似度
+        // 4. 计算 UserCF 用户相似度（启用 IIF 热门惩罚）
         long t1 = System.currentTimeMillis();
-        Map<Long, Map<Long, Double>> userSimilarity = computeUserSimilarity(ratingMatrix);
+        Map<Long, Map<Long, Double>> userSimilarity = computeUserSimilarity(ratingMatrix, true);
         log.info("[推荐-全量计算] UserCF 相似度计算完成，耗时={}ms，有效用户对数={}",
                 System.currentTimeMillis() - t1, userSimilarity.size());
 
-        // 5. 计算 ItemCF 商品相似度
+        // 5. 计算 ItemCF 商品相似度（启用 IUF 活跃用户惩罚）
         t1 = System.currentTimeMillis();
-        Map<Long, Map<Long, Double>> itemSimilarity = computeItemSimilarity(ratingMatrix);
+        Map<Long, Map<Long, Double>> itemSimilarity = computeItemSimilarity(ratingMatrix, true);
         log.info("[推荐-全量计算] ItemCF 相似度计算完成，耗时={}ms，有效商品对数={}",
                 System.currentTimeMillis() - t1, itemSimilarity.size());
 
@@ -270,11 +279,27 @@ public class RecommendCalculateService {
     // ==================== UserCF ====================
 
     /**
+     * 计算用户相似度矩阵（倒排索引优化，原始余弦口径）。
+     *
+     * <p>保留该重载用于兼容既有单元测试与基线对比；生产计算走
+     * {@link #computeUserSimilarity(Map, boolean)} 并启用 IIF 热门惩罚。
+     */
+    private Map<Long, Map<Long, Double>> computeUserSimilarity(Map<Long, Map<Long, Double>> ratingMatrix) {
+        return computeUserSimilarity(ratingMatrix, false);
+    }
+
+    /**
      * 计算用户相似度矩阵（倒排索引优化）。
      *
      * <p>复杂度：O(Σ|item_users_i|²)，远优于 O(m²n)。
+     *
+     * <p>{@code useIIF=true} 时启用 UserCF-IIF 热门惩罚：共同交互商品 i 的内积贡献乘以
+     * <pre>1 / ln(1 + |N(i)|)</pre>
+     * 其中 |N(i)| 为交互过商品 i 的用户数。爆款商品被越多人交互，其对用户相似度的贡献越小，
+     * 避免"所有人都在买"的热门商品把不相关用户拉成高相似。
      */
-    private Map<Long, Map<Long, Double>> computeUserSimilarity(Map<Long, Map<Long, Double>> ratingMatrix) {
+    private Map<Long, Map<Long, Double>> computeUserSimilarity(Map<Long, Map<Long, Double>> ratingMatrix,
+                                                                boolean useIIF) {
         // 构建"商品→交互用户列表"倒排索引
         Map<Long, List<Long>> itemUsers = new HashMap<>();
         for (Map.Entry<Long, Map<Long, Double>> entry : ratingMatrix.entrySet()) {
@@ -297,13 +322,15 @@ public class RecommendCalculateService {
         for (Map.Entry<Long, List<Long>> itemEntry : itemUsers.entrySet()) {
             Long itemId = itemEntry.getKey();
             List<Long> users = itemEntry.getValue();
+            // IIF 热门惩罚：1 / ln(1 + |N(i)|)
+            double iif = useIIF ? 1.0 / Math.log(1 + users.size()) : 1.0;
             for (int i = 0; i < users.size(); i++) {
                 for (int j = i + 1; j < users.size(); j++) {
                     Long u = users.get(i);
                     Long v = users.get(j);
                     double ri = ratingMatrix.get(u).getOrDefault(itemId, 0.0);
                     double rj = ratingMatrix.get(v).getOrDefault(itemId, 0.0);
-                    double productScore = ri * rj;
+                    double productScore = ri * rj * iif;
                     if (productScore > 0) {
                         coRate.computeIfAbsent(u, k -> new HashMap<>()).merge(v, productScore, Double::sum);
                         coRate.computeIfAbsent(v, k -> new HashMap<>()).merge(u, productScore, Double::sum);
@@ -331,11 +358,26 @@ public class RecommendCalculateService {
     // ==================== ItemCF ====================
 
     /**
+     * 计算商品相似度矩阵（倒排索引优化，原始余弦口径）。
+     *
+     * <p>保留该重载用于兼容既有单元测试与基线对比；生产计算走
+     * {@link #computeItemSimilarity(Map, boolean)} 并启用 IUF 活跃用户惩罚。
+     */
+    private Map<Long, Map<Long, Double>> computeItemSimilarity(Map<Long, Map<Long, Double>> ratingMatrix) {
+        return computeItemSimilarity(ratingMatrix, false);
+    }
+
+    /**
      * 计算商品相似度矩阵（倒排索引优化）。
      *
      * <p>复杂度：O(Σ|H(u)|²)，H(u) 为用户 u 交互过的商品集合。
+     *
+     * <p>{@code useIUF=true} 时启用 ItemCF-IUF 活跃用户惩罚：用户 u 贡献的商品对内积乘以
+     * <pre>1 / ln(1 + |N(u)|)</pre>
+     * 其中 |N(u)| 为用户 u 交互过的商品数。刷单/重度活跃用户对商品相似度的噪声被压低。
      */
-    private Map<Long, Map<Long, Double>> computeItemSimilarity(Map<Long, Map<Long, Double>> ratingMatrix) {
+    private Map<Long, Map<Long, Double>> computeItemSimilarity(Map<Long, Map<Long, Double>> ratingMatrix,
+                                                                boolean useIUF) {
         // 构建"用户→交互商品列表"倒排索引
         Map<Long, List<Long>> userItems = new HashMap<>();
         for (Map.Entry<Long, Map<Long, Double>> entry : ratingMatrix.entrySet()) {
@@ -361,13 +403,15 @@ public class RecommendCalculateService {
             if (userRatings == null || items.size() < 2) {
                 continue;
             }
+            // IUF 活跃用户惩罚：1 / ln(1 + |N(u)|)
+            double iuf = useIUF ? 1.0 / Math.log(1 + items.size()) : 1.0;
             for (int i = 0; i < items.size(); i++) {
                 for (int j = i + 1; j < items.size(); j++) {
                     Long pi = items.get(i);
                     Long pj = items.get(j);
                     double ri = userRatings.getOrDefault(pi, 0.0);
                     double rj = userRatings.getOrDefault(pj, 0.0);
-                    double productScore = ri * rj;
+                    double productScore = ri * rj * iuf;
                     if (productScore > 0) {
                         coRate.computeIfAbsent(pi, k -> new HashMap<>()).merge(pj, productScore, Double::sum);
                         coRate.computeIfAbsent(pj, k -> new HashMap<>()).merge(pi, productScore, Double::sum);
@@ -665,30 +709,134 @@ public class RecommendCalculateService {
     }
 
     /**
-     * 将评分映射转换为 RecommendResult 列表（取 Top-N，过滤下架商品）。
+     * 将评分映射转换为 RecommendResult 列表（过滤下架商品 + 类目打散重排，取 Top-N）。
+     *
+     * <p>重排规则（多样性控制，以"页"= {@link #PAGE_SIZE} 条为单位生效）：
+     * <ol>
+     *   <li>同一二级分类的商品在列表中连续出现不超过 {@link #MAX_CONSECUTIVE_SAME_CATEGORY} 个；</li>
+     *   <li>同一二级分类在单页的占比不超过 {@link #MAX_CATEGORY_SHARE}；</li>
+     *   <li>约束无法满足（候选池不足）时，按分数从高到低顺延补位，保证推荐条数不缩水。</li>
+     * </ol>
      */
     private List<RecommendResult> buildResults(Long userId,
                                                 Map<Long, Double> scores,
                                                 Map<Long, Product> productMap,
                                                 int algorithmType) {
-        return scores.entrySet().stream()
-                .filter(e -> e.getValue() > 0)
-                .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
-                .limit(RECOMMEND_NUM)
-                .map(e -> {
+        // 1. 先过滤下架/缺失商品（避免"先截断再过滤"导致列表不足 N 条）
+        List<Map.Entry<Long, Double>> candidates = scores.entrySet().stream()
+                .filter(e -> e.getValue() != null && e.getValue() > 0)
+                .filter(e -> {
                     Product p = productMap.get(e.getKey());
-                    if (p == null || p.getStatus() != 1) {
-                        return null;
-                    }
-                    RecommendResult r = new RecommendResult();
-                    r.setUserId(userId);
-                    r.setProductId(p.getId());
-                    r.setAlgorithmType(algorithmType);
-                    r.setScore(BigDecimal.valueOf(e.getValue()).setScale(4, RoundingMode.HALF_UP));
-                    return r;
+                    return p != null && p.getStatus() != null && p.getStatus() == 1;
                 })
-                .filter(Objects::nonNull)
+                .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
                 .collect(Collectors.toList());
+
+        // 2. 类目打散重排
+        List<Map.Entry<Long, Double>> selected = diversifyByCategory(candidates, productMap, RECOMMEND_NUM);
+
+        // 3. 构建推荐结果
+        List<RecommendResult> results = new ArrayList<>(selected.size());
+        for (Map.Entry<Long, Double> e : selected) {
+            Product p = productMap.get(e.getKey());
+            RecommendResult r = new RecommendResult();
+            r.setUserId(userId);
+            r.setProductId(p.getId());
+            r.setAlgorithmType(algorithmType);
+            r.setScore(BigDecimal.valueOf(e.getValue()).setScale(4, RoundingMode.HALF_UP));
+            results.add(r);
+        }
+        return results;
+    }
+
+    /**
+     * 类目打散重排（多样性控制）。
+     *
+     * <p>输入为已按分数降序排列的候选商品，输出为满足多样性约束的前 {@code limit} 条。
+     * 约束以"页"（{@link #PAGE_SIZE} 条）为单位生效：每一页独立满足
+     * "同二级分类连续 ≤2 + 单页占比 ≤40%"，因此前端按页轮换展示时每一页都具备多样性。
+     *
+     * <p>贪心策略：每轮从剩余候选中取分数最高且不违反当前页约束的商品；若当前页所有剩余候选
+     * 都会违反约束，则直接取分数最高者顺延补位（保证不因多样性约束而少推荐）。
+     *
+     * @param sorted     已按分数降序排列的候选（productId → score）
+     * @param productMap 商品详情映射（用于取 category_id）
+     * @param limit      目标条数（生成池大小）
+     */
+    private List<Map.Entry<Long, Double>> diversifyByCategory(List<Map.Entry<Long, Double>> sorted,
+                                                              Map<Long, Product> productMap,
+                                                              int limit) {
+        List<Map.Entry<Long, Double>> selected = new ArrayList<>();
+        if (sorted == null || sorted.isEmpty() || limit <= 0) {
+            return selected;
+        }
+        List<Map.Entry<Long, Double>> remaining = new ArrayList<>(sorted);
+        while (selected.size() < limit && !remaining.isEmpty()) {
+            int pageLimit = Math.min(PAGE_SIZE, limit - selected.size());
+            selected.addAll(diversifyOnePage(remaining, productMap, pageLimit));
+        }
+        return selected;
+    }
+
+    /**
+     * 从剩余候选中贪心选出一页（会从 {@code remaining} 中移除已选商品）。
+     */
+    private List<Map.Entry<Long, Double>> diversifyOnePage(List<Map.Entry<Long, Double>> remaining,
+                                                           Map<Long, Product> productMap,
+                                                           int pageLimit) {
+        List<Map.Entry<Long, Double>> page = new ArrayList<>();
+        // 单页同一分类条数上限：max(连续上限, ceil(占比上限 × 页大小))
+        int maxPerCategory = Math.max(MAX_CONSECUTIVE_SAME_CATEGORY,
+                (int) Math.ceil(MAX_CATEGORY_SHARE * pageLimit));
+        Map<Long, Integer> categoryCount = new HashMap<>();
+
+        while (page.size() < pageLimit && !remaining.isEmpty()) {
+            int pick = -1;
+            for (int i = 0; i < remaining.size(); i++) {
+                Long categoryId = categoryIdOf(remaining.get(i).getKey(), productMap);
+                if (categoryCount.getOrDefault(categoryId, 0) >= maxPerCategory) {
+                    continue; // 单页占比已超限
+                }
+                if (breaksConsecutiveRule(page, categoryId, productMap)) {
+                    continue; // 会造成同分类连续超过上限
+                }
+                pick = i;
+                break;
+            }
+            if (pick < 0) {
+                pick = 0; // 当前页无法满足约束 → 按分数顺延补位
+            }
+            Map.Entry<Long, Double> chosen = remaining.remove(pick);
+            categoryCount.merge(categoryIdOf(chosen.getKey(), productMap), 1, Integer::sum);
+            page.add(chosen);
+        }
+        return page;
+    }
+
+    /**
+     * 判断候选商品是否会打破"同分类连续不超过上限"的约束。
+     */
+    private boolean breaksConsecutiveRule(List<Map.Entry<Long, Double>> selected,
+                                          Long categoryId,
+                                          Map<Long, Product> productMap) {
+        int size = selected.size();
+        if (size < MAX_CONSECUTIVE_SAME_CATEGORY) {
+            return false;
+        }
+        for (int i = size - MAX_CONSECUTIVE_SAME_CATEGORY; i < size; i++) {
+            if (!categoryId.equals(categoryIdOf(selected.get(i).getKey(), productMap))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 取商品所属二级分类 id（缺失时返回 -1，视为独立分类）。
+     */
+    private Long categoryIdOf(Long productId, Map<Long, Product> productMap) {
+        Product p = productMap.get(productId);
+        return (p != null && p.getCategoryId() != null) ? p.getCategoryId() : -1L;
     }
 
     /**
@@ -758,8 +906,8 @@ public class RecommendCalculateService {
         Map<Long, Product> productMap = allProducts.stream()
                 .collect(Collectors.toMap(Product::getId, p -> p));
 
-        Map<Long, Map<Long, Double>> userSim = computeUserSimilarity(fullMatrix);
-        Map<Long, Map<Long, Double>> itemSim = computeItemSimilarity(fullMatrix);
+        Map<Long, Map<Long, Double>> userSim = computeUserSimilarity(fullMatrix, true);
+        Map<Long, Map<Long, Double>> itemSim = computeItemSimilarity(fullMatrix, true);
 
         // 3. 根据行为数选择策略
         List<RecommendResult> results;
@@ -779,24 +927,12 @@ public class RecommendCalculateService {
                 r.setGenerateTime(LocalDateTime.now());
             }
             recommendResultService.saveBatch(results);
-            // 清除该用户的推荐 ZSet 缓存，使重算结果立即生效（否则最多 24h 后才可见）
-            evictUserCache(userId);
+            // 缓存清理统一由 RecommendService.evictUserRecommendCache 负责（由调用方在重算后触发），
+            // 此处不再重复实现，避免两处逻辑漂移与循环依赖。
             log.info("[推荐-单用户计算] 用户={} 生成{}条推荐，耗时={}ms",
                     userId, results.size(), System.currentTimeMillis() - start);
         } else {
             log.info("[推荐-单用户计算] 用户={} 无推荐结果", userId);
-        }
-    }
-
-    /** 清除指定用户的推荐 ZSet 缓存 */
-    private void evictUserCache(Long userId) {
-        if (stringRedisTemplate == null || userId == null) {
-            return;
-        }
-        try {
-            stringRedisTemplate.delete(com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND + ":" + userId);
-        } catch (Exception e) {
-            log.warn("[推荐-单用户计算] 清除用户推荐缓存失败 userId={}", userId, e);
         }
     }
 
