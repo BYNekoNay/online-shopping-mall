@@ -113,43 +113,43 @@ const categories = ref([])
 const promotions = ref([])
 const typeMap = { 1: '折扣', 2: '满减', 3: '满赠', 4: '套餐' }
 
-// Banner：渐变背景 + 右侧真实商品构图（picsum 确定性图源，同 seed 恒同图）
+// Banner：渐变背景 + 右侧商品卡片（全部使用 frontend/public/images 下的本地图片，无外网依赖）
 const banners = [
   {
     chip: 'AI 智能推荐',
     title: '为你发现好物',
     desc: '基于协同过滤算法，越逛越懂你',
     bg: 'linear-gradient(120deg, #4F46E5 0%, #6D28D9 55%, #8B5CF6 100%)',
-    img1: 'https://picsum.photos/seed/banner-phone-1/360/360',
-    seed1: 'banner-phone-1',
-    img2: 'https://picsum.photos/seed/banner-watch-1/300/300',
-    seed2: 'banner-watch-1',
-    img3: 'https://picsum.photos/seed/banner-shoe-1/260/260',
-    seed3: 'banner-shoe-1'
+    img1: '/images/banner1.jpg',
+    seed1: 'banner-digital',
+    img2: '/images/banner2.jpg',
+    seed2: 'banner-fashion',
+    img3: '/images/banner3.jpg',
+    seed3: 'banner-beauty'
   },
   {
     chip: '品质好货',
     title: '精选好物 正品保障',
     desc: '严选商家，正品承诺，放心购',
     bg: 'linear-gradient(120deg, #0EA5E9 0%, #2563EB 55%, #6366F1 100%)',
-    img1: 'https://picsum.photos/seed/banner-cam-1/340/340',
-    seed1: 'banner-cam-1',
-    img2: 'https://picsum.photos/seed/banner-head-1/280/280',
-    seed2: 'banner-head-1',
-    img3: 'https://picsum.photos/seed/banner-bag-1/240/240',
-    seed3: 'banner-bag-1'
+    img1: '/images/banner2.jpg',
+    seed1: 'banner-fashion',
+    img2: '/images/banner3.jpg',
+    seed2: 'banner-beauty',
+    img3: '/images/banner1.jpg',
+    seed3: 'banner-digital'
   },
   {
     chip: '限时优惠',
     title: '每日特价 不容错过',
     desc: '爆款直降，限时抢购',
     bg: 'linear-gradient(120deg, #7C3AED 0%, #A855F7 55%, #D946EF 100%)',
-    img1: 'https://picsum.photos/seed/banner-perf-1/340/340',
-    seed1: 'banner-perf-1',
-    img2: 'https://picsum.photos/seed/banner-lamp-1/280/280',
-    seed2: 'banner-lamp-1',
-    img3: 'https://picsum.photos/seed/banner-cup-1/240/240',
-    seed3: 'banner-cup-1'
+    img1: '/images/banner3.jpg',
+    seed1: 'banner-beauty',
+    img2: '/images/banner1.jpg',
+    seed2: 'banner-digital',
+    img3: '/images/banner2.jpg',
+    seed3: 'banner-fashion'
   }
 ]
 

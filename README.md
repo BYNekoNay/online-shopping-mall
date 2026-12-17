@@ -59,7 +59,7 @@ docker compose up -d --build
 
 ### 方式二：本地开发
 
-1. 启动 MySQL 8.0 与 Redis 7，依次导入 `backend/src/main/resources/sql/V1__init_schema.sql`、`R__seed_mock_behavior.sql`、`R__seed_recommend_data.sql` 和 `scripts/init-data.sql`。
+1. 启动 MySQL 8.0 与 Redis 7，依次导入 `backend/src/main/resources/sql/V1__init_schema.sql` 与 `backend/scripts/seed-test-data.sql`（完整演示数据）。如需重新生成数据与图片，执行 `python scripts/generate_seed_data.py`、`python scripts/generate_images.py`。
 2. 后端：
 
 ```bash
@@ -78,12 +78,25 @@ npm run dev
 
 ## 默认测试账号
 
-| 角色 | 用户名 | 初始密码 | 说明 |
+| 角色 | 用户名 | 密码 | 兴趣画像 / 说明 |
 | --- | --- | --- | --- |
-| 管理员 | `admin` | `Admin@2026` | 由 `V1__init_schema.sql` 初始化 |
-| 消费者 | `testuser` | `Mall@2026` | 由 `scripts/init-data.sql` 初始化 |
+| 管理员 | `admin` | `Admin@2026` | 平台管理端（含待审核店铺/商品审核演示） |
+| 数码商家 | `merchant_digital` | `Mall@2026` | 数码优选旗舰店（跨店铺拆单演示） |
+| 服饰商家 | `merchant_fashion` | `Mall@2026` | 潮流服饰馆 |
+| 美食商家 | `merchant_food` | `Mall@2026` | 舌尖美食铺 |
+| 家居商家 | `merchant_home` | `Mall@2026` | 品质家居生活馆 |
+| 美妆商家 | `merchant_beauty` | `Mall@2026` | 美妆护肤专营店 |
+| 待审核商家 | `merchant_pending` | `Mall@2026` | 入驻申请待审核，供管理端审核演示 |
+| 数码控 | `user_tech` | `Mall@2026` | 高频交互电子产品，推荐结果以数码为主 |
+| 美妆控 | `user_beauty` | `Mall@2026` | 高频交互美妆个护 |
+| 穿搭控 | `user_fashion` | `Mall@2026` | 高频交互服装鞋帽 |
+| 跨界玩家 | `user_cross` | `Mall@2026` | 数码 + 家居双兴趣簇，验证混合推荐 |
+| 冷启动用户 | `user_cold` | `Mall@2026` | 仅 2 条浏览记录，走 ItemCF + 热门补位 |
+| 纯新用户 | `user_new` | `Mall@2026` | 0 条行为记录，走热门兜底 |
+| 普通消费者 | `user1`~`user28`、`testuser` | `Mall@2026` | 按 5 个兴趣簇分布的普通用户 |
 
-> 商家账号可通过消费者端“商家入驻”流程申请店铺，再由管理员在后台审核通过。
+> 登录页提供「演示账号一键填充」快捷入口（仅填充用户名与密码，仍走正常登录校验）。
+> 商家账号也可通过消费者端“商家入驻”流程申请店铺，再由管理员在后台审核通过。
 
 ## 推荐算法说明
 

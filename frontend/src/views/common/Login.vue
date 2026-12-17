@@ -17,6 +17,24 @@
           <router-link to="/register">立即注册</router-link>
         </div>
       </el-form>
+
+      <!-- 演示账号一键填充：仅填充表单，仍走正常登录校验与接口流程 -->
+      <div class="demo-accounts">
+        <div class="demo-title">演示账号一键填充</div>
+        <div class="demo-list">
+          <button
+            v-for="acc in demoAccounts"
+            :key="acc.username"
+            type="button"
+            class="demo-chip"
+            @click="fillDemo(acc)"
+          >
+            <span class="demo-role">{{ acc.label }}</span>
+            <span class="demo-name">{{ acc.username }}</span>
+          </button>
+        </div>
+        <div class="demo-tip">点击仅填充用户名与密码，登录流程与正常输入完全一致</div>
+      </div>
     </div>
   </div>
 </template>
@@ -35,6 +53,20 @@ const userStore = useUserStore()
 const formRef = ref(null)
 const loading = ref(false)
 const form = ref({ username: '', password: '' })
+// 演示账号：仅用于填充表单，密码与种子数据保持一致
+const demoAccounts = [
+  { label: '管理员', username: 'admin', password: 'Admin@2026' },
+  { label: '数码商家', username: 'merchant_digital', password: 'Mall@2026' },
+  { label: '数码控', username: 'user_tech', password: 'Mall@2026' },
+  { label: '美妆控', username: 'user_beauty', password: 'Mall@2026' },
+  { label: '穿搭控', username: 'user_fashion', password: 'Mall@2026' },
+  { label: '纯新用户', username: 'user_new', password: 'Mall@2026' }
+]
+
+function fillDemo(acc) {
+  form.value.username = acc.username
+  form.value.password = acc.password
+}
 // F-3：统一校验规则
 const rules = {
   username: [formRules.required('请输入用户名'), formRules.username()],
@@ -93,5 +125,50 @@ async function handleLogin() {
   color: #409eff;
   text-decoration: none;
   margin-left: 5px;
+}
+.demo-accounts {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed #e5e7eb;
+}
+.demo-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+  margin-bottom: 10px;
+}
+.demo-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.demo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #f9fafb;
+  font-size: 12px;
+  color: #374151;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.demo-chip:hover {
+  border-color: #409eff;
+  color: #409eff;
+  background: #ecf5ff;
+}
+.demo-role {
+  font-weight: 600;
+}
+.demo-name {
+  color: #9ca3af;
+}
+.demo-tip {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #9ca3af;
 }
 </style>
