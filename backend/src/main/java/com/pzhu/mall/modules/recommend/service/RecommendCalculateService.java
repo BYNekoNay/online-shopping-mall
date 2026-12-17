@@ -83,10 +83,15 @@ public class RecommendCalculateService {
     @Resource
     private RecommendResultService recommendResultService;
 
+    @Resource
+    private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+
     /**
      * 全量重算所有活跃用户的推荐结果。
+     *
+     * <p>注意：本方法不再标注 @Transactional，避免把"全量加载 + 内存矩阵计算"包进长事务；
+     * 仅最终"清旧 + 批量写新"在 recommendResultService.replaceAll() 的短事务内完成。
      */
-    @Transactional(rollbackFor = Exception.class)
     public void calculateForAll() {
         long start = System.currentTimeMillis();
         log.info("[推荐-全量计算] 开始全量推荐计算...");
@@ -175,12 +180,13 @@ public class RecommendCalculateService {
             allResults.addAll(userResults);
         }
 
-        // 9. 批量写入数据库（清旧数据 + batch insert，事务保护）
-        if (!allResults.isEmpty()) {
-            boolean removed = recommendResultService.remove(new LambdaQueryWrapper<>());
-            log.info("[推荐-全量计算] 清除旧推荐结果 {}", removed);
+        // 8. 将离线算好的 ItemCF 相似度批量回写 Redis（recommend:similar:{productId}），
+        // 使详情页"相似商品"直接命中缓存，避免在线接口未命中时同步全表扫 user_behavior
+        writeSimilarCaches(itemSimilarity, productMap.keySet());
 
-            recommendResultService.saveBatch(allResults, 500);
+        // 9. 批量写入数据库（短事务：清旧数据 + batch insert）
+        if (!allResults.isEmpty()) {
+            recommendResultService.replaceAll(allResults);
             log.info("[推荐-全量计算] 写入新推荐结果 {} 条", allResults.size());
         }
 
@@ -621,6 +627,44 @@ public class RecommendCalculateService {
     // ==================== 工具方法 ====================
 
     /**
+     * 将全量 ItemCF 相似度结果按商品写入 Redis ZSet（Top-ITEMCF_M，仅上架商品，24h TTL）。
+     * Redis 不可用时仅告警，不影响主流程。
+     */
+    private void writeSimilarCaches(Map<Long, Map<Long, Double>> itemSimilarity, Set<Long> onlineProductIds) {
+        if (stringRedisTemplate == null || itemSimilarity == null || itemSimilarity.isEmpty()) {
+            return;
+        }
+        int written = 0;
+        String prefix = com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND + ":similar:";
+        try {
+            for (Long pid : onlineProductIds) {
+                Map<Long, Double> sims = itemSimilarity.get(pid);
+                if (sims == null || sims.isEmpty()) {
+                    continue;
+                }
+                List<Map.Entry<Long, Double>> top = sims.entrySet().stream()
+                        .filter(e -> e.getValue() != null && e.getValue() > 0 && onlineProductIds.contains(e.getKey()))
+                        .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
+                        .limit(ITEMCF_M)
+                        .toList();
+                if (top.isEmpty()) {
+                    continue;
+                }
+                String key = prefix + pid;
+                stringRedisTemplate.delete(key);
+                for (Map.Entry<Long, Double> e : top) {
+                    stringRedisTemplate.opsForZSet().add(key, String.valueOf(e.getKey()), e.getValue());
+                }
+                stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
+                written++;
+            }
+            log.info("[推荐-全量计算] 回写相似商品缓存 {} 个商品", written);
+        } catch (Exception e) {
+            log.warn("[推荐-全量计算] 回写相似商品缓存失败（在线请求将回退实时计算）", e);
+        }
+    }
+
+    /**
      * 将评分映射转换为 RecommendResult 列表（取 Top-N，过滤下架商品）。
      */
     private List<RecommendResult> buildResults(Long userId,
@@ -735,10 +779,24 @@ public class RecommendCalculateService {
                 r.setGenerateTime(LocalDateTime.now());
             }
             recommendResultService.saveBatch(results);
+            // 清除该用户的推荐 ZSet 缓存，使重算结果立即生效（否则最多 24h 后才可见）
+            evictUserCache(userId);
             log.info("[推荐-单用户计算] 用户={} 生成{}条推荐，耗时={}ms",
                     userId, results.size(), System.currentTimeMillis() - start);
         } else {
             log.info("[推荐-单用户计算] 用户={} 无推荐结果", userId);
+        }
+    }
+
+    /** 清除指定用户的推荐 ZSet 缓存 */
+    private void evictUserCache(Long userId) {
+        if (stringRedisTemplate == null || userId == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.delete(com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND + ":" + userId);
+        } catch (Exception e) {
+            log.warn("[推荐-单用户计算] 清除用户推荐缓存失败 userId={}", userId, e);
         }
     }
 

@@ -107,8 +107,12 @@ public class RecommendService {
             return fillRating(vos);
         }
 
-        // 3. 数据库无结果：返回热门商品兜底
+        // 3. 数据库无结果：优先读取热门商品 Redis 缓存（cacheHotProducts 写入），未命中再查库兜底
         log.info("[推荐-猜你喜欢] 用户={} 无推荐结果，使用热门兜底", userId);
+        List<RecommendVO> cachedHot = readHotFromRedis(limit);
+        if (!cachedHot.isEmpty()) {
+            return fillRating(cachedHot);
+        }
         Page<Product> hotPage = new Page<>(1, limit);
         productMapper.selectPage(hotPage,
                 new LambdaQueryWrapper<Product>()
@@ -336,6 +340,60 @@ public class RecommendService {
             }
         }
         return vos;
+    }
+
+    /**
+     * 从 Redis 读取热门商品缓存（cacheHotProducts 写入的 ZSet，score 为热度排名分）。
+     * 过滤非上架/已删除商品，保持 ZSet 倒序。
+     */
+    private List<RecommendVO> readHotFromRedis(int limit) {
+        try {
+            Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
+                    stringRedisTemplate.opsForZSet().reverseRangeWithScores(HOT_PRODUCTS_KEY, 0, limit - 1);
+            if (tuples == null || tuples.isEmpty()) {
+                return List.of();
+            }
+            List<Long> productIds = new ArrayList<>();
+            Map<Long, Double> scoreMap = new HashMap<>();
+            for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
+                try {
+                    Long pid = Long.parseLong(t.getValue());
+                    productIds.add(pid);
+                    scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
+                } catch (NumberFormatException ignored) {
+                    // 跳过脏 member
+                }
+            }
+            if (productIds.isEmpty()) {
+                return List.of();
+            }
+            List<Product> products = productMapper.selectBatchIds(productIds);
+            Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
+            List<RecommendVO> vos = new ArrayList<>();
+            for (Long pid : productIds) {
+                Product p = productMap.get(pid);
+                if (p != null && Integer.valueOf(1).equals(p.getStatus())
+                        && Integer.valueOf(0).equals(p.getIsDeleted())) {
+                    vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 4));
+                }
+            }
+            return vos;
+        } catch (Exception e) {
+            log.warn("[推荐-热门缓存] 读取失败，降级查库", e);
+            return List.of();
+        }
+    }
+
+    /** 清除指定用户的推荐缓存（单用户重算后调用，使新结果立即生效） */
+    public void evictUserRecommendCache(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.delete(RECOMMEND_ZSET_KEY_PREFIX + userId);
+        } catch (Exception e) {
+            log.warn("[推荐-缓存] 清除用户缓存失败 userId={}", userId, e);
+        }
     }
 
     /**

@@ -1,0 +1,17 @@
+.git
+.gitignore
+.omc
+.workbuddy
+.env
+**/node_modules
+frontend/node_modules
+frontend/dist
+frontend/dist-*
+frontend/.npm-cache-local
+frontend/npm-cache-local2
+backend/target
+backend/target_*
+docs
+*.zip
+*.log
+.trae-html-share-packages

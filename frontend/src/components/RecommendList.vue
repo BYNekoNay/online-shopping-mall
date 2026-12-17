@@ -63,7 +63,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   getRecommendations,
@@ -208,8 +208,10 @@ async function handleAddToCart(item) {
   }
 }
 
-onMounted(async () => {
+async function loadList() {
   loading.value = true
+  // 切换商品/模式时重置曝光标记，避免新列表不再上报曝光
+  exposed.value = false
   try {
     if (props.mode === 'similar' && props.productId) {
       list.value = await getSimilarProducts(props.productId)
@@ -228,7 +230,17 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+// 修复：商品详情页在相似商品间跳转时 Vue Router 会复用组件实例，需监听 productId 重新拉取
+watch(
+  () => [props.productId, props.mode],
+  () => {
+    loadList()
+  }
+)
+
+onMounted(loadList)
 
 onBeforeUnmount(() => {
   // 组件销毁时不再补曝（避免离开页面前重复上报）

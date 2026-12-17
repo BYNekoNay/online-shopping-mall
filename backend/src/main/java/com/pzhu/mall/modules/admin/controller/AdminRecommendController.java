@@ -23,10 +23,14 @@ public class AdminRecommendController {
     @Resource
     private RecommendCalculateService recommendCalculateService;
 
-    @Operation(summary = "手动触发推荐结果全量刷新")
+    @Resource
+    private com.pzhu.mall.modules.recommend.task.RecommendRefreshTask recommendRefreshTask;
+
+    @Operation(summary = "手动触发推荐结果全量刷新（异步执行，含热门缓存与用户缓存清理）")
     @PostMapping("/refresh")
     public Result<String> refresh() {
-        recommendCalculateService.calculateForAll();
-        return Result.success("推荐结果已刷新");
+        // 异步执行全量重算（含热门缓存刷新 + 用户推荐/相似商品缓存失效），避免大数据量下阻塞 HTTP 线程
+        java.util.concurrent.CompletableFuture.runAsync(recommendRefreshTask::refresh);
+        return Result.success("推荐刷新任务已提交，将在后台执行");
     }
 }

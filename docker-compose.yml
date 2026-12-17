@@ -77,16 +77,18 @@ services:
       - mall-network
 
   nginx:
-    image: nginx:alpine
+    # 开箱即用：由仓库内 frontend/Dockerfile 多阶段构建（Node 构建 dist → Nginx 托管），无需本地手动 npm run build
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: mall-nginx:local
     container_name: mall-nginx
     restart: always
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./frontend/dist:/usr/share/nginx/html
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
-      - ./nginx/conf.d:/etc/nginx/conf.d
+      - ./nginx/conf.d/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - backend
     networks:

@@ -161,7 +161,8 @@ public class RecommendRefreshTask {
                 return;
             }
             List<String> userKeys = keys.stream()
-                    .filter(k -> !k.contains(":similar:") && !k.endsWith(":hot:products"))
+                    // 仅清理用户推荐 ZSet（mall:recommend:{纯数字userId}），排除 similar:/hot:/task:lock: 等其它键
+                    .filter(k -> k.matches("^" + java.util.regex.Pattern.quote(RedisKeyPrefix.RECOMMEND) + ":\\d+$"))
                     .toList();
             if (!userKeys.isEmpty()) {
                 stringRedisTemplate.delete(userKeys);

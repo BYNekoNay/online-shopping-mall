@@ -1,39 +1,94 @@
-# 网络商城
+# 基于协同过滤算法的智能推荐网络商城
 
-#### 介绍
-{**以下是 Gitee 平台说明，您可以替换此简介**
-Gitee 是 OSCHINA 推出的基于 Git 的代码托管平台（同时支持 SVN）。专为开发者提供稳定、高效、安全的云端软件开发协作平台
-无论是个人、团队、或是企业，都能够用 Gitee 实现代码托管、项目管理、协作开发。企业项目请看 [https://gitee.com/enterprises](https://gitee.com/enterprises)}
+一个面向消费者 / 商家 / 管理员三端的电商平台：后端基于 Spring Boot 2.7 + MyBatis-Plus + Redis + Redisson，前端基于 Vue 3 + Vite + Element Plus，推荐系统实现 UserCF + ItemCF 混合协同过滤（动态 α 权重、时间衰减、冷启动热门补位），并配套全链路行为埋点、跨店铺拆单、库存预扣减与 Docker 一键部署。
 
-#### 软件架构
-软件架构说明
+## 功能概览
 
+- **消费者端**：首页个性化推荐（猜你喜欢 / 浏览历史 / 购买推荐）、商品搜索与排序、商品详情与相似商品推荐、购物车、跨店铺下单、支付、领券中心、积分兑换、满减/满赠/折扣促销、退款申请、收藏与浏览记录、商品评价、物流查询。
+- **商家端**：店铺入驻与审核、商品/SKU 管理、订单发货与退款审核、优惠券与促销活动、运费模板、经营数据统计。
+- **管理端**：用户/商家/商品/店铺审核、平台配置、分类与物流管理、平台看板、推荐结果手动刷新与推荐效果统计。
 
-#### 安装教程
+## 技术栈
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+| 层次 | 技术 |
+| --- | --- |
+| 后端 | JDK 17、Spring Boot 2.7.18、MyBatis-Plus、Spring Validation、Spring Data Redis、Redisson、JWT（HS256）、Knife4j/OpenAPI |
+| 数据库 | MySQL 8.0（25 张表，含 behavior / recommend_result / 统计快照等） |
+| 前端 | Vue 3、Vite、Vue Router、Pinia、Element Plus、ECharts、Axios |
+| 推荐算法 | UserCF + ItemCF 混合协同过滤，动态 α 混合权重、时间衰减、min-max 归一化、冷启动热门补位、相似商品 ItemCF 缓存 |
+| 部署 | Docker / Docker Compose、Nginx（前端静态托管 + `/api` 反向代理） |
 
-#### 使用说明
+## 项目结构
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+```text
+online-shopping-mall/
+├── backend/                # Spring Boot 后端
+│   └── src/main/java/com/pzhu/mall/
+│       ├── common/         # 公共配置、返回体、异常、Redis 工具
+│       ├── config/         # 启动校验、安全响应头、MyBatis-Plus 分页等
+│       ├── security/       # JWT 拦截器、角色校验、账号状态缓存
+│       └── modules/        # user / product / order / cart / marketing / shop /
+│                           # logistics / behavior / recommend / statistics / admin
+├── frontend/               # Vue 3 前端（含多阶段 Dockerfile）
+├── nginx/                  # Nginx 主配置与站点配置
+├── scripts/                # 初始化 SQL
+├── docker-compose.yml      # MySQL + Redis + 后端 + Nginx（含前端构建）一键编排
+├── Dockerfile              # 后端镜像构建文件
+└── docs/文档.zip           # 项目文档归档
+```
 
-#### 参与贡献
+## 快速启动
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+### 方式一：Docker Compose 一键启动（推荐）
 
+```bash
+cp .env.example .env
+# 编辑 .env，设置 MYSQL_ROOT_PASSWORD、REDIS_PASSWORD、JWT_SECRET（至少 32 字节随机串）
+docker compose up -d --build
+```
 
-#### 特技
+启动完成后访问 `http://localhost`。`nginx` 服务会通过 `frontend/Dockerfile` 自动完成前端 `npm ci + npm run build`，无需手动构建 `frontend/dist`。
 
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+> 说明：`backend` 服务默认拉取 `${BACKEND_IMAGE:-ghcr.io/bynekonay/online-shopping-mall-backend:latest}`；如需本地从源码构建，可将 `backend` 服务配置改为：
+
+```yaml
+  backend:
+    build: .
+    image: mall-backend:local
+```
+
+### 方式二：本地开发
+
+1. 启动 MySQL 8.0 与 Redis 7，依次导入 `backend/src/main/resources/sql/V1__init_schema.sql`、`R__seed_mock_behavior.sql`、`R__seed_recommend_data.sql` 和 `scripts/init-data.sql`。
+2. 后端：
+
+```bash
+cd backend
+mvn spring-boot:run
+# 或 mvn test 运行全部单元测试
+```
+
+3. 前端：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## 默认测试账号
+
+| 角色 | 用户名 | 初始密码 | 说明 |
+| --- | --- | --- | --- |
+| 管理员 | `admin` | `Admin@2026` | 由 `V1__init_schema.sql` 初始化 |
+| 消费者 | `testuser` | `Mall@2026` | 由 `scripts/init-data.sql` 初始化 |
+
+> 商家账号可通过消费者端“商家入驻”流程申请店铺，再由管理员在后台审核通过。
+
+## 推荐算法说明
+
+1. **行为评分矩阵**：浏览 1.0 / 收藏 3.0 / 购买 5.0 / 好评 4.0，叠加指数时间衰减 `exp(-0.05 × days)`，按用户 min-max 归一化。
+2. **UserCF**：倒排索引累加共同商品内积，余弦相似度，Top-K 近邻加权推荐。
+3. **ItemCF**：用户交互商品共现，余弦相似度，用于相似商品与混合推荐。
+4. **混合策略**：按用户活跃度动态取 α（高活跃 0.6 / 中等 0.4），融合 UserCF 与 ItemCF 归一化得分；低活跃用户走 ItemCF + 热门补位。
+5. **离线与在线协同**：每日 02:00 全量重算（推荐结果表 + 热门缓存 + 相似商品 Redis 缓存 + 用户缓存清理），02:30 增量重算最近 24h 活跃用户，行为写入后异步触发单用户刷新。

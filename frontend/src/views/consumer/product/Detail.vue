@@ -87,7 +87,7 @@
 
         <div class="similar-section">
           <h3>相似商品推荐</h3>
-          <RecommendList mode="similar" :product-id="productId" />
+          <RecommendList mode="similar" :product-id="productId" :key="productId" />
         </div>
 
         <!-- 商品评价 -->
@@ -118,7 +118,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/product'
@@ -285,14 +285,22 @@ async function toggleFavorite() {
   }
 }
 
-onMounted(async () => {
+async function loadProduct() {
+  const id = productId.value
+  if (!id) return
   loading.value = true
+  // 路由参数变化（如点击相似商品跳转）时重置页面状态
+  product.value = {}
+  selectedSkuId.value = null
+  reviews.value = []
+  rating.value = null
+  isFavorited.value = false
   try {
-    product.value = await request.getProduct(productId.value)
+    product.value = await request.getProduct(id)
     // 加载评价和评分
     const [reviewsRes, ratingRes] = await Promise.all([
-      request.getProductReviews(productId.value).catch(() => []),
-      request.getProductRating(productId.value).catch(() => null)
+      request.getProductReviews(id).catch(() => []),
+      request.getProductRating(id).catch(() => null)
     ])
     reviews.value = reviewsRes?.records || []
     rating.value = ratingRes || null
@@ -302,6 +310,15 @@ onMounted(async () => {
     ElMessage.error('加载商品信息失败')
   } finally {
     loading.value = false
+  }
+}
+
+onMounted(loadProduct)
+
+// 修复：详情页内跳转到另一个商品（相似推荐/关联链接）时复用同一组件实例，需监听路由参数重新加载
+watch(productId, (newId, oldId) => {
+  if (newId && newId !== oldId) {
+    loadProduct()
   }
 })
 </script>
