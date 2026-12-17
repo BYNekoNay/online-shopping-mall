@@ -766,6 +766,15 @@ public class OrderService {
         itemQw.eq(com.pzhu.mall.modules.order.entity.OrderItem::getOrderId, order.getId());
         List<com.pzhu.mall.modules.order.entity.OrderItem> items = orderItemMapper.selectList(itemQw);
         if (items != null) {
+            // 审计修复：批量查 review 表回填"已评价"标识（单次 IN 查询），
+            // 替代前端按 productId 逐个拉评价列表再匹配 orderItemId 的 N+1 + 分页截断探测
+            java.util.Set<Long> reviewedItemIds = items.isEmpty()
+                    ? java.util.Collections.emptySet()
+                    : reviewService.selectReviewedOrderItemIds(
+                            items.stream()
+                                    .map(com.pzhu.mall.modules.order.entity.OrderItem::getId)
+                                    .filter(java.util.Objects::nonNull)
+                                    .collect(java.util.stream.Collectors.toList()));
             vo.setItems(items.stream().map(item -> {
                 OrderItemVO iv = new OrderItemVO();
                 iv.setId(item.getId());
@@ -776,6 +785,7 @@ public class OrderService {
                 iv.setPrice(item.getPrice());
                 iv.setQuantity(item.getQuantity());
                 iv.setIsGift(item.getIsGift());
+                iv.setReviewed(item.getId() != null && reviewedItemIds.contains(item.getId()));
                 return iv;
             }).collect(java.util.stream.Collectors.toList()));
         }

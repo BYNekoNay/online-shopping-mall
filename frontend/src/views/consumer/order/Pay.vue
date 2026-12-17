@@ -12,11 +12,11 @@
       <div class="pay-methods">
         <div class="method-title">支付方式</div>
         <el-radio-group v-model="payType" class="method-group">
-          <el-radio :label="1" class="method-item" border>
+          <el-radio :value="1" class="method-item" border>
             <span class="method-emoji">💰</span>
             <span>余额支付</span>
           </el-radio>
-          <el-radio :label="2" class="method-item" border>
+          <el-radio :value="2" class="method-item" border>
             <span class="method-emoji">🛰️</span>
             <span>模拟支付宝</span>
           </el-radio>

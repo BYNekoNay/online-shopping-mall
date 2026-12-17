@@ -135,7 +135,7 @@
         </div>
         <div class="metric-tile">
           <span class="metric-label">跳出率</span>
-          <span class="metric-value">{{ detail.bounceRate }}%</span>
+          <span class="metric-value">{{ formatConversionRate(detail.bounceRate) }}</span>
         </div>
         <div class="metric-tile">
           <span class="metric-label">平均停留时长</span>

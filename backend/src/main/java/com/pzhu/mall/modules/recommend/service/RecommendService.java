@@ -75,8 +75,12 @@ public class RecommendService {
         }
 
         // 2. 未登录或无缓存：读 recommend_result 表
+        // 审计修复：小 num 请求不得污染 Redis 缓存——DB 未命中时统一按完整候选池
+        // Math.max(limit, RECOMMEND_NUM) 拉取并回写 ZSet，对外仍按 limit 截取返回
+        // （否则先调 num=5 再回首页调 num=20 只会返回 5 条，且前端"换一批"按钮消失）
+        int poolSize = Math.max(limit, RecommendCalculateService.RECOMMEND_NUM);
         List<RecommendResult> dbResults;
-        Page<RecommendResult> page = new Page<>(1, limit);
+        Page<RecommendResult> page = new Page<>(1, poolSize);
         if (userId != null) {
             recommendResultMapper.selectPage(page,
                     new LambdaQueryWrapper<RecommendResult>()
@@ -99,12 +103,16 @@ public class RecommendService {
                     .collect(Collectors.toList());
             List<Product> products = productMapper.selectBatchIds(productIds);
             List<RecommendVO> vos = toRecommendVOList(products, dbResults);
-            // 回写 Redis
+            // 回写 Redis：写完整候选池（不是本次请求的 limit 条）
             if (userId != null) {
-                writeToRedis(userId, dbResults, limit);
+                writeToRedis(userId, dbResults);
             }
-            log.info("[推荐-猜你喜欢] 用户={} 命中数据库，返回{}条", userId, vos.size());
-            return fillRating(vos);
+            // 对外按 limit 截取返回（limit<=0 时返回空列表，避免 subList 越界）
+            List<RecommendVO> limited = limit <= 0
+                    ? List.of()
+                    : (vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos);
+            log.info("[推荐-猜你喜欢] 用户={} 命中数据库，候选池{}条，返回{}条", userId, dbResults.size(), limited.size());
+            return fillRating(limited);
         }
 
         // 3. 数据库无结果：优先读取热门商品 Redis 缓存（cacheHotProducts 写入），未命中再查库兜底
@@ -117,6 +125,8 @@ public class RecommendService {
         productMapper.selectPage(hotPage,
                 new LambdaQueryWrapper<Product>()
                         .eq(Product::getStatus, 1)
+                        // 审计修复：Product 无 @TableLogic，查询须显式排除软删商品
+                        .eq(Product::getIsDeleted, 0)
                         .orderByDesc(Product::getSales)
         );
         List<RecommendVO> hotVos = hotPage.getRecords().stream()
@@ -150,9 +160,9 @@ public class RecommendService {
         if (!similarScores.isEmpty()) {
             List<Long> productIds = new ArrayList<>(similarScores.keySet());
             List<Product> products = productMapper.selectBatchIds(productIds);
-            // 过滤下架商品，并按相似度得分构建 VO
+            // 过滤下架/软删商品（审计修复：统一口径 isVisible），并按相似度得分构建 VO
             Map<Long, Product> productMap = products.stream()
-                    .filter(p -> Integer.valueOf(1).equals(p.getStatus()))
+                    .filter(RecommendService::isVisible)
                     .collect(Collectors.toMap(Product::getId, p -> p));
             List<RecommendVO> vos = new ArrayList<>();
             for (Map.Entry<Long, Double> e : similarScores.entrySet()) {
@@ -178,6 +188,8 @@ public class RecommendService {
                             .eq(Product::getCategoryId, current.getCategoryId())
                             .ne(Product::getId, productId)
                             .eq(Product::getStatus, 1)
+                            // 审计修复：显式排除软删商品
+                            .eq(Product::getIsDeleted, 0)
                             .orderByDesc(Product::getSales)
             );
             List<RecommendVO> similarHotVos = similarHotPage.getRecords().stream()
@@ -284,11 +296,11 @@ public class RecommendService {
                 .limit(limit)
                 .collect(Collectors.toList());
 
-        // 3. 批量加载商品并过滤下架
+        // 3. 批量加载商品并过滤下架/软删（审计修复：统一口径 isVisible）
         List<Long> productIds = ranked.stream().map(Map.Entry::getKey).collect(Collectors.toList());
         List<Product> products = productMapper.selectBatchIds(productIds);
         Map<Long, Product> productMap = products.stream()
-                .filter(p -> Integer.valueOf(1).equals(p.getStatus()))
+                .filter(RecommendService::isVisible)
                 .collect(Collectors.toMap(Product::getId, p -> p));
         List<RecommendVO> vos = new ArrayList<>();
         for (Map.Entry<Long, Double> e : ranked) {
@@ -347,7 +359,8 @@ public class RecommendService {
         List<RecommendVO> vos = new ArrayList<>();
         for (Long pid : productIds) {
             Product p = productMap.get(pid);
-            if (p != null && Integer.valueOf(1).equals(p.getStatus())) {
+            // 审计修复：缓存命中路径同样过滤已下架/已软删商品
+            if (isVisible(p)) {
                 // E2E 实测修复：algorithmType 从缓存 member 还原，避免缓存命中后推荐理由角标全部退化为"为你智能精选"
                 vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), algoMap.getOrDefault(pid, 3)));
             }
@@ -411,8 +424,10 @@ public class RecommendService {
 
     /**
      * 将推荐结果写入 Redis Sorted Set。
+     * <p>审计修复：调用方统一传入完整候选池（{@code Math.max(limit, RECOMMEND_NUM)}），
+     * 避免小 num 请求把缓存写成"只有几条"，导致后续大 num 请求缺数据。</p>
      */
-    private void writeToRedis(Long userId, List<RecommendResult> results, int limit) {
+    private void writeToRedis(Long userId, List<RecommendResult> results) {
         if (userId == null || results.isEmpty()) {
             return;
         }
@@ -462,7 +477,8 @@ public class RecommendService {
         List<RecommendVO> vos = new ArrayList<>();
         for (Long pid : productIds) {
             Product p = productMap.get(pid);
-            if (p != null && Integer.valueOf(1).equals(p.getStatus())) {
+            // 审计修复：相似缓存命中路径同样过滤已下架/已软删商品
+            if (isVisible(p)) {
                 vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 2));
             }
         }
@@ -489,6 +505,8 @@ public class RecommendService {
         productMapper.selectPage(hotPage,
                 new LambdaQueryWrapper<Product>()
                         .eq(Product::getStatus, 1)
+                        // 审计修复：显式排除软删商品（Product 无 @TableLogic）
+                        .eq(Product::getIsDeleted, 0)
                         .orderByDesc(Product::getSales)
         );
         List<Product> hotProducts = hotPage.getRecords();
@@ -507,10 +525,23 @@ public class RecommendService {
     // ==================== 工具方法 ====================
 
     /**
+     * 商品可见性统一口径（审计修复）：已上架（status=1）且未软删（is_deleted=0）。
+     * <p>Product 实体没有 {@code @TableLogic}，逻辑删除与下架都不会被 MyBatis-Plus 自动过滤，
+     * 因此所有推荐出口（DB 回源、Redis 缓存命中、ItemCF、热门兜底）都必须显式按此口径过滤。</p>
+     */
+    private static boolean isVisible(Product p) {
+        return p != null
+                && Integer.valueOf(1).equals(p.getStatus())
+                && Integer.valueOf(0).equals(p.getIsDeleted());
+    }
+
+    /**
      * 将 Product 列表与 RecommendResult 的 score/algorithmType 映射为 RecommendVO。
      */
     private List<RecommendVO> toRecommendVOList(List<Product> products, List<RecommendResult> results) {
         Map<Long, Product> productMap = products.stream()
+                // 审计修复：已下架/已软删商品不得进入推荐位
+                .filter(RecommendService::isVisible)
                 .collect(Collectors.toMap(Product::getId, p -> p));
         // E2E 实测修复：必须按 results（已按 score 降序）输出，
         // 不能按 selectBatchIds 的返回顺序（主键序）遍历，否则推荐列表顺序错乱

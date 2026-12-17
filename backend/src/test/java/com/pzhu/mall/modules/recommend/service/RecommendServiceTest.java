@@ -573,6 +573,140 @@ class RecommendServiceTest {
         verify(stringRedisTemplate).expire(eq("mall:recommend:hot:products"), any());
     }
 
+    // ==================== 代码审计修复回归 ====================
+
+    @Test
+    void guessYouLike_smallNum_writesFullPoolToRedis() {
+        // 审计回归：小 num 请求不得污染 Redis 缓存
+        // DB 未命中时统一按 Math.max(limit, RECOMMEND_NUM) 拉完整候选池回写 ZSet，对外按 limit 截取
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:100"), eq(0L), anyLong()))
+                .thenReturn(Collections.emptySet());
+
+        // DB 候选池 20 条（= RecommendCalculateService.RECOMMEND_NUM），score 降序
+        List<RecommendResult> pool = new java.util.ArrayList<>();
+        List<Product> products = new java.util.ArrayList<>();
+        for (int i = 1; i <= 20; i++) {
+            RecommendResult rr = new RecommendResult();
+            rr.setProductId((long) i);
+            rr.setScore(new BigDecimal(String.valueOf(100 - i)));
+            rr.setAlgorithmType(1);
+            pool.add(rr);
+            products.add(product((long) i, "候选" + i, i));
+        }
+        when(recommendResultMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<RecommendResult> p = inv.getArgument(0);
+                    // DB 分页大小必须是完整候选池（20），而不是本次请求的 limit（5）
+                    assertEquals(20L, p.getSize(), "DB 回源必须按完整候选池分页");
+                    p.setRecords(pool);
+                    p.setTotal(20);
+                    return p;
+                });
+        when(productMapper.selectBatchIds(any())).thenReturn(products);
+
+        List<RecommendVO> result = service.guessYouLike(100L, 5);
+
+        // 对外只返回 5 条，且 Top-1 是池内最高分商品
+        assertEquals(5, result.size());
+        assertEquals(1L, result.get(0).getProductId(), "Top-1 必须是池内最高分商品");
+        // Redis 回写完整候选池 20 条（member 格式 productId:algorithmType），不是 5 条
+        verify(zsetOps, times(20)).add(eq("mall:recommend:100"), anyString(), anyDouble());
+        verify(zsetOps).add(eq("mall:recommend:100"), eq("20:1"), anyDouble());
+    }
+
+    @Test
+    void guessYouLike_filtersDeletedAndOfflineProducts() {
+        // 审计回归：DB 回源路径不得返回已下架(status!=1) / 已软删(is_deleted=1) 商品
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:100"), eq(0L), anyLong()))
+                .thenReturn(Collections.emptySet());
+
+        RecommendResult visible = new RecommendResult();
+        visible.setProductId(1L);
+        visible.setScore(new BigDecimal("0.9"));
+        visible.setAlgorithmType(1);
+        RecommendResult deleted = new RecommendResult();
+        deleted.setProductId(2L);
+        deleted.setScore(new BigDecimal("0.8"));
+        deleted.setAlgorithmType(1);
+        RecommendResult offline = new RecommendResult();
+        offline.setProductId(3L);
+        offline.setScore(new BigDecimal("0.7"));
+        offline.setAlgorithmType(1);
+        when(recommendResultMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<RecommendResult> p = inv.getArgument(0);
+                    p.setRecords(List.of(visible, deleted, offline));
+                    p.setTotal(3);
+                    return p;
+                });
+
+        Product pDeleted = product(2L, "已软删商品", 10);
+        pDeleted.setIsDeleted(1);
+        Product pOffline = product(3L, "已下架商品", 10);
+        pOffline.setStatus(2);
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(1L, "正常商品", 10), pDeleted, pOffline));
+
+        List<RecommendVO> result = service.guessYouLike(100L, 10);
+
+        assertEquals(1, result.size());
+        assertEquals(1L, result.get(0).getProductId());
+        assertTrue(result.stream().noneMatch(v -> v.getProductId() == 2L || v.getProductId() == 3L),
+                "已软删/已下架商品不得进入推荐位");
+    }
+
+    @Test
+    void guessYouLike_redisHit_filtersDeletedProducts() {
+        // 审计回归：Redis 缓存命中路径同样过滤已下架/已软删商品
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        ZSetOperations.TypedTuple<String> t1 = mock(ZSetOperations.TypedTuple.class);
+        when(t1.getValue()).thenReturn("1:1");
+        when(t1.getScore()).thenReturn(0.9);
+        ZSetOperations.TypedTuple<String> t2 = mock(ZSetOperations.TypedTuple.class);
+        when(t2.getValue()).thenReturn("2:1");
+        when(t2.getScore()).thenReturn(0.8);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:100"), eq(0L), anyLong()))
+                .thenReturn(new java.util.LinkedHashSet<>(List.of(t1, t2)));
+
+        Product pDeleted = product(2L, "已软删商品", 10);
+        pDeleted.setIsDeleted(1);
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(1L, "正常商品", 10), pDeleted));
+
+        List<RecommendVO> result = service.guessYouLike(100L, 10);
+
+        assertEquals(1, result.size());
+        assertEquals(1L, result.get(0).getProductId());
+    }
+
+    @Test
+    void similar_filtersDeletedProducts() {
+        // 审计回归：ItemCF 相似结果不得包含已软删商品
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+
+        Map<Long, Double> scores = new HashMap<>();
+        scores.put(500L, 0.9);
+        scores.put(501L, 0.8);
+        when(recommendCalculateService.computeSimilarProducts(1L, 5)).thenReturn(scores);
+
+        Product pDeleted = product(501L, "已软删商品", 10);
+        pDeleted.setIsDeleted(1);
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(500L, "相似商品", 10), pDeleted));
+
+        List<RecommendVO> result = service.similar(1L, 5);
+
+        assertEquals(1, result.size());
+        assertEquals(500L, result.get(0).getProductId());
+    }
+
     // ==================== helpers ====================
 
     private static Product product(Long id, String name, int sales) {

@@ -103,6 +103,32 @@ public class ReviewService {
     }
 
     /**
+     * 批量查询已评价的订单项 ID（订单详情回填 reviewed 标识）。
+     * <p>审计修复：此前前端按 productId 逐个请求评价列表再匹配 orderItemId，
+     * 存在 N+1 与分页截断（pageSize=100）问题；改为服务端一次 IN 查询。</p>
+     *
+     * @param orderItemIds 订单项 ID 集合
+     * @return 其中已存在评价记录的订单项 ID 集合（入参为空时返回空集合）
+     */
+    public Set<Long> selectReviewedOrderItemIds(java.util.Collection<Long> orderItemIds) {
+        if (orderItemIds == null || orderItemIds.isEmpty()) {
+            return java.util.Collections.emptySet();
+        }
+        List<Review> reviews = reviewMapper.selectList(
+                new LambdaQueryWrapper<Review>()
+                        .select(Review::getOrderItemId)
+                        .in(Review::getOrderItemId, orderItemIds)
+        );
+        if (reviews == null || reviews.isEmpty()) {
+            return java.util.Collections.emptySet();
+        }
+        return reviews.stream()
+                .map(Review::getOrderItemId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    /**
      * 查询商品评价列表（分页）。
      * <p>H-22 修复：原实现 selectList 全量返回，热门商品评价量大时响应膨胀；改为分页查询。</p>
      * <p>FRONT-04 修复：返回 ReviewVO（含 userNickname），批量联表 user 表填充评价人昵称，

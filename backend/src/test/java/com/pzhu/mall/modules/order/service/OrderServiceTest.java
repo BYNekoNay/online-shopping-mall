@@ -505,6 +505,37 @@ class OrderServiceTest {
         verify(behaviorService, never()).record(anyLong(), anyLong(), eq(4));
     }
 
+    // ==================== getDetail（审计修复：批量回填已评价标识） ====================
+
+    @Test
+    void getDetail_backfillsReviewedFlag() {
+        // 审计回归：订单详情一次性批量回填"已评价"标识，
+        // 替代前端按 productId 逐个拉评价列表再匹配 orderItemId 的 N+1 + 分页截断探测
+        LoginUserContext.set(100L, 1);
+        Order order = new Order();
+        order.setId(1L);
+        order.setUserId(100L);
+        order.setStatus(4);
+        order.setIsDeleted(0);
+        when(orderMapper.selectById(1L)).thenReturn(order);
+
+        OrderItem reviewed = item(61L, 10L, null, 1);
+        reviewed.setIsGift(0);
+        OrderItem pending = item(62L, 11L, null, 1);
+        pending.setIsGift(0);
+        when(orderItemMapper.selectList(any())).thenReturn(Arrays.asList(reviewed, pending));
+        when(reviewService.selectReviewedOrderItemIds(any())).thenReturn(java.util.Set.of(61L));
+
+        var vo = service.getDetail(1L);
+
+        assertNotNull(vo);
+        assertEquals(2, vo.getItems().size());
+        assertTrue(vo.getItems().get(0).getReviewed(), "已评价的订单项必须回填 reviewed=true");
+        assertFalse(vo.getItems().get(1).getReviewed(), "未评价的订单项必须回填 reviewed=false");
+        // 只查一次（批量 IN 查询），不是逐项查询
+        verify(reviewService, times(1)).selectReviewedOrderItemIds(any());
+    }
+
     // ==================== deleteOrder（B-1 删除订单） ====================
 
     private static Order cancelledOrder(Long id, Long userId) {

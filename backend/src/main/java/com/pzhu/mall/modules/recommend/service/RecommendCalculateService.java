@@ -117,6 +117,9 @@ public class RecommendCalculateService {
                     new LambdaQueryWrapper<UserBehavior>()
                             .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
                             .orderByAsc(UserBehavior::getUserId)
+                            // 审计修复：LIMIT/OFFSET 分页必须有唯一排序键兜底，
+                            // 仅按 user_id 排序时同 user_id 的多行顺序不稳定，跨页可能漏行或重复读取
+                            .orderByAsc(UserBehavior::getId)
             ).getRecords();
             allBehaviors.addAll(pageData);
             // E2E 实测修复：MyBatis-Plus 分页插件会把超大 pageSize 截断为 maxLimit（MyBatisPlusConfig=100），

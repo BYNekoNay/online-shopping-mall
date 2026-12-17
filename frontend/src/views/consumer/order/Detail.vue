@@ -163,8 +163,8 @@
             </el-form-item>
             <el-form-item label="退款类型" required>
               <el-radio-group v-model="refundForm.type">
-                <el-radio :label="1">仅退款</el-radio>
-                <el-radio :label="2">退货退款</el-radio>
+                <el-radio :value="1">仅退款</el-radio>
+                <el-radio :value="2">退货退款</el-radio>
               </el-radio-group>
             </el-form-item>
             <el-form-item label="退款金额" required>
@@ -201,7 +201,6 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/order'
-import { getProductReviews } from '@/api/product'
 import { queryLogistics } from '@/api/logistics'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
 
@@ -237,7 +236,7 @@ async function loadOrder() {
   try {
     const data = await request.getOrderDetail(route.params.id)
     order.value = data
-    await loadReviewedState()
+    loadReviewedState()
   } catch {
     ElMessage.error('加载订单失败')
   }
@@ -309,30 +308,18 @@ function openReviewDialog(item) {
 }
 
 /**
- * 探测订单项是否已评价。
- * 订单明细接口未返回"已评价"标识，故拉取各商品评价列表（ReviewVO 含 orderItemId）做匹配；
- * 查询失败静默降级——提交时后端仍有"该订单项已评价"幂等兜底（review 表 order_item_id 唯一）。
+ * 读取订单项"已评价"状态。
+ * 审计修复：后端订单详情已批量回填 reviewed 字段（OrderService.toVO 一次 IN 查询 review 表），
+ * 前端不再按 productId 逐个请求评价列表做匹配（消除 N+1 与 pageSize=100 截断问题）。
+ * 提交时后端仍有"该订单项已评价"幂等兜底（review 表 order_item_id 唯一）。
  */
-async function loadReviewedState() {
-  const items = (order.value.items || []).filter((i) => !i.isGift)
-  if (!items.length) {
-    reviewedMap.value = {}
-    return
-  }
+function loadReviewedState() {
   const map = {}
-  await Promise.all(
-    items.map(async (item) => {
-      try {
-        const res = await getProductReviews(item.productId, { pageNum: 1, pageSize: 100 })
-        const records = res?.records || []
-        if (records.some((r) => String(r.orderItemId) === String(item.id))) {
-          map[item.id] = true
-        }
-      } catch {
-        // 忽略：不影响评价入口展示，提交时后端幂等兜底
-      }
-    })
-  )
+  ;(order.value.items || []).forEach((item) => {
+    if (item.reviewed) {
+      map[item.id] = true
+    }
+  })
   reviewedMap.value = map
 }
 

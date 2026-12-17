@@ -15,6 +15,8 @@ public class OrderItemVO {
     private BigDecimal price;
     private Integer quantity;
     private Integer isGift;
+    /** 该订单项是否已评价（订单详情由 OrderService 批量查 review 表回填，消除前端 N+1 探测） */
+    private Boolean reviewed;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -32,4 +34,6 @@ public class OrderItemVO {
     public void setQuantity(Integer quantity) { this.quantity = quantity; }
     public Integer getIsGift() { return isGift; }
     public void setIsGift(Integer isGift) { this.isGift = isGift; }
+    public Boolean getReviewed() { return reviewed; }
+    public void setReviewed(Boolean reviewed) { this.reviewed = reviewed; }
 }
