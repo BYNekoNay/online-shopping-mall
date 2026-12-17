@@ -83,7 +83,10 @@ const nickname = computed(() => userStore.nickname)
 const cartCount = computed(() => cartStore.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0))
 
 onMounted(() => {
-  if (userStore.token) {
+  // E2E 实测修复：仅消费者(role=1)才有购物车。商家/管理员访问商城前台时若仍请求 /api/cart，
+  // 后端返回业务码 10003（权限不足）会被响应拦截器整体 router.push('/403')，
+  // 导致管理员/商家打开首页就被弹到 403 页（而本布局本就为 role=3 提供了"管理后台"入口）。
+  if (userStore.token && Number(userStore.role) === 1) {
     cartStore.fetchList()
   }
 })

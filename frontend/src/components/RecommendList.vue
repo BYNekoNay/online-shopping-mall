@@ -174,7 +174,13 @@ function reportExposure() {
   recommendExposure({ source: source(), productIds }).catch(() => {})
 }
 
-/** IntersectionObserver：推荐区域进入视口比例 ≥30% 才上报曝光（真实可见才算曝光）。 */
+/** IntersectionObserver：推荐区域进入视口比例 ≥30% 才上报曝光（真实可见才算曝光）。
+ *
+ * E2E 实测修复：推荐区可能远高于视口（首页"猜你喜欢"10 条卡片在窄屏下约 2300px，
+ * 视口仅 667px），若按"区域自身高度"算比例，最大可见比例只有 0.287 < 0.3，
+ * 曝光埋点永远不会触发。故改为：可见高度 ≥ 30% × min(区域高度, 视口高度)，
+ * 短区域与原语义完全一致，高区域退化为"推荐区占满视口 30%"。
+ */
 let observer = null
 
 function observeExposure() {
@@ -187,12 +193,15 @@ function observeExposure() {
     observer = new window.IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= EXPOSURE_RATIO) {
+          if (!entry.isIntersecting) continue
+          const base = Math.min(entry.boundingClientRect.height || 0, window.innerHeight || 0)
+          if (base > 0 && entry.intersectionRect.height >= EXPOSURE_RATIO * base) {
             reportExposure()
           }
         }
       },
-      { threshold: [EXPOSURE_RATIO] }
+      // 密集阈值：滚动过程中比例每变化 5% 就回调一次，避免"刚好落在两个阈值之间"漏报
+      { threshold: Array.from({ length: 21 }, (_, i) => i / 20) }
     )
   }
   const el = rootRef.value
