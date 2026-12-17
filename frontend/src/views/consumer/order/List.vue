@@ -137,7 +137,7 @@ function formatStatus(status) {
   return statusMap[status] || '未知'
 }
 
-/** 订单商品图兜底：占位/空图 → picsum。 */
+/** 订单商品图兜底：占位/空图 → 本地内联 SVG。 */
 function resolvedItemImage(item) {
   return resolveImg(item.productImage || '', item.productId ?? item.productName ?? 'default', 120, 120)
 }

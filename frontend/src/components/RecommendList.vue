@@ -247,12 +247,12 @@ function seedOf(item) {
   return String(seed)
 }
 
-/** 占位图/空图 → picsum 确定性兜底图。 */
+/** 占位图/空图 → 本地内联 SVG 确定性兜底图。 */
 function resolvedSrc(item) {
   return resolveImg(item?.mainImage || '', seedOf(item), 400, 400)
 }
 
-/** 图片加载失败时的兜底处理（防止 picsum 本身不可达时显示破图）。 */
+/** 图片加载失败时的兜底处理（切换为本地内联 SVG，零外网请求、不显示破图）。 */
 function handleImgError(event) {
   const img = event && event.target
   if (!img || !img.tagName || img.tagName.toLowerCase() !== 'img') return

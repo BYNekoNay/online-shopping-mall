@@ -99,7 +99,7 @@ const selectedTotal = computed(() => cartStore.getSelectedTotal())
 const allSelected = computed(() => items.value.length > 0 && items.value.every((i) => i.selected))
 const partialSelected = computed(() => items.value.some((i) => i.selected) && !allSelected.value)
 
-/** 购物车商品图兜底：占位/空图 → picsum。
+/** 购物车商品图兜底：占位/空图 → 本地内联 SVG。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图片恒走占位图兜底）。 */
 function resolvedItemImage(item) {
   return resolveImg(item.mainImage || item.productImage || '', item.productId ?? item.productName ?? 'default', 160, 160)

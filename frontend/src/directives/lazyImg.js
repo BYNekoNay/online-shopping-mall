@@ -6,8 +6,8 @@
  *
  * 行为：
  * 1. 进入视口（含 200px 预加载区）前不设置 src，避免占位图/坏图直显；
- * 2. 进入视口后设置 data-src（原始地址）或 data-seed 对应的 picsum 兜底图；
- * 3. 图片加载失败（onerror）自动切换到 picsum 兜底图；
+ * 2. 进入视口后设置 data-src（原始地址）或 data-seed 对应的本地内联 SVG 兜底图；
+ * 3. 图片加载失败（onerror）自动切换到本地内联 SVG 兜底图；
  * 4. 不支持 IntersectionObserver 的环境直接加载（退化为普通 img）。
  */
 
