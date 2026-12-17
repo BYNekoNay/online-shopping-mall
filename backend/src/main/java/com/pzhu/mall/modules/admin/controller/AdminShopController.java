@@ -74,7 +74,7 @@ public class AdminShopController {
 
     @Operation(summary = "审核店铺")
     @PutMapping("/{id}/audit")
-    public Result<Void> audit(@PathVariable Long id, @RequestBody AuditDTO dto) {
+    public Result<Void> audit(@PathVariable Long id, @org.springframework.validation.annotation.Validated @RequestBody AuditDTO dto) {
         shopService.audit(id, dto.getApproved(), dto.getReason());
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(
@@ -105,7 +105,9 @@ public class AdminShopController {
     }
 
     public static class AuditDTO {
+        @javax.validation.constraints.NotNull(message = "approved 不能为空")
         private Boolean approved;
+        @javax.validation.constraints.Size(max = 255, message = "审核原因最长255字符")
         private String reason;
         public Boolean getApproved() { return approved; }
         public void setApproved(Boolean approved) { this.approved = approved; }

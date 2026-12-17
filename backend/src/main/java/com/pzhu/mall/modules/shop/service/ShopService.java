@@ -20,6 +20,10 @@ public class ShopService {
     private final ShopMapper shopMapper;
     private final UserMapper userMapper;
 
+    /** 角色升级后清除账号状态缓存，使新角色立即生效（JwtInterceptor 以缓存/DB 中的角色为准） */
+    @javax.annotation.Resource
+    private com.pzhu.mall.security.AccountStatusService accountStatusService;
+
     public ShopService(ShopMapper shopMapper, UserMapper userMapper) {
         this.shopMapper = shopMapper;
         this.userMapper = userMapper;
@@ -192,6 +196,10 @@ public class ShopService {
                             .eq(User::getId, shop.getMerchantUserId())
                             .eq(User::getIsDeleted, 0)
             );
+            // 角色缓存立即失效，审核通过后旧 token 即可按商家角色访问（无需重新登录）
+            if (accountStatusService != null) {
+                accountStatusService.evict(shop.getMerchantUserId());
+            }
         }
     }
 

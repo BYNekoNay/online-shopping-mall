@@ -63,7 +63,10 @@ class AddressServiceTest {
         a.setId(1L);
         a.setIsDefault(0);
         when(addressMapper.selectCount(any())).thenReturn(0L);
-        when(addressMapper.insert(any())).thenReturn(1);
+        when(addressMapper.insert(any())).thenAnswer(inv -> {
+            inv.getArgument(0, Address.class).setId(1L);
+            return 1;
+        });
 
         Long id = service.add(100L, a);
 

@@ -193,14 +193,21 @@ public class OrderGroupProcessor {
         BigDecimal couponDiscount = BigDecimal.ZERO;
         if (applyCoupon && dto.getUserCouponId() != null) {
             List<Long> categoryIds = new ArrayList<>();
+            // 安全修复：按品类累计商品小计，品类券仅按命中品类金额计算门槛与折扣
+            java.util.Map<Long, BigDecimal> categoryAmounts = new java.util.HashMap<>();
             for (ProductItemDTO item : groupItems) {
                 Product p = productMapper.selectById(item.getProductId());
                 if (p != null && p.getCategoryId() != null) {
                     categoryIds.add(p.getCategoryId());
+                    Sku s = item.getSkuId() != null ? skuMapper.selectById(item.getSkuId()) : null;
+                    BigDecimal unit = s != null ? s.getPrice() : p.getPrice();
+                    BigDecimal amount = unit != null && item.getQuantity() != null
+                            ? unit.multiply(new BigDecimal(item.getQuantity())) : BigDecimal.ZERO;
+                    categoryAmounts.merge(p.getCategoryId(), amount, BigDecimal::add);
                 }
             }
             couponDiscount = couponService.calculateDiscountByUserCoupon(
-                    dto.getUserCouponId(), goodsAmount, userId, shopId, categoryIds);
+                    dto.getUserCouponId(), goodsAmount, userId, shopId, categoryIds, categoryAmounts);
         }
 
         // 积分抵扣
@@ -253,7 +260,9 @@ public class OrderGroupProcessor {
         // 标记优惠券已使用
         // H-6 修复：仅在首个成功分组核销一次；原实现每个分组都 markUsed，
         // 第二分组因券已被首组事务置为已使用（WHERE status=0 命中 0 行）必然失败
-        if (applyCoupon && dto.getUserCouponId() != null) {
+        // 安全修复：仅当本组实际产生抵扣（couponDiscount > 0，即券适用于本组店铺/品类）才核销，
+        // 防止不匹配的优惠券被"白核销"（未抵扣却被消耗）
+        if (applyCoupon && dto.getUserCouponId() != null && couponDiscount.compareTo(BigDecimal.ZERO) > 0) {
             couponService.markUsed(dto.getUserCouponId(), order.getId(), userId);
         }
 

@@ -69,6 +69,7 @@ public class SystemConfigService {
             exist.setUpdateTime(LocalDateTime.now());
             systemConfigMapper.insert(exist);
         }
-        log.info("[系统配置] 更新 key={}, value={}", key, value);
+        // 安全修复：日志不再打印配置明文值（可能包含密钥/第三方 token 等敏感参数），仅记录 key 与长度
+        log.info("[系统配置] 更新 key={}, valueLength={}", key, value != null ? value.length() : 0);
     }
 }

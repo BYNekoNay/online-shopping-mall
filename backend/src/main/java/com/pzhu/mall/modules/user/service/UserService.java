@@ -17,6 +17,9 @@ public class UserService {
 
     private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder();
 
+    /** 安全修复：用户不存在时也执行一次 BCrypt 比对，消除时序差异导致的用户名枚举 */
+    private static final String DUMMY_HASH = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+
     private final UserMapper userMapper;
     private final JwtUtil jwtUtil;
     private final LoginAttemptService loginAttemptService;
@@ -36,6 +39,8 @@ public class UserService {
         if (rawPassword == null || rawPassword.length() < 8) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "密码长度至少 8 位");
         }
+        // 安全修复：同 IP 注册频率限制（防脚本批量注册垃圾账号）
+        loginAttemptService.checkRegisterAllowed();
         LambdaQueryWrapper<User> qw = new LambdaQueryWrapper<>();
         qw.eq(User::getUsername, username).eq(User::getIsDeleted, 0);
         if (userMapper.selectCount(qw) > 0) {
@@ -79,6 +84,7 @@ public class UserService {
             }
             throw new BusinessException(ErrorCode.PARAM_ERROR, "注册信息冲突，请检查输入");
         }
+        loginAttemptService.recordRegister();
         return user.getId();
     }
 
@@ -93,7 +99,14 @@ public class UserService {
         qw.eq(User::getUsername, username).eq(User::getIsDeleted, 0);
         User user = userMapper.selectOne(qw);
 
-        if (user == null || !ENCODER.matches(rawPassword, user.getPassword())) {
+        if (user == null) {
+            // 安全修复：用户不存在时同样执行一次 BCrypt 比对（针对固定 DUMMY_HASH），
+            // 与真实用户路径的耗时应答时间一致，无法通过响应时间枚举用户名是否存在
+            ENCODER.matches(rawPassword, DUMMY_HASH);
+            loginAttemptService.recordFailure(username);
+            throw new BusinessException(ErrorCode.USERNAME_OR_PASSWORD_ERROR);
+        }
+        if (!ENCODER.matches(rawPassword, user.getPassword())) {
             loginAttemptService.recordFailure(username);
             throw new BusinessException(ErrorCode.USERNAME_OR_PASSWORD_ERROR);
         }

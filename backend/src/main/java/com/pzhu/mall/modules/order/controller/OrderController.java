@@ -32,7 +32,7 @@ public class OrderController {
 
     @Operation(summary = "提交订单")
     @PostMapping
-    public Result<List<OrderVO>> create(@RequestBody CreateOrderDTO dto) {
+    public Result<List<OrderVO>> create(@Validated @RequestBody CreateOrderDTO dto) {
         return Result.success(orderService.createOrder(dto));
     }
 

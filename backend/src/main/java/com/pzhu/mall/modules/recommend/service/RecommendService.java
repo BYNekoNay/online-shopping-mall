@@ -136,6 +136,10 @@ public class RecommendService {
             log.info("[推荐-相似商品] 商品={} 命中Redis缓存，返回{}条", productId, cached.size());
             return fillRating(cached);
         }
+        // 安全修复：空结果短 TTL 缓存标记，防止不存在的/无相似结果的商品被反复请求触发全表 ItemCF 计算（缓存穿透）
+        if (isSimilarEmptyMarked(productId)) {
+            return List.of();
+        }
 
         // 2. ItemCF 实时计算相似商品
         Map<Long, Double> similarScores = recommendCalculateService.computeSimilarProducts(productId, limit);
@@ -175,10 +179,36 @@ public class RecommendService {
             List<RecommendVO> similarHotVos = similarHotPage.getRecords().stream()
                     .map(p -> RecommendVO.from(p, 0.0, 4))
                     .collect(Collectors.toList());
+            if (similarHotVos.isEmpty()) {
+                markSimilarEmpty(productId);
+            }
             return fillRating(similarHotVos);
         }
         log.info("[推荐-相似商品] 商品={} 不存在，返回空列表", productId);
+        markSimilarEmpty(productId);
         return List.of();
+    }
+
+    /** 安全修复：相似推荐空结果防穿透标记 key（短 TTL 60s，避免商品上架/行为更新后长时间无结果） */
+    private static final String SIMILAR_EMPTY_KEY_PREFIX = RedisKeyPrefix.RECOMMEND + ":similar:empty:";
+
+    private boolean isSimilarEmptyMarked(Long productId) {
+        try {
+            return Boolean.TRUE.equals(stringRedisTemplate.hasKey(SIMILAR_EMPTY_KEY_PREFIX + productId));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void markSimilarEmpty(Long productId) {
+        try {
+            org.springframework.data.redis.core.ValueOperations<String, String> ops = stringRedisTemplate.opsForValue();
+            if (ops != null) {
+                ops.set(SIMILAR_EMPTY_KEY_PREFIX + productId, "1", java.time.Duration.ofSeconds(60));
+            }
+        } catch (Exception e) {
+            log.debug("[推荐-相似商品] 写入空结果标记失败 productId={}", productId, e);
+        }
     }
 
     /**

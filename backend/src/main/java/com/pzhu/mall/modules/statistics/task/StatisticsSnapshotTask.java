@@ -50,6 +50,19 @@ public class StatisticsSnapshotTask {
     @Scheduled(cron = "0 0 1 * * ?")
     public void preComputePlatformDashboard() {
         log.info("[统计任务] 开始预计算平台看板指标");
+        // 安全修复：分布式锁，防止多实例部署下重复预计算（Redis 异常时降级放行）
+        boolean locked = false;
+        try {
+            Boolean ok = stringRedisTemplate.opsForValue().setIfAbsent(
+                    RedisKeyPrefix.STATISTICS + ":task:lock:platform", "1", Duration.ofMinutes(30));
+            locked = Boolean.TRUE.equals(ok);
+        } catch (Exception ignored) {
+            locked = true;
+        }
+        if (!locked) {
+            log.info("[统计任务] 已有其他实例在执行平台看板预计算，本次跳过");
+            return;
+        }
         try {
             var data = platformStatisticsService.getDashboard();
             String json = objectMapper.writeValueAsString(data);
@@ -58,6 +71,12 @@ public class StatisticsSnapshotTask {
                     DASHBOARD_CACHE_KEY, data.get("gmv"), data.get("orderCount"));
         } catch (Exception e) {
             log.error("[统计任务] 平台看板预计算失败", e);
+        } finally {
+            try {
+                stringRedisTemplate.delete(RedisKeyPrefix.STATISTICS + ":task:lock:platform");
+            } catch (Exception ignored) {
+                // 锁带 TTL，自动释放
+            }
         }
     }
 

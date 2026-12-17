@@ -53,7 +53,7 @@ public class AdminProductController {
     @Operation(summary = "审核商品")
     @PutMapping("/{id}/audit")
     @Transactional
-    public Result<Void> audit(@PathVariable Long id, @RequestBody AuditDTO dto) {
+    public Result<Void> audit(@PathVariable Long id, @org.springframework.validation.annotation.Validated @RequestBody AuditDTO dto) {
         Product product = productMapper.selectById(id);
         if (product == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);

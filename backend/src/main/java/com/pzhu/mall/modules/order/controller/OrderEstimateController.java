@@ -72,7 +72,12 @@ public class OrderEstimateController {
         Long userId = LoginUserContext.getCurrentUserId();
 
         // 获取收货地址信息
-        Address address = addressMapper.selectById(request.getAddressId());
+        // 安全修复：校验地址归属，禁止用他人 addressId 套取运费省份信息
+        Address address = request.getAddressId() != null ? addressMapper.selectById(request.getAddressId()) : null;
+        if (address != null && userId != null && address.getUserId() != null && !address.getUserId().equals(userId)) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.FORBIDDEN, "无权使用该收货地址");
+        }
         String province = address != null ? address.getProvince() : "";
 
         List<ProductItemDTO> items = request.getProductItems();
@@ -103,7 +108,14 @@ public class OrderEstimateController {
             List<OrderEstimateVO.ItemEstimateVO> itemVOs = new ArrayList<>();
             // FRONT-07 修复：收集分组内商品品类 ID，供品类券适用范围校验（与下单侧一致）
             java.util.Set<Long> categoryIds = new java.util.LinkedHashSet<>();
+            // 安全修复：按品类累计小计，品类券仅按命中品类金额计价（与下单侧 OrderGroupProcessor 同口径）
+            java.util.Map<Long, BigDecimal> categoryAmounts = new java.util.HashMap<>();
             for (ProductItemDTO item : groupItems) {
+                // 安全修复：数量必须为正整数，防止 null 触发 NPE、负数/0 产生负金额估价
+                if (item.getQuantity() == null || item.getQuantity() <= 0) {
+                    throw new com.pzhu.mall.common.exception.BusinessException(
+                            com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "商品数量必须大于0");
+                }
                 Product product = productMapper.selectById(item.getProductId());
                 if (product != null && product.getCategoryId() != null) {
                     categoryIds.add(product.getCategoryId());
@@ -124,6 +136,9 @@ public class OrderEstimateController {
                 BigDecimal unitPrice = sku != null ? sku.getPrice() : product.getPrice();
                 BigDecimal itemAmount = unitPrice.multiply(new BigDecimal(item.getQuantity()));
                 goodsAmount = goodsAmount.add(itemAmount);
+                if (product != null && product.getCategoryId() != null) {
+                    categoryAmounts.merge(product.getCategoryId(), itemAmount, BigDecimal::add);
+                }
 
                 OrderEstimateVO.ItemEstimateVO itemVO = new OrderEstimateVO.ItemEstimateVO();
                 itemVO.setProductId(item.getProductId());
@@ -141,7 +156,6 @@ public class OrderEstimateController {
             // 归属/状态/有效期/店铺券/品类券适用范围，与下单侧 OrderGroupProcessor 完全同口径）
             BigDecimal couponDiscount = BigDecimal.ZERO;
             if (request.getCouponId() != null && !couponProcessed) {
-                couponProcessed = true;
                 com.pzhu.mall.modules.marketing.entity.UserCoupon userCoupon =
                         userCouponMapper.selectOne(
                                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.marketing.entity.UserCoupon>()
@@ -152,7 +166,11 @@ public class OrderEstimateController {
                         );
                 if (userCoupon != null) {
                     couponDiscount = couponService.calculateDiscountByUserCoupon(
-                            userCoupon.getId(), goodsAmount, userId, shopId, new ArrayList<>(categoryIds));
+                            userCoupon.getId(), goodsAmount, userId, shopId, new ArrayList<>(categoryIds), categoryAmounts);
+                    // 安全修复：仅本分组实际产生抵扣才视为已处理，券不适用当前分组时后续分组仍可命中
+                    if (couponDiscount.compareTo(BigDecimal.ZERO) > 0) {
+                        couponProcessed = true;
+                    }
                 }
             }
 

@@ -192,19 +192,25 @@ class ProductServiceTest {
 
     @Test
     void listPage_keywordFirstPage_recordsSearchHistory() {
-        ProductQueryDTO query = new ProductQueryDTO();
-        query.setPageNum(1);
-        query.setPageSize(10);
-        query.setKeyword("手机");
-        Page<Product> page = new Page<>(1, 10);
-        page.setRecords(Collections.emptyList());
-        page.setTotal(0);
-        when(productMapper.selectPage(any(), any())).thenReturn(page);
+        // 安全修复：仅登录用户记录搜索历史（匿名不再以 userId=0 落库）
+        com.pzhu.mall.security.LoginUserContext.set(100L, 1);
+        try {
+            ProductQueryDTO query = new ProductQueryDTO();
+            query.setPageNum(1);
+            query.setPageSize(10);
+            query.setKeyword("手机");
+            Page<Product> page = new Page<>(1, 10);
+            page.setRecords(Collections.emptyList());
+            page.setTotal(0);
+            when(productMapper.selectPage(any(), any())).thenReturn(page);
 
-        PageResult<ProductVO> result = service.listPage(query);
+            PageResult<ProductVO> result = service.listPage(query);
 
-        assertNotNull(result);
-        verify(searchHistoryMapper).insert(any());
+            assertNotNull(result);
+            verify(searchHistoryMapper).insert(any());
+        } finally {
+            com.pzhu.mall.security.LoginUserContext.clear();
+        }
     }
 
     @Test

@@ -40,6 +40,7 @@ class StatisticsSnapshotTaskTest {
         when(platformStatisticsService.getDashboard()).thenReturn(data);
         ValueOperations<String, String> valueOps = mock(ValueOperations.class);
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), any(java.time.Duration.class))).thenReturn(true);
 
         task.preComputePlatformDashboard();
 
@@ -52,6 +53,7 @@ class StatisticsSnapshotTaskTest {
         when(platformStatisticsService.getDashboard()).thenThrow(new RuntimeException("boom"));
         ValueOperations<String, String> valueOps = mock(ValueOperations.class);
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), any(java.time.Duration.class))).thenReturn(true);
 
         task.preComputePlatformDashboard();
 

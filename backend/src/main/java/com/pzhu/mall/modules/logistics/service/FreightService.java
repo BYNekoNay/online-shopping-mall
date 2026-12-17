@@ -77,7 +77,9 @@ public class FreightService {
                     Object regionObj = rule.get("region");
                     if (regionObj != null && Objects.equals(region, regionObj.toString())) {
                         Object feeObj = rule.getOrDefault("fee", 0);
-                        return new BigDecimal(feeObj.toString());
+                        BigDecimal fee = new BigDecimal(feeObj.toString());
+                        // 兜底：即使库中存在历史脏数据（负运费）也不允许产生负向运费
+                        return fee.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : fee;
                     }
                 }
             } catch (Exception e) {
@@ -119,7 +121,24 @@ public class FreightService {
         }
         if (template.getRegionRuleJson() != null && !template.getRegionRuleJson().isBlank()) {
             try {
-                new com.fasterxml.jackson.databind.ObjectMapper().readTree(template.getRegionRuleJson());
+                com.fasterxml.jackson.databind.JsonNode root = MAPPER.readTree(template.getRegionRuleJson());
+                // 安全修复：region_rule_json 必须是数组，且每条规则的 fee 必须存在且非负，
+                // 防止负运费规则被用于恶意抬高订单实付或扭曲结算金额
+                if (!root.isArray()) {
+                    throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "运费区域规则必须是数组");
+                }
+                for (com.fasterxml.jackson.databind.JsonNode rule : root) {
+                    com.fasterxml.jackson.databind.JsonNode fee = rule.get("fee");
+                    if (fee == null || !fee.isNumber()) {
+                        throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR,
+                                "运费区域规则每条必须包含数字类型的 fee");
+                    }
+                    if (fee.decimalValue().compareTo(java.math.BigDecimal.ZERO) < 0) {
+                        throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "区域运费不能为负数");
+                    }
+                }
+            } catch (BusinessException e) {
+                throw e;
             } catch (Exception e) {
                 throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "运费区域规则 JSON 格式不正确");
             }

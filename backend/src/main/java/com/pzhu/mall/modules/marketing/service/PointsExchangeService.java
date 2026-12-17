@@ -61,6 +61,9 @@ public class PointsExchangeService {
                 (long) Math.ceil((double) page.getTotal() / pageSize), page.getRecords());
     }
 
+    /** 单次兑换数量上限：防止超大数量配合长整型/整型计算溢出（如 pointsCost * quantity 溢出为负数反而给用户加分） */
+    private static final int MAX_EXCHANGE_QUANTITY = 99;
+
     /**
      * 兑换商品（原子扣库存 + 原子扣积分，不足回滚）。
      */
@@ -69,32 +72,43 @@ public class PointsExchangeService {
         if (quantity <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换数量必须大于0");
         }
+        if (quantity > MAX_EXCHANGE_QUANTITY) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "单次兑换数量不能超过" + MAX_EXCHANGE_QUANTITY);
+        }
         PointsGoods goods = pointsGoodsMapper.selectById(goodsId);
         if (goods == null || !Integer.valueOf(1).equals(goods.getStatus())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换商品不存在或已下架");
         }
-        // 1. 原子扣库存（WHERE status=1 AND stock>=quantity 防并发超兑）
+        if (goods.getPointsCost() == null || goods.getPointsCost() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换商品积分配置异常");
+        }
+        // 安全修复：用 long 计算总积分并做上界校验，禁止 int 溢出为负（此前溢出后 points - 负数 = 加分）
+        long costLong = (long) goods.getPointsCost() * quantity;
+        if (costLong > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换所需积分超出范围");
+        }
+        int cost = (int) costLong;
+        // 1. 原子扣库存（WHERE status=1 AND stock>=quantity 防并发超兑；参数化占位替代字符串拼接）
         int updated = pointsGoodsMapper.update(null,
                 new LambdaUpdateWrapper<PointsGoods>()
-                        .setSql("stock = stock - " + quantity)
+                        .setSql("stock = stock - {0}", quantity)
                         .eq(PointsGoods::getId, goodsId)
                         .eq(PointsGoods::getStatus, 1)
                         .ge(PointsGoods::getStock, quantity));
         if (updated == 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换库存不足");
         }
-        int cost = goods.getPointsCost() * quantity;
         // 2. 原子扣积分（WHERE points>=cost）
         boolean pointsOk = userMapper.update(null,
                 new LambdaUpdateWrapper<User>()
-                        .setSql("points = points - " + cost)
+                        .setSql("points = points - {0}", cost)
                         .eq(User::getId, userId)
                         .ge(User::getPoints, cost)) > 0;
         if (!pointsOk) {
             // 回滚库存（原子归还）
             pointsGoodsMapper.update(null,
                     new LambdaUpdateWrapper<PointsGoods>()
-                            .setSql("stock = stock + " + quantity)
+                            .setSql("stock = stock + {0}", quantity)
                             .eq(PointsGoods::getId, goodsId));
             throw new BusinessException(ErrorCode.PARAM_ERROR, "积分不足");
         }

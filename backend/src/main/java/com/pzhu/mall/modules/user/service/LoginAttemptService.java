@@ -55,6 +55,10 @@ public class LoginAttemptService {
         Long.class
     );
 
+    /** 安全修复：单 IP 每小时注册次数上限（注册接口无验证码，防止批量注册垃圾账号） */
+    private static final int REGISTER_MAX_PER_HOUR = 5;
+    private static final long REGISTER_WINDOW_SECONDS = 3600;
+
     public void recordFailure(String username) {
         String ip = getClientIp();
         // 用户名 + IP 维度：仅锁定该 IP 对该用户名的登录，不影响其他 IP
@@ -81,6 +85,25 @@ public class LoginAttemptService {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY,
                     "登录失败次数过多，请 " + LOCK_SECONDS / 60 + " 分钟后再试");
         }
+    }
+
+    /** 注册限流：同 IP 每小时最多 5 次注册，超出直接拒绝 */
+    public void checkRegisterAllowed() {
+        String ip = getClientIp();
+        if (count(registerKey(ip)) >= REGISTER_MAX_PER_HOUR) {
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "注册过于频繁，请稍后再试");
+        }
+    }
+
+    /** 注册成功后计数（同一 IP 每小时窗口内累加） */
+    public void recordRegister() {
+        String ip = getClientIp();
+        stringRedisTemplate.execute(INCR_EXPIRE_SCRIPT,
+                Collections.singletonList(registerKey(ip)), String.valueOf(REGISTER_WINDOW_SECONDS));
+    }
+
+    private String registerKey(String ip) {
+        return RedisKeyPrefix.LOGIN_FAIL + ":register:" + ip;
     }
 
     private String userKey(String username, String ip) {
@@ -132,13 +155,20 @@ public class LoginAttemptService {
         if (!isTrustedProxy(remoteAddr)) {
             return normalize(remoteAddr);
         }
-        String ip = req.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            // X-Forwarded-For 可能为逗号分隔列表，取第一个真实 IP
-            int idx = ip.indexOf(',');
-            return (idx > 0 ? ip.substring(0, idx) : ip).trim();
+        String xff = req.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isEmpty() && !"unknown".equalsIgnoreCase(xff)) {
+            // 安全修复：XFF 为逗号分隔链路（client, proxy1, proxy2...），从右往左取第一个"非可信代理"地址。
+            // 取第一个（最左）会被客户端自带的伪造头欺骗；右起第一个非可信地址无法被客户端伪造
+            // （它由最靠近服务端的可信代理写入，Nginx 侧同时以 $remote_addr 覆盖该头）
+            String[] parts = xff.split(",");
+            for (int i = parts.length - 1; i >= 0; i--) {
+                String candidate = parts[i].trim();
+                if (!candidate.isEmpty() && !isTrustedProxy(candidate)) {
+                    return candidate;
+                }
+            }
         }
-        ip = req.getHeader("X-Real-IP");
+        String ip = req.getHeader("X-Real-IP");
         if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
             return ip.trim();
         }

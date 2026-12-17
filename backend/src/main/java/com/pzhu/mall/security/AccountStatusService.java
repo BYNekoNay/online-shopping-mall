@@ -49,11 +49,11 @@ public class AccountStatusService {
             return false;
         }
         String k = key(userId);
-        // 1. 优先读缓存
+        // 1. 优先读缓存（新格式 "1:{role}" 表示正常且携带角色，旧格式 "1" 表示正常，"0" 表示禁用/不存在）
         try {
             String cached = stringRedisTemplate.opsForValue().get(k);
             if (cached != null) {
-                return "1".equals(cached);
+                return cached.startsWith("1");
             }
         } catch (Exception e) {
             // Redis 不可用：降级查库
@@ -68,6 +68,53 @@ public class AccountStatusService {
             // 缓存写失败：下次重新查库即可
         }
         return active;
+    }
+
+    /**
+     * 获取账号当前有效角色（账号正常返回角色值，禁用/删除/不存在返回 null）。
+     *
+     * <p>安全修复：JWT 中的 role 声明在签发后无法撤销，管理员降级/撤权后旧 token 仍会携带原角色。
+     * 本方法以数据库（经 5 分钟短缓存）中的最新 role 为准，供 JwtInterceptor 覆盖 token 声明，
+     * 使角色降级、商家撤权、入驻升级均能立即生效；管理员变更角色/账号状态时会 {@link #evict(Long)} 缓存。</p>
+     *
+     * @return 角色（1 消费者 / 2 商家 / 3 管理员）；账号不可用返回 null
+     */
+    public Integer getActiveRole(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        String k = key(userId);
+        // 1. 优先读缓存
+        try {
+            String cached = stringRedisTemplate.opsForValue().get(k);
+            if (cached != null) {
+                if (cached.startsWith("0")) {
+                    return null;
+                }
+                int idx = cached.indexOf(':');
+                if (idx > 0) {
+                    try {
+                        return Integer.parseInt(cached.substring(idx + 1));
+                    } catch (NumberFormatException ignore) {
+                        // 非法缓存内容：回源查库
+                    }
+                }
+                // 旧格式 "1"（仅状态无角色）：回源查库补全角色
+            }
+        } catch (Exception e) {
+            // Redis 不可用：降级查库
+        }
+        // 2. 查库
+        User user = userMapper.selectById(userId);
+        boolean active = user != null && Integer.valueOf(1).equals(user.getStatus());
+        Integer role = (active && user.getRole() != null) ? user.getRole() : null;
+        // 3. 回填缓存
+        try {
+            stringRedisTemplate.opsForValue().set(k, active ? ("1:" + role) : "0", CACHE_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            // 缓存写失败：下次重新查库即可
+        }
+        return role;
     }
 
     /**

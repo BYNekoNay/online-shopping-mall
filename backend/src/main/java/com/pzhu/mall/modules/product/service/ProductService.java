@@ -342,10 +342,14 @@ public class ProductService {
 
     private void recordSearchHistory(String keyword) {
         try {
-            var history = new com.pzhu.mall.modules.statistics.entity.SearchHistory();
+            // 安全修复：匿名搜索不落库（此前以 userId=0 无限写入 search_history 刷库）
             Long currentUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
-            history.setUserId(currentUserId != null ? currentUserId : 0L);
-            history.setKeyword(keyword);
+            if (currentUserId == null) {
+                return;
+            }
+            var history = new com.pzhu.mall.modules.statistics.entity.SearchHistory();
+            history.setUserId(currentUserId);
+            history.setKeyword(keyword.length() > 100 ? keyword.substring(0, 100) : keyword);
             searchHistoryMapper.insert(history);
         } catch (Exception e) {
             log.warn("记录搜索历史失败, keyword={}", keyword, e);

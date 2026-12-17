@@ -112,4 +112,67 @@ class AccountStatusServiceTest {
         service.evict(1L);
         verify(redis).delete(anyString());
     }
+
+    // ==================== getActiveRole（角色实时校验） ====================
+
+    private static User userWithRole(Long id, int status, Integer role) {
+        User u = user(id, status);
+        u.setRole(role);
+        return u;
+    }
+
+    @Test
+    void getActiveRole_cacheHitWithRole_returnsRoleWithoutDb() {
+        when(valueOps.get(anyString())).thenReturn("1:2");
+        assertEquals(2, service.getActiveRole(1L));
+        verify(userMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void getActiveRole_cacheHitDisabled_returnsNull() {
+        when(valueOps.get(anyString())).thenReturn("0");
+        assertNull(service.getActiveRole(1L));
+        verify(userMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void getActiveRole_legacyCacheWithoutRole_fallsBackToDb() {
+        // 旧格式 "1" 只有状态没有角色 → 回源查库取角色并回填新格式
+        when(valueOps.get(anyString())).thenReturn("1");
+        when(userMapper.selectById(1L)).thenReturn(userWithRole(1L, 1, 3));
+
+        assertEquals(3, service.getActiveRole(1L));
+        verify(valueOps).set(anyString(), eq("1:3"), anyLong(), any(TimeUnit.class));
+    }
+
+    @Test
+    void getActiveRole_cacheMiss_dbActive_cachesRoleAndReturns() {
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(userMapper.selectById(1L)).thenReturn(userWithRole(1L, 1, 2));
+
+        assertEquals(2, service.getActiveRole(1L));
+        verify(valueOps).set(anyString(), eq("1:2"), anyLong(), any(TimeUnit.class));
+    }
+
+    @Test
+    void getActiveRole_dbDisabled_returnsNull() {
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(userMapper.selectById(1L)).thenReturn(userWithRole(1L, 0, 3));
+
+        assertNull(service.getActiveRole(1L));
+    }
+
+    @Test
+    void getActiveRole_userNotFound_returnsNull() {
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(userMapper.selectById(1L)).thenReturn(null);
+
+        assertNull(service.getActiveRole(1L));
+    }
+
+    @Test
+    void getActiveRole_nullUserId_returnsNull() {
+        assertNull(service.getActiveRole(null));
+        verify(userMapper, never()).selectById(anyLong());
+    }
 }

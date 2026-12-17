@@ -44,10 +44,16 @@ public class PointsService {
         if (user == null) {
             return new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO};
         }
-        int points = user.getPoints() != null ? user.getPoints() : 0;
+        // 安全修复：负数积分/负数金额钳制为 0，防止出现负抵扣（反向增加实付或负积分流水）
+        int points = user.getPoints() != null ? Math.max(user.getPoints(), 0) : 0;
+        BigDecimal safeAmount = goodsAmount != null && goodsAmount.compareTo(BigDecimal.ZERO) > 0
+                ? goodsAmount : BigDecimal.ZERO;
         BigDecimal byPoints = new BigDecimal(points).divide(new BigDecimal(100), 2, RoundingMode.DOWN);
-        BigDecimal byAmount = goodsAmount.multiply(new BigDecimal("0.5"));
+        BigDecimal byAmount = safeAmount.multiply(new BigDecimal("0.5"));
         BigDecimal deduct = byPoints.min(byAmount);
+        if (deduct.compareTo(BigDecimal.ZERO) < 0) {
+            deduct = BigDecimal.ZERO;
+        }
         int pointsNeeded = deduct.multiply(new BigDecimal(100)).intValue();
         return new BigDecimal[]{deduct, new BigDecimal(pointsNeeded)};
     }
@@ -64,7 +70,7 @@ public class PointsService {
         // 原子扣减：points = points - pointsUsed，仅当 points >= pointsUsed 时成功
         int updated = userMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.pzhu.mall.modules.user.entity.User>()
-                        .setSql("points = points - " + pointsUsed)
+                        .setSql("points = points - {0}", pointsUsed)
                         .eq(com.pzhu.mall.modules.user.entity.User::getId, userId)
                         .ge(com.pzhu.mall.modules.user.entity.User::getPoints, pointsUsed)
         );
@@ -97,7 +103,7 @@ public class PointsService {
         // C3 修复：原子 UPDATE 替代读-改-写，防止并发丢失
         userMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
-                        .setSql("points = points + " + points)
+                        .setSql("points = points + {0}", points)
                         .eq(User::getId, userId)
         );
 
@@ -129,16 +135,15 @@ public class PointsService {
         int clawbackAmount = record.getChangeAmount() != null ? record.getChangeAmount() : 0;
         if (clawbackAmount <= 0) return;
 
-        // C3 修复：原子 UPDATE 替代读-改-写，WHERE points >= ? 防负数
+        // 安全修复：退款扣回不再因积分不足而静默放弃（此前用户可通过花掉积分逃避扣回），
+// 改为原子扣减并允许积分变为负数（欠账），后续获得积分时自动冲抵，同时始终记录 type=3 流水保证账实一致
         int updated = userMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
-                        .setSql("points = GREATEST(points - " + clawbackAmount + ", 0)")
+                        .setSql("points = points - {0}", clawbackAmount)
                         .eq(User::getId, record.getUserId())
-                        .ge(User::getPoints, clawbackAmount)
         );
         if (updated == 0) {
-            // H-11 修复：扣减失败（积分不足）时不再插入扣减流水，避免账实不符
-            log.warn("[积分] 扣回失败：用户积分不足，跳过扣减流水 userId={} amount={}", record.getUserId(), clawbackAmount);
+            log.warn("[积分] 扣回失败：用户不存在 userId={} amount={}", record.getUserId(), clawbackAmount);
             return;
         }
 
@@ -186,7 +191,7 @@ public class PointsService {
         // 原子返还：points = points + amount（返还不会为负，无需下限守卫）
         userMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
-                        .setSql("points = points + " + amount)
+                        .setSql("points = points + {0}", amount)
                         .eq(User::getId, record.getUserId())
         );
 
@@ -265,7 +270,7 @@ public class PointsService {
         for (java.util.Map.Entry<Long, Integer> e : expiredByUser.entrySet()) {
             int updated = userMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
-                            .setSql("points = GREATEST(points - " + e.getValue() + ", 0)")
+                            .setSql("points = GREATEST(points - {0}, 0)", e.getValue())
                             .eq(User::getId, e.getKey()));
             if (updated > 0) {
                 cleared += e.getValue();

@@ -168,6 +168,10 @@ public class OrderService {
             if (com.pzhu.mall.common.enums.ProductStatus.of(product.getStatus()) != com.pzhu.mall.common.enums.ProductStatus.ONLINE) {
                 throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
             }
+            // 安全修复：在库存预扣减之前校验数量必须为正数（此前负数量会被 Redis 预扣"放行"并虚增库存）
+            if (item.getQuantity() == null || item.getQuantity() <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "商品数量必须大于0");
+            }
             // C-1 修复：校验 SKU 与商品的绑定关系，防止用其他商品的低价 SKU 下单（价格篡改）；
             // 在库存预扣减之前快速失败，避免非法组合被库存扣减的 try-catch 吞成"库存不足"
             if (item.getSkuId() != null) {
@@ -209,7 +213,7 @@ public class OrderService {
 
         // O-08 修复：所有入参校验通过后才写入幂等键（SET NX 24h），
         // 校验失败路径不占用幂等键，用户可立即修正后重试
-        String idempotentKey = RedisKeyPrefix.ORDER + ":idempotent:" + requestId;
+        String idempotentKey = RedisKeyPrefix.ORDER + ":idempotent:" + userId + ":" + requestId;
         Boolean alreadySet = stringRedisTemplate.opsForValue().setIfAbsent(idempotentKey, "1", IDEMPOTENT_TTL_HOURS, java.util.concurrent.TimeUnit.HOURS);
         if (alreadySet != null && !alreadySet) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "订单已提交，请勿重复操作");
@@ -310,7 +314,11 @@ public class OrderService {
                 pointsProcessed = true;
             }
             // H-6 修复：标记优惠券已核销（仅第一个成功分组核销一次）
-            if (applyCoupon) {
+            // 安全修复：仅当订单实际抵扣了优惠券（couponDiscountAmount > 0）才视为已处理，
+            // 否则券未被核销，后续分组仍可尝试适用（如品类券/店铺券在后面的分组命中）
+            if (applyCoupon && !groupOrders.isEmpty()
+                    && groupOrders.get(0).getCouponDiscountAmount() != null
+                    && groupOrders.get(0).getCouponDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
                 couponProcessed = true;
             }
         }

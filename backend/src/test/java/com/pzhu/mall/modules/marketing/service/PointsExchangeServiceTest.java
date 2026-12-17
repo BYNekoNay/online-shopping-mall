@@ -128,6 +128,43 @@ class PointsExchangeServiceTest {
         assertThrows(BusinessException.class, () -> service.exchange(100L, 1L, 0));
     }
 
+    // ==================== 数量上限与 int 溢出防护（安全修复） ====================
+
+    @Test
+    void exchange_quantityExceedsMax_throwsBeforeAnyWrite() {
+        // 安全修复验证：单次兑换数量封顶 99，拒绝超量兑换
+        when(pointsGoodsMapper.selectById(1L)).thenReturn(goods(1L, 100, 1000, 1));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.exchange(100L, 1L, 100));
+        assertTrue(ex.getMessage().contains("不能超过"));
+        verify(pointsGoodsMapper, never()).update(isNull(), any());
+        verify(userMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void exchange_costIntOverflow_throwsBeforeStockDeduct() {
+        // 安全修复验证：pointsCost * quantity 超过 int 上限（500_000_000 * 5 = 25 亿）→ 必须拒绝，
+        // 旧实现会溢出为负数导致 "points - 负数" 反而给用户加分
+        when(pointsGoodsMapper.selectById(1L)).thenReturn(goods(1L, 500_000_000, 10, 1));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.exchange(100L, 1L, 5));
+        assertTrue(ex.getMessage().contains("超出范围"));
+        verify(pointsGoodsMapper, never()).update(isNull(), any());
+        verify(userMapper, never()).update(isNull(), any());
+        verify(pointsRecordMapper, never()).insert(any());
+    }
+
+    @Test
+    void exchange_largeCostWithinIntRange_succeeds() {
+        // 边界：500_000_000 * 4 = 20 亿 < Integer.MAX_VALUE，正常通过
+        when(pointsGoodsMapper.selectById(1L)).thenReturn(goods(1L, 500_000_000, 10, 1));
+        when(pointsGoodsMapper.update(isNull(), any())).thenReturn(1);
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+
+        service.exchange(100L, 1L, 4);
+
+        verify(userMapper).update(isNull(), any());
+        verify(pointsRecordMapper).insert(any());
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

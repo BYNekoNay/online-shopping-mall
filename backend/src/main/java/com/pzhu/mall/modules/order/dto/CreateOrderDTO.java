@@ -11,6 +11,7 @@ public class CreateOrderDTO {
     /**
      * 幂等请求 ID（前端生成 UUID）。
      */
+    @javax.validation.constraints.Size(max = 64, message = "requestId 最长64字符")
     private String requestId;
 
     /**
@@ -26,6 +27,7 @@ public class CreateOrderDTO {
     /**
      * 直接购买的商品项（与 cartItemIds 二选一）。
      */
+    @javax.validation.Valid
     private List<ProductItemDTO> productItems;
 
     /**
@@ -41,6 +43,7 @@ public class CreateOrderDTO {
     /**
      * 用户备注。
      */
+    @javax.validation.constraints.Size(max = 500, message = "备注最长500字符")
     private String remark;
 
     public String getRequestId() { return requestId; }

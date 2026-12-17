@@ -60,11 +60,19 @@ class LoginAttemptServiceTest {
     }
 
     @Test
-    void resolveClientIp_trustedProxy_readsXForwardedForFirst() {
-        // 直连来源是可信代理：取 XFF 列表第一个真实 IP
+    void resolveClientIp_trustedProxy_readsXForwardedForRightmostUntrusted() {
+        // 安全修复：直连来源是可信代理时，从右往左取第一个非可信代理地址（右起地址由可信代理写入，不可被客户端伪造）
         setTrustedProxies("127.0.0.1");
         HttpServletRequest req = request("127.0.0.1", "9.9.9.9, 8.8.8.8", null);
-        assertEquals("9.9.9.9", service.resolveClientIp(req));
+        assertEquals("8.8.8.8", service.resolveClientIp(req));
+    }
+
+    @Test
+    void resolveClientIp_trustedProxy_ignoresSpoofedLeftEntry() {
+        // 客户端伪造 XFF 最左条目 1.2.3.4，经可信代理后追加真实地址 8.8.8.8：应识别为 8.8.8.8
+        setTrustedProxies("127.0.0.1");
+        HttpServletRequest req = request("127.0.0.1", "1.2.3.4, 8.8.8.8, 127.0.0.1", null);
+        assertEquals("8.8.8.8", service.resolveClientIp(req));
     }
 
     @Test

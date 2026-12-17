@@ -162,8 +162,8 @@ class PointsServiceTest {
     }
 
     @Test
-    void clawback_insufficientPoints_skipsRecord() {
-        // H-11 修复验证：原子扣减失败（积分不足）时不插入扣减流水，避免账实不符
+    void clawback_writeFails_noRecord() {
+        // 安全修复后：仅当用户更新失败（用户不存在）才不写流水
         PointsRecord earn = new PointsRecord();
         earn.setUserId(1L);
         earn.setChangeAmount(100);
@@ -172,6 +172,22 @@ class PointsServiceTest {
 
         assertDoesNotThrow(() -> service.clawback(55L));
         verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
+    }
+
+    @Test
+    void clawback_insufficientPoints_stillDeductsAndWritesRecord() {
+        // 安全修复验证：积分不足时不再静默放弃，允许扣成负数（欠账）并始终写 type=3 流水
+        PointsRecord earn = new PointsRecord();
+        earn.setUserId(1L);
+        earn.setChangeAmount(100);
+        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.clawback(55L));
+        ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(captor.capture());
+        assertEquals(-100, captor.getValue().getChangeAmount());
+        assertEquals(3, captor.getValue().getType());
     }
 
     @Test

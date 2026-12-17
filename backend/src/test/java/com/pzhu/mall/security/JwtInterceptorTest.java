@@ -27,9 +27,9 @@ class JwtInterceptorUnitTest {
         keyField.setAccessible(true);
         keyField.set(jwtUtil, io.jsonwebtoken.security.Keys.hmacShaKeyFor(
                 "test-secret-key-for-unit-test-only-1234567890".getBytes()));
-        // H-2 修复适配：默认放行所有账号，单个测试可覆盖 isActive 行为
+        // H-2 修复适配：默认放行所有账号并返回消费者角色，单个测试可覆盖 getActiveRole 行为
         this.accountStatusService = mock(AccountStatusService.class);
-        when(accountStatusService.isActive(anyLong())).thenReturn(true);
+        when(accountStatusService.getActiveRole(anyLong())).thenReturn(1);
     }
 
     private JwtInterceptor createInterceptor() {
@@ -141,7 +141,7 @@ class JwtInterceptorUnitTest {
         String token = jwtUtil.generateToken(300L, 1);
         when(request.getRequestURI()).thenReturn("/api/user/profile");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
-        when(accountStatusService.isActive(300L)).thenReturn(false);
+        when(accountStatusService.getActiveRole(300L)).thenReturn(null);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> interceptor.preHandle(request, response, null));
@@ -159,7 +159,7 @@ class JwtInterceptorUnitTest {
         String token = jwtUtil.generateToken(300L, 1);
         when(request.getRequestURI()).thenReturn("/api/products");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
-        when(accountStatusService.isActive(300L)).thenReturn(false);
+        when(accountStatusService.getActiveRole(300L)).thenReturn(null);
 
         assertTrue(interceptor.preHandle(request, response, null));
         assertNull(LoginUserContext.getCurrentUserId());
@@ -175,10 +175,47 @@ class JwtInterceptorUnitTest {
         String token = jwtUtil.generateToken(400L, 1);
         when(request.getRequestURI()).thenReturn("/api/user/profile");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
-        when(accountStatusService.isActive(400L)).thenReturn(true);
+        when(accountStatusService.getActiveRole(400L)).thenReturn(1);
 
         assertTrue(interceptor.preHandle(request, response, null));
         assertEquals(400L, LoginUserContext.getCurrentUserId());
+        assertEquals(1, LoginUserContext.getCurrentRole());
+        LoginUserContext.clear();
+    }
+
+    @Test
+    void protectedEndpoint_tokenRoleAdminButDbRoleConsumer_usesDbRole() throws Exception {
+        // 安全修复验证：token 中 role=3，但数据库已将该用户降级为 1 → 上下文必须以数据库角色为准
+        JwtInterceptor interceptor = createInterceptor();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+
+        String token = jwtUtil.generateToken(500L, 3);
+        when(request.getRequestURI()).thenReturn("/api/admin/users");
+        when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
+        when(accountStatusService.getActiveRole(500L)).thenReturn(1);
+
+        assertTrue(interceptor.preHandle(request, response, null));
+        assertEquals(500L, LoginUserContext.getCurrentUserId());
+        assertEquals(1, LoginUserContext.getCurrentRole());
+        LoginUserContext.clear();
+    }
+
+    @Test
+    void whitelist_tokenRoleAdminButDbRoleMerchant_usesDbRole() throws Exception {
+        // 白名单可选登录路径同样以数据库角色为准
+        JwtInterceptor interceptor = createInterceptor();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+
+        String token = jwtUtil.generateToken(600L, 3);
+        when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
+        when(accountStatusService.getActiveRole(600L)).thenReturn(2);
+
+        assertTrue(interceptor.preHandle(request, response, null));
+        assertEquals(600L, LoginUserContext.getCurrentUserId());
+        assertEquals(2, LoginUserContext.getCurrentRole());
         LoginUserContext.clear();
     }
 

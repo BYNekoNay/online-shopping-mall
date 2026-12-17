@@ -251,6 +251,31 @@ class StockServiceTest {
         verify(lock).unlock();
     }
 
+    // ==================== 负数量防护（安全修复） ====================
+
+    @Test
+    void deduct_negativeQuantity_throwsBeforeTouchingRedis() {
+        // 安全修复验证：负数量此前会被 Lua 放行并把库存"减负"为增加，必须在入口直接拒绝
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deduct(1L, -5));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(redissonClient, never()).getLock(anyString());
+        verify(stringRedisTemplate, never()).execute(any(), anyList(), anyString(), anyString());
+    }
+
+    @Test
+    void deduct_zeroQuantity_throwsBeforeTouchingRedis() {
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deduct(1L, 0));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(stringRedisTemplate, never()).execute(any(), anyList(), anyString(), anyString());
+    }
+
+    @Test
+    void deductProduct_negativeQuantity_throwsBeforeTouchingRedis() {
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deductProduct(1L, -1));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(stringRedisTemplate, never()).execute(any(), anyList(), anyString(), anyString());
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

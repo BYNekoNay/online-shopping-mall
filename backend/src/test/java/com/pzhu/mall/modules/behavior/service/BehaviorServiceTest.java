@@ -82,17 +82,14 @@ class BehaviorServiceTest {
     }
 
     @Test
-    void recordPageEnter_anonymousStoresNullUserId() {
-        // 未登录访客：userId 为 null（匿名），不信任前端传入值
+    void recordPageEnter_anonymousNotStored() {
+        // 安全修复：未登录访客不落库（防止匿名请求无限写入 page_view_log 刷库），直接返回 null
         PageViewDTO dto = new PageViewDTO();
         dto.setUserId(999L);
         dto.setPagePath("/home");
 
-        service.recordPageEnter(dto);
-
-        ArgumentCaptor<PageViewLog> captor = ArgumentCaptor.forClass(PageViewLog.class);
-        verify(pageViewLogMapper).insert(captor.capture());
-        assertNull(captor.getValue().getUserId());
+        assertNull(service.recordPageEnter(dto));
+        verify(pageViewLogMapper, never()).insert(any());
     }
 
     // ==================== M-27 页面离开归属校验 + 时长封顶 ====================

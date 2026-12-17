@@ -33,11 +33,22 @@ class RecommendRefreshTaskTest {
         task = new RecommendRefreshTask(recommendCalculateService, recommendService, stringRedisTemplate, userBehaviorMapper);
     }
 
+    private static org.springframework.data.redis.core.Cursor<String> cursorOf(String... values) {
+        org.springframework.data.redis.core.Cursor<String> cursor = mock(org.springframework.data.redis.core.Cursor.class);
+        java.util.List<String> list = java.util.Arrays.asList(values);
+        java.util.Iterator<String> it = list.iterator();
+        when(cursor.hasNext()).thenAnswer(inv -> it.hasNext());
+        when(cursor.next()).thenAnswer(inv -> it.next());
+        return cursor;
+    }
+
     @Test
     void refresh_success_evictsUserCaches() {
-        // RR-01：全量重算成功 → 清理用户推荐缓存（排除 similar/hot）
-        Set<String> keys = Set.of("mall:recommend:1", "mall:recommend:2", "mall:recommend:similar:5", "mall:recommend:hot:products");
-        when(stringRedisTemplate.keys("mall:recommend:*")).thenReturn(keys);
+        // RR-01：全量重算成功 → SCAN 游标遍历并清理用户推荐缓存（排除 similar/hot）
+        org.springframework.data.redis.core.Cursor<String> cursor = cursorOf(
+                "mall:recommend:1", "mall:recommend:2", "mall:recommend:similar:5", "mall:recommend:hot:products");
+        when(stringRedisTemplate.scan(any(org.springframework.data.redis.core.ScanOptions.class)))
+                .thenReturn(cursor);
         when(stringRedisTemplate.delete(anyCollection())).thenReturn(2L);
 
         task.refresh();
@@ -56,7 +67,9 @@ class RecommendRefreshTaskTest {
     @Test
     void refresh_noKeys_skipsDelete() {
         // RR-02：无缓存键 → 跳过清理
-        when(stringRedisTemplate.keys("mall:recommend:*")).thenReturn(Set.of());
+        org.springframework.data.redis.core.Cursor<String> emptyCursor = cursorOf();
+        when(stringRedisTemplate.scan(any(org.springframework.data.redis.core.ScanOptions.class)))
+                .thenReturn(emptyCursor);
 
         task.refresh();
 
@@ -75,8 +88,9 @@ class RecommendRefreshTaskTest {
 
     @Test
     void refresh_keysScanError_swallowed() {
-        // RR-04：keys 扫描异常 → 吞掉（缓存 24h 自动过期可接受）
-        when(stringRedisTemplate.keys("mall:recommend:*")).thenThrow(new RuntimeException("redis boom"));
+        // RR-04：scan 扫描异常 → 吞掉（缓存 24h 自动过期可接受）
+        when(stringRedisTemplate.scan(any(org.springframework.data.redis.core.ScanOptions.class)))
+                .thenThrow(new RuntimeException("redis boom"));
 
         task.refresh();
 

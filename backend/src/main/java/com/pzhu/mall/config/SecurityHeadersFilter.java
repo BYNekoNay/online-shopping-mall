@@ -38,7 +38,8 @@ public class SecurityHeadersFilter {
             httpResp.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
             httpResp.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
             httpResp.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
-            httpResp.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;");
+            // 安全修复：script-src 去除 'unsafe-inline'，降低 XSS 注入脚本执行面（Vue 构建产物为外部脚本，无需内联脚本）
+            httpResp.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;");
             chain.doFilter(request, response);
         }
     }

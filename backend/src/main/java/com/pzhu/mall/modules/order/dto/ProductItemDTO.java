@@ -8,6 +8,7 @@ public class ProductItemDTO {
     /**
      * 商品 ID。
      */
+    @javax.validation.constraints.NotNull(message = "商品ID不能为空")
     private Long productId;
 
     /**
@@ -18,6 +19,9 @@ public class ProductItemDTO {
     /**
      * 购买数量。
      */
+    @javax.validation.constraints.NotNull(message = "购买数量不能为空")
+    @javax.validation.constraints.Min(value = 1, message = "购买数量必须大于0")
+    @javax.validation.constraints.Max(value = 9999, message = "单件商品购买数量不能超过9999")
     private Integer quantity;
 
     /**

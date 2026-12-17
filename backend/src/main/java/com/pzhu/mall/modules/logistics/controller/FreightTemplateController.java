@@ -99,10 +99,12 @@ public class FreightTemplateController {
             if (order.getUserId() == null || !order.getUserId().equals(currentUserId)) {
                 throw new BusinessException(ErrorCode.NOT_FOUND);
             }
+        } else if (role == 3) {
+            // 管理员可查看任意订单物流
         } else {
-            // 商家/管理员：校验店铺归属
+            // 商家：必须能解析出所属店铺且订单归属本店铺；此前 shopId==null 会跳过校验导致越权
             Long shopId = getShopIdQuietly(currentUserId);
-            if (shopId != null && (order.getShopId() == null || !order.getShopId().equals(shopId))) {
+            if (shopId == null || order.getShopId() == null || !order.getShopId().equals(shopId)) {
                 throw new BusinessException(ErrorCode.NOT_FOUND);
             }
         }

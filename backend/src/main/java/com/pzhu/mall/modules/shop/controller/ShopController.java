@@ -30,6 +30,8 @@ public class ShopController {
 
     @Operation(summary = "入驻申请")
     @PostMapping("/apply")
+    // 权限修复：入驻申请由消费者(1)发起，已驳回的商家(2)也可重新提交；方法级注解覆盖类级 @RequireRole(2)
+    @RequireRole({1, 2})
     public Result<ShopApplyStatusVO> apply(@Validated @RequestBody ShopApplyDTO dto) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         return Result.success(shopService.apply(userId, dto));
@@ -37,6 +39,7 @@ public class ShopController {
 
     @Operation(summary = "查询申请状态")
     @GetMapping("/apply-status")
+    @RequireRole({1, 2})
     public Result<ShopApplyStatusVO> applyStatus() {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         return Result.success(shopService.applyStatus(userId));

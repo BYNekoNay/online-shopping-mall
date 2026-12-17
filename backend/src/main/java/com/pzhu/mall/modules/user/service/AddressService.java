@@ -36,6 +36,8 @@ public class AddressService {
      */
     @Transactional
     public Long add(Long userId, Address address) {
+        // 安全修复：清空客户端可能传入的主键，防止 Mass Assignment 指定 ID 插入
+        address.setId(null);
         address.setUserId(userId);
         boolean isDefaultRequested = address.getIsDefault() != null && address.getIsDefault() == 1;
         if (isDefaultRequested) {

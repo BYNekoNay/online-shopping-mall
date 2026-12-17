@@ -67,12 +67,14 @@ public class CouponService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "每人限领 1 张，请勿重复领取");
         }
 
-        // 乐观更新防超发
+        // 原子更新防超发：单条 UPDATE 同时完成累加与库存条件判断，WHERE received_count < stock
+        // 保证并发领取时不会超发，也不会因 CAS 失败把正常领取误报为已抢光
         int updated = couponMapper.update(null,
                 new LambdaUpdateWrapper<Coupon>()
-                        .set(Coupon::getReceivedCount, coupon.getReceivedCount() + 1)
+                        .setSql("received_count = received_count + 1")
                         .eq(Coupon::getId, couponId)
-                        .eq(Coupon::getReceivedCount, coupon.getReceivedCount())
+                        .eq(Coupon::getIsDeleted, 0)
+                        .apply("received_count < stock")
         );
         if (updated == 0) {
             throw new BusinessException(ErrorCode.COUPON_SOLD_OUT);
@@ -174,6 +176,18 @@ public class CouponService {
      */
     public BigDecimal calculateDiscountByUserCoupon(Long userCouponId, BigDecimal goodsAmount,
                                                     Long userId, Long shopId, List<Long> categoryIds) {
+        return calculateDiscountByUserCoupon(userCouponId, goodsAmount, userId, shopId, categoryIds, null);
+    }
+
+    /**
+     * 计算优惠券抵扣金额（支持按品类小计计价）。
+     *
+     * @param categoryAmounts 分组内各品类商品小计（categoryId -> amount）；
+     *                        品类券（type=3）仅按命中品类的金额计算门槛与折扣，null 时退回整组金额
+     */
+    public BigDecimal calculateDiscountByUserCoupon(Long userCouponId, BigDecimal goodsAmount,
+                                                    Long userId, Long shopId, List<Long> categoryIds,
+                                                    java.util.Map<Long, BigDecimal> categoryAmounts) {
         UserCoupon uc = userCouponMapper.selectById(userCouponId);
         if (uc == null) return BigDecimal.ZERO;
         // M-02 修复①：归属校验
@@ -194,22 +208,36 @@ public class CouponService {
                 || (coupon.getValidFrom() != null && now.isBefore(coupon.getValidFrom()))) {
             return BigDecimal.ZERO;
         }
-        // M-02 修复④：店铺券（type=4）须匹配下单店铺
-        if (coupon.getType() != null && coupon.getType() == 4 && shopId != null) {
-            if (coupon.getShopId() == null || !coupon.getShopId().equals(shopId)) {
+        // M-02 修复④：店铺券（type=4）须有下单店铺且匹配店铺 ID（缺失 shopId 一律不适用）
+        if (coupon.getType() != null && coupon.getType() == 4) {
+            if (shopId == null || coupon.getShopId() == null || !coupon.getShopId().equals(shopId)) {
                 log.warn("[优惠券] 店铺券不适用当前店铺 userCouponId={} couponShopId={} orderShopId={}", userCouponId, coupon.getShopId(), shopId);
                 return BigDecimal.ZERO;
             }
         }
-        // M-02 修复⑤：品类券（type=3）须匹配分组内商品品类
-        if (coupon.getType() != null && coupon.getType() == 3 && categoryIds != null && !categoryIds.isEmpty()) {
+        // M-02 修复⑤：品类券（type=3）须有适用品类且分组内命中；仅按命中品类小计计算门槛与折扣，
+        // 防止用其他品类商品凑单 / 抬高整组金额套取品类券优惠
+        BigDecimal targetAmount = goodsAmount;
+        if (coupon.getType() != null && coupon.getType() == 3) {
             Long ruleCategoryId = parseCategoryId(coupon.getDiscountRule());
-            if (ruleCategoryId != null && !categoryIds.contains(ruleCategoryId)) {
+            if (ruleCategoryId == null || categoryIds == null || !categoryIds.contains(ruleCategoryId)) {
                 log.warn("[优惠券] 品类券不适用当前品类 userCouponId={} ruleCategoryId={} orderCategories={}", userCouponId, ruleCategoryId, categoryIds);
                 return BigDecimal.ZERO;
             }
+            if (categoryAmounts != null) {
+                BigDecimal catAmount = categoryAmounts.get(ruleCategoryId);
+                if (catAmount == null || catAmount.compareTo(BigDecimal.ZERO) <= 0) {
+                    return BigDecimal.ZERO;
+                }
+                targetAmount = catAmount;
+            }
         }
-        return parseAndCalc(coupon.getDiscountRule(), goodsAmount, "userCouponId=" + userCouponId);
+        BigDecimal discount = parseAndCalc(coupon.getDiscountRule(), targetAmount, "userCouponId=" + userCouponId);
+        // 抵扣金额不得超过参与计算的金额，防止满减面额超过品类小计时侵蚀运费/其他商品金额
+        if (discount.compareTo(targetAmount) > 0) {
+            discount = targetAmount;
+        }
+        return discount;
     }
 
     /**

@@ -46,6 +46,11 @@ public class RecommendRefreshTask {
     @Scheduled(cron = "0 0 2 * * ?")
     public void refresh() {
         log.info("[推荐-定时任务] 开始执行推荐结果刷新");
+        // 安全修复：分布式锁，防止多实例部署下同一时刻重复执行全量重算
+        if (!tryLock("refresh", java.time.Duration.ofMinutes(30))) {
+            log.info("[推荐-定时任务] 已有其他实例在执行刷新，本次跳过");
+            return;
+        }
         try {
             recommendCalculateService.calculateForAll();
             recommendService.cacheHotProducts();
@@ -55,6 +60,28 @@ public class RecommendRefreshTask {
             log.info("[推荐-定时任务] 推荐结果刷新完成");
         } catch (Exception e) {
             log.error("[推荐-定时任务] 推荐结果刷新失败", e);
+        } finally {
+            unlock("refresh");
+        }
+    }
+
+    /** 分布式锁：SET NX EX；Redis 不可用时降级放行（单实例仍可正常执行） */
+    private boolean tryLock(String name, java.time.Duration ttl) {
+        try {
+            Boolean ok = stringRedisTemplate.opsForValue()
+                    .setIfAbsent(RedisKeyPrefix.RECOMMEND + ":task:lock:" + name, "1", ttl);
+            return Boolean.TRUE.equals(ok);
+        } catch (Exception e) {
+            log.warn("[推荐-定时任务] 获取分布式锁失败，降级本机继续执行 lock={}", name, e);
+            return true;
+        }
+    }
+
+    private void unlock(String name) {
+        try {
+            stringRedisTemplate.delete(RedisKeyPrefix.RECOMMEND + ":task:lock:" + name);
+        } catch (Exception ignored) {
+            // 锁带 TTL，删除失败也会自动释放
         }
     }
 
@@ -67,6 +94,11 @@ public class RecommendRefreshTask {
     @Scheduled(cron = "0 30 2 * * ?")
     public void refreshIncremental() {
         log.info("[推荐-增量任务] 开始增量重算最近24h活跃用户");
+        // 安全修复：分布式锁，防止多实例重复执行增量重算
+        if (!tryLock("incremental", java.time.Duration.ofMinutes(30))) {
+            log.info("[推荐-增量任务] 已有其他实例在执行增量重算，本次跳过");
+            return;
+        }
         try {
             java.time.LocalDateTime since = java.time.LocalDateTime.now().minusHours(24);
             List<com.pzhu.mall.modules.behavior.entity.UserBehavior> recent = userBehaviorMapper.selectList(
@@ -93,6 +125,8 @@ public class RecommendRefreshTask {
             log.info("[推荐-增量任务] 增量重算完成，共 {} 个活跃用户", userIds.size());
         } catch (Exception e) {
             log.error("[推荐-增量任务] 执行失败（全量任务次日兜底）", e);
+        } finally {
+            unlock("incremental");
         }
     }
 
@@ -102,8 +136,28 @@ public class RecommendRefreshTask {
      */
     private void evictUserRecommendCaches() {
         try {
-            Set<String> keys = stringRedisTemplate.keys(RedisKeyPrefix.RECOMMEND + ":*");
-            if (keys == null || keys.isEmpty()) {
+            // 安全修复：用 SCAN 游标迭代替代 KEYS 全量扫描，避免大 key 空间下阻塞 Redis
+            java.util.Set<String> keys = new java.util.HashSet<>();
+            org.springframework.data.redis.core.Cursor<String> cursor = stringRedisTemplate.scan(
+                    org.springframework.data.redis.core.ScanOptions.scanOptions()
+                            .match(RedisKeyPrefix.RECOMMEND + ":*")
+                            .count(500)
+                            .build());
+            if (cursor == null) {
+                return;
+            }
+            try {
+                while (cursor.hasNext()) {
+                    keys.add(cursor.next());
+                }
+            } finally {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {
+                    // 忽略游标关闭异常
+                }
+            }
+            if (keys.isEmpty()) {
                 return;
             }
             List<String> userKeys = keys.stream()

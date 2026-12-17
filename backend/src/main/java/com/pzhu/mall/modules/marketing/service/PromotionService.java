@@ -156,6 +156,11 @@ public class PromotionService {
                 if (giftQuantity <= 0) {
                     giftQuantity = 1;
                 }
+                // 安全修复：赠送数量设置合理上限，防止恶意/错误配置的巨额赠品拖垮库存与订单
+                if (giftQuantity > 99) {
+                    log.warn("[促销] 满赠赠送数量超过上限99，跳过该促销 promotionId={} giftQuantity={}", p.getId(), giftQuantity);
+                    continue;
+                }
                 log.info("[促销] 满赠命中 shopId={} 金额={} 赠送 SKU={} ×{}", shopId, goodsAmount, giftSkuObj, giftQuantity);
                 return new GiftInfo(Long.valueOf(giftProductObj.toString()), Long.valueOf(giftSkuObj.toString()), giftQuantity);
             } catch (Exception e) {

@@ -61,6 +61,7 @@ public class StockService {
 
     /** Lua 脚本：原子性地懒加载库存 + 扣减 + 低库存预警 */
     private static final DefaultRedisScript<Long> DEDUCT_STOCK_SCRIPT = new DefaultRedisScript<>(
+        "if tonumber(ARGV[1]) <= 0 then return -1 end; " +
         "local stock = redis.call('GET', KEYS[1]); " +
         "if stock == false then " +
         "  redis.call('SET', KEYS[1], ARGV[2]); " +
@@ -139,6 +140,11 @@ public class StockService {
      */
     private boolean deductWithLock(String stockKey, String lockKey, int quantity,
                                    java.util.function.IntSupplier fallbackLoader, String logTag) {
+        // 安全修复：扣减数量必须为正数。此前负数会绕过 Lua 的 stock < quantity 判断并把库存"减负"为增加，
+        // 且失败归还时 rollbackWithLock 对 quantity<=0 直接 return，导致 Redis 库存被永久虚增
+        if (quantity <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品数量必须大于0");
+        }
         RLock lock = redissonClient.getLock(lockKey);
 
         try {

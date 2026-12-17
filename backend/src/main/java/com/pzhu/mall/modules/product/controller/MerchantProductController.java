@@ -156,7 +156,9 @@ public class MerchantProductController {
         product.setPrice(dto.getPrice());
         product.setOriginalPrice(dto.getOriginalPrice());
         product.setStock(dto.getStock());
-        if (ProductStatus.of(product.getStatus()) == ProductStatus.REJECTED) {
+        // 安全修复：已上架商品被商家编辑后必须退回待审核（此前 ONLINE 编辑后仍保持上线，可绕过管理员审核）
+        if (ProductStatus.of(product.getStatus()) == ProductStatus.ONLINE
+                || ProductStatus.of(product.getStatus()) == ProductStatus.REJECTED) {
             product.setStatus(ProductStatus.PENDING.getCode());
         }
         productService.getProductMapper().updateById(product);
@@ -164,28 +166,48 @@ public class MerchantProductController {
         // L2-03 修复：商品级库存变更后失效 Redis 预扣 key（懒加载兜底）
         evictStockRedisKey(null, product.getId());
 
-        // 删除旧 SKU 并重新创建（简化处理）
+        // 安全修复：SKU 增量更新，尽量复用旧 SKU 主键，避免"全删重建"导致：
+        // 1) 未支付订单支付时按旧 skuId 扣库存失败（SKU 被软删除）；
+        // 2) 退款/库存恢复时 findById 找不到旧 SKU；
+        // 仅在客户端显式传 id 且归属本商品时原地更新，其余新增，未被引用的旧 SKU 才软删除
         LambdaQueryWrapper<Sku> skuQw = new LambdaQueryWrapper<>();
         skuQw.eq(Sku::getProductId, id).eq(Sku::getIsDeleted, 0);
         List<Sku> oldSkus = productService.getSkuMapper().selectList(skuQw);
-        for (Sku oldSku : oldSkus) {
-            oldSku.setIsDeleted(1);
-            productService.getSkuMapper().updateById(oldSku);
-            // L2-03 修复：旧 SKU 库存 key 一并失效
-            evictStockRedisKey(oldSku.getId(), null);
+        Map<Long, Sku> remainingOld = new HashMap<>();
+        if (oldSkus != null) {
+            for (Sku oldSku : oldSkus) {
+                remainingOld.put(oldSku.getId(), oldSku);
+            }
         }
 
         if (dto.getSkus() != null && !dto.getSkus().isEmpty()) {
             for (SkuDTO skuDto : dto.getSkus()) {
-                Sku sku = new Sku();
-                sku.setProductId(product.getId());
-                sku.setSpecJson(skuDto.getSpecJson());
-                sku.setPrice(skuDto.getPrice());
-                sku.setStock(skuDto.getStock());
-                sku.setImage(skuDto.getImage());
-                sku.setIsDeleted(0);
-                productService.getSkuMapper().insert(sku);
+                Sku existing = skuDto.getId() != null ? remainingOld.remove(skuDto.getId()) : null;
+                if (existing != null) {
+                    existing.setSpecJson(skuDto.getSpecJson());
+                    existing.setPrice(skuDto.getPrice());
+                    existing.setStock(skuDto.getStock());
+                    existing.setImage(skuDto.getImage());
+                    productService.getSkuMapper().updateById(existing);
+                    evictStockRedisKey(existing.getId(), null);
+                } else {
+                    Sku sku = new Sku();
+                    sku.setProductId(product.getId());
+                    sku.setSpecJson(skuDto.getSpecJson());
+                    sku.setPrice(skuDto.getPrice());
+                    sku.setStock(skuDto.getStock());
+                    sku.setImage(skuDto.getImage());
+                    sku.setIsDeleted(0);
+                    productService.getSkuMapper().insert(sku);
+                }
             }
+        }
+        // 未被本次提交保留的旧 SKU 软删除（历史订单明细仍保存快照，不影响查询）
+        for (Sku oldSku : remainingOld.values()) {
+            oldSku.setIsDeleted(1);
+            productService.getSkuMapper().updateById(oldSku);
+            // L2-03 修复：旧 SKU 库存 key 一并失效
+            evictStockRedisKey(oldSku.getId(), null);
         }
 
         return Result.success(productService.toVO(product));
@@ -244,6 +266,9 @@ public class MerchantProductController {
     // ---- DTOs ----
 
     public static class SkuDTO {
+        /** 可选：编辑已有 SKU 时传其 ID，服务端原地更新以保留主键（未传则视作新增 SKU） */
+        private Long id;
+        @javax.validation.constraints.Size(max = 500, message = "SKU规格描述最长500字符")
         private String specJson;
         // P-04 修复：SKU 价格/库存非负校验（此前可 null/负值入库）
         @javax.validation.constraints.NotNull(message = "SKU价格不能为空")
@@ -255,6 +280,8 @@ public class MerchantProductController {
         @javax.validation.constraints.Size(max = 500, message = "SKU图片URL最长500字符")
         private String image;
 
+        public Long getId() { return id; }
+        public void setId(Long id) { this.id = id; }
         public String getSpecJson() { return specJson; }
         public void setSpecJson(String specJson) { this.specJson = specJson; }
         public java.math.BigDecimal getPrice() { return price; }
@@ -273,6 +300,7 @@ public class MerchantProductController {
         private String name;
         @Size(max = 500, message = "主图URL最长500字符")
         private String mainImage;
+        @Size(max = 4000, message = "商品图集JSON最长4000字符")
         private String images;
         @Size(max = 20000, message = "商品详情最长20000字符")
         private String detail;

@@ -96,7 +96,7 @@ class RefundServiceTest {
         when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
         when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
 
-        RefundApplyDTO dto = applyDto(5L, null, new BigDecimal("100.00"));
+        RefundApplyDTO dto = applyDto(5L, null, new BigDecimal("200.00"));
         service.apply(dto);
 
         ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
@@ -104,7 +104,7 @@ class RefundServiceTest {
         Refund saved = captor.getValue();
         assertEquals(5L, saved.getOrderId());
         assertEquals(0, saved.getStatus()); // 待审核
-        assertEquals(new BigDecimal("100.00"), saved.getAmount());
+        assertEquals(new BigDecimal("200.00"), saved.getAmount());
     }
 
     @Test
@@ -116,7 +116,7 @@ class RefundServiceTest {
         when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(false);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.apply(applyDto(5L, null, new BigDecimal("100.00"))));
+                () -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         verify(refundMapper, never()).insert(any(Refund.class));
     }
@@ -254,7 +254,7 @@ class RefundServiceTest {
         when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
         when(refundMapper.selectCount(any())).thenReturn(0L);
 
-        service.apply(applyDto(5L, null, new BigDecimal("100.00")));
+        service.apply(applyDto(5L, null, new BigDecimal("200.00")));
 
         verify(refundMapper).insert(any(Refund.class));
     }

@@ -125,14 +125,14 @@ class OrderGroupProcessorTest {
     @Test
     void processGroup_applyCouponTrue_calculatesDiscountAndMarksUsed() {
         // M-02 修复：改用带适用范围校验的重载（userCouponId, goodsAmount, userId, shopId, categoryIds）
-        when(couponService.calculateDiscountByUserCoupon(eq(7L), any(), eq(100L), eq(1L), any()))
+        when(couponService.calculateDiscountByUserCoupon(eq(7L), any(), eq(100L), eq(1L), any(), any()))
                 .thenReturn(new BigDecimal("10.00"));
 
         processor.processGroup(100L, 1L, Collections.singletonList(item(10L, 1)),
                 "{}", "GD", dtoWithCoupon(7L), false, true, null);
 
         // 计价并核销各一次
-        verify(couponService).calculateDiscountByUserCoupon(eq(7L), any(), eq(100L), eq(1L), any());
+        verify(couponService).calculateDiscountByUserCoupon(eq(7L), any(), eq(100L), eq(1L), any(), any());
         verify(couponService).markUsed(eq(7L), any(), eq(100L));
 
         ArgumentCaptor<Order> captor = ArgumentCaptor.forClass(Order.class);
@@ -150,7 +150,7 @@ class OrderGroupProcessorTest {
         processor.processGroup(100L, 1L, Collections.singletonList(item(10L, 1)),
                 "{}", "GD", dtoWithCoupon(7L), false, false, null);
 
-        verify(couponService, never()).calculateDiscountByUserCoupon(anyLong(), any(), any(), any(), any());
+        verify(couponService, never()).calculateDiscountByUserCoupon(anyLong(), any(), any(), any(), any(), any());
         verify(couponService, never()).markUsed(anyLong(), any(), anyLong());
 
         ArgumentCaptor<Order> captor = ArgumentCaptor.forClass(Order.class);

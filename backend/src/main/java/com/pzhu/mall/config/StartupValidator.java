@@ -30,22 +30,39 @@ public class StartupValidator {
         }
         if (!isProd) return;
 
-        // 校验 JWT_SECRET 非默认值
+        // 校验 JWT_SECRET 非默认值：必须是足够长度的随机密钥，且不含任何占位符特征
+        // 注意：旧实现只匹配 "change-in-production"，与 docker-compose 默认值 "change-me-in-production" 不一致导致校验被绕过
         String jwtSecret = env.getProperty("jwt.secret", "");
-        // m1 修复：仅匹配包含 "dev" 或 "change" 等明显占位关键词的弱密钥，避免误杀合法密钥
         if (jwtSecret == null || jwtSecret.isBlank()
-                || jwtSecret.contains("change-in-production")
-                || (jwtSecret.length() < 16 && jwtSecret.contains("dev"))) {
+                || jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < 32
+                || isPlaceholder(jwtSecret)) {
             throw new IllegalStateException(
-                    "生产环境必须设置 JWT_SECRET 环境变量，禁止使用默认/开发密钥");
+                    "生产环境必须设置 JWT_SECRET 环境变量，禁止使用默认/占位/弱密钥（至少 32 字节）");
         }
 
         // 校验数据库密码非默认值
         String dbPassword = env.getProperty("spring.datasource.password", "");
         if (dbPassword == null || dbPassword.isBlank()
-                || dbPassword.equalsIgnoreCase("root")) {
+                || dbPassword.equalsIgnoreCase("root")
+                || dbPassword.equalsIgnoreCase("root123")
+                || isPlaceholder(dbPassword)) {
             throw new IllegalStateException(
-                    "生产环境必须设置 DB_PASSWORD 环境变量，禁止使用 root 空密码");
+                    "生产环境必须设置 DB_PASSWORD 环境变量，禁止使用默认/弱密码");
         }
+    }
+
+    /**
+     * 识别常见的占位符/默认密钥特征（大小写不敏感）。
+     */
+    private boolean isPlaceholder(String value) {
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("change-me")
+                || lower.contains("change-in-production")
+                || lower.contains("changeme")
+                || lower.contains("replace-with")
+                || lower.contains("placeholder")
+                || lower.contains("pzhu-mall-dev")
+                || lower.contains("your-secret")
+                || lower.contains("your-secret-key");
     }
 }

@@ -44,6 +44,11 @@ class BehaviorControllerTest {
     void record_loggedIn_delegates() {
         // BC-01：登录用户记录行为 → 委托 service（userId 取自登录态）
         LoginUserContext.set(100L, 1);
+        // 安全修复：校验商品存在且未删除
+        com.pzhu.mall.modules.product.entity.Product product = new com.pzhu.mall.modules.product.entity.Product();
+        product.setId(10L);
+        product.setIsDeleted(0);
+        when(productMapper.selectById(10L)).thenReturn(product);
         BehaviorRecordDTO dto = new BehaviorRecordDTO();
         dto.setProductId(10L);
         dto.setBehaviorType(1);

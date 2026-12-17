@@ -6,8 +6,13 @@ package com.pzhu.mall.modules.behavior.dto;
 public class PageViewDTO {
 
     private Long userId;
+    @javax.validation.constraints.NotBlank(message = "sessionId 不能为空")
+    @javax.validation.constraints.Size(max = 64, message = "sessionId 最长64字符")
     private String sessionId;
+    @javax.validation.constraints.NotBlank(message = "pagePath 不能为空")
+    @javax.validation.constraints.Size(max = 255, message = "pagePath 最长255字符")
     private String pagePath;
+    @javax.validation.constraints.Size(max = 255, message = "referrerPage 最长255字符")
     private String referrerPage;
 
     public Long getUserId() { return userId; }

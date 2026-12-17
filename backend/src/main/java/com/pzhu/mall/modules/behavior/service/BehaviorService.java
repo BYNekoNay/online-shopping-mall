@@ -48,6 +48,10 @@ public class BehaviorService {
     @Resource
     private com.pzhu.mall.modules.recommend.service.RecommendCalculateService recommendCalculateService;
 
+    /** 安全修复：单用户行为上报频率上限（10 分钟 300 条），防止脚本刷行为污染推荐矩阵 */
+    private static final int BEHAVIOR_MAX_PER_WINDOW = 300;
+    private static final Duration BEHAVIOR_WINDOW = Duration.ofMinutes(10);
+
     /**
      * 记录用户行为（浏览/收藏/购买/评价）。
      *
@@ -57,6 +61,11 @@ public class BehaviorService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void record(Long userId, Long productId, Integer behaviorType) {
+        // 安全修复：频率限制（Redis 不可用时降级放行，不影响主流程）
+        if (userId != null && isBehaviorRateExceeded(userId)) {
+            log.warn("[行为] 用户={} 上报过于频繁，本次行为已丢弃", userId);
+            return;
+        }
         // F-03 修复：收藏（type=2）去重——同用户同商品已收藏则跳过，避免收藏列表重复
         if (behaviorType != null && behaviorType == 2 && userId != null && productId != null) {
             Long existing = userBehaviorMapper.selectCount(
@@ -95,6 +104,23 @@ public class BehaviorService {
         // SB-01 修复：behaviorType 已在上方 null 兜底（=1），此处去掉冗余空检
         if (behaviorType == 3 && userId != null) {
             triggerAsyncRecommendRefresh(userId);
+        }
+    }
+
+    private boolean isBehaviorRateExceeded(Long userId) {
+        try {
+            String key = RedisKeyPrefix.BEHAVIOR + ":rate:" + userId;
+            Long count = stringRedisTemplate.opsForValue().increment(key);
+            if (count == null) {
+                return false;
+            }
+            if (count == 1L) {
+                stringRedisTemplate.expire(key, BEHAVIOR_WINDOW);
+            }
+            return count > BEHAVIOR_MAX_PER_WINDOW;
+        } catch (Exception e) {
+            // Redis 不可用时降级放行，保证正常业务不受影响
+            return false;
         }
     }
 
@@ -209,9 +235,14 @@ public class BehaviorService {
      * 记录页面进入。
      */
     public Long recordPageEnter(PageViewDTO dto) {
+        // 安全修复：匿名不落库（此前匿名请求可无限写入 page_view_log 刷库），直接返回 null
+        Long currentUserId = LoginUserContext.getCurrentUserId();
+        if (currentUserId == null) {
+            return null;
+        }
         PageViewLog log = new PageViewLog();
         // M-26 修复：userId 只取登录态，不信任前端传入值，防止伪造他人页面访问日志（与 M-11 口径一致）
-        log.setUserId(LoginUserContext.getCurrentUserId());
+        log.setUserId(currentUserId);
         log.setSessionId(dto.getSessionId());
         log.setPagePath(dto.getPagePath());
         log.setReferrerPage(dto.getReferrerPage());

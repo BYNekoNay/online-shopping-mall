@@ -47,10 +47,12 @@ public class JwtInterceptor implements HandlerInterceptor {
                         if (!jwtUtil.isExpired(token)) {
                             var claims = jwtUtil.parseToken(token);
                             Long userId = Long.parseLong(claims.getSubject());
-                            Integer role = claims.get("role", Integer.class);
+                            // 安全修复：角色以数据库/缓存中的最新值为准，不再信任 token 中的 role 声明
+                            // （管理员降级、商家撤权后旧 token 立即失效；店铺审核升级也可即时生效）
+                            Integer activeRole = accountStatusService.getActiveRole(userId);
                             // H-2 修复：白名单路径为可选登录，账号已禁用/注销时按匿名处理（不写入上下文）
-                            if (accountStatusService.isActive(userId)) {
-                                LoginUserContext.set(userId, role);
+                            if (activeRole != null) {
+                                LoginUserContext.set(userId, activeRole);
                             }
                         }
                     } catch (Exception e) {
@@ -78,12 +80,14 @@ public class JwtInterceptor implements HandlerInterceptor {
             try {
                 var claims = jwtUtil.parseToken(token);
                 Long userId = Long.parseLong(claims.getSubject());
-                Integer role = claims.get("role", Integer.class);
+                // 安全修复：角色取数据库/缓存中的最新值（覆盖 token 内的 role 声明），
+                // 使管理员降级、商家撤权立即生效，避免旧 token 在最长 7 天内继续持有原角色
+                Integer activeRole = accountStatusService.getActiveRole(userId);
                 // H-2 修复：受保护路径校验账号状态，禁用账号的旧 token 立即失效（不再等到 7 天过期）
-                if (!accountStatusService.isActive(userId)) {
+                if (activeRole == null) {
                     throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.ACCOUNT_DISABLED);
                 }
-                LoginUserContext.set(userId, role);
+                LoginUserContext.set(userId, activeRole);
             } catch (com.pzhu.mall.common.exception.BusinessException e) {
                 throw e;
             } catch (Exception e) {

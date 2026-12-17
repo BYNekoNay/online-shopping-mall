@@ -6,7 +6,11 @@ package com.pzhu.mall.modules.behavior.dto;
 public class BehaviorRecordDTO {
 
     private Long userId;
+    @javax.validation.constraints.NotNull(message = "商品ID不能为空")
     private Long productId;
+    @javax.validation.constraints.NotNull(message = "行为类型不能为空")
+    @javax.validation.constraints.Min(value = 1, message = "行为类型不合法")
+    @javax.validation.constraints.Max(value = 4, message = "行为类型不合法")
     private Integer behaviorType;
 
     public Long getUserId() { return userId; }
