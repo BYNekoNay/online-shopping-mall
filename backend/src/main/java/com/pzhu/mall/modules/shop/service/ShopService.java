@@ -197,8 +197,13 @@ public class ShopService {
                             .eq(User::getIsDeleted, 0)
             );
             // 角色缓存立即失效，审核通过后旧 token 即可按商家角色访问（无需重新登录）
+            // 审计修复（P1-4）：延迟到事务提交后执行，避免"缓存已清但事务回滚"或
+            // "缓存已清但事务未提交、并发请求回填旧角色"的竞态
             if (accountStatusService != null) {
-                accountStatusService.evict(shop.getMerchantUserId());
+                Long merchantUserId = shop.getMerchantUserId();
+                com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                        () -> accountStatusService.evict(merchantUserId),
+                        "店铺审核通过后失效账号角色缓存 userId=" + merchantUserId);
             }
         }
     }

@@ -3,6 +3,7 @@ package com.pzhu.mall.modules.marketing.controller;
 import com.pzhu.mall.common.result.Result;
 import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
+import com.pzhu.mall.modules.marketing.dto.CouponSaveDTO;
 import com.pzhu.mall.modules.marketing.entity.Coupon;
 import com.pzhu.mall.modules.marketing.entity.UserCoupon;
 import com.pzhu.mall.modules.marketing.mapper.UserCouponMapper;
@@ -61,6 +62,15 @@ public class CouponController {
     @GetMapping("/user/coupons")
     public Result<List<UserCouponVO>> userCoupons(@RequestParam(required = false) Integer status) {
         Long userId = LoginUserContext.getCurrentUserId();
+        // 审计修复（P1-12）：懒过期——列表读取前先把已过 valid_to 的未使用券置为"已过期(2)"，
+        // 避免定时任务间隔内用户看到"可用"却无法下单的券
+        try {
+            couponService.expireUserCoupons();
+        } catch (Exception e) {
+            // 懒过期为 best-effort，失败不得阻断列表
+            org.slf4j.LoggerFactory.getLogger(CouponController.class)
+                    .warn("[优惠券] 懒过期执行失败（忽略）userId={}", userId, e);
+        }
         List<UserCoupon> userCoupons = couponService.listUserCoupons(userId, status);
 
         // M-05 修复：批量加载 Coupon 模板，消除循环 selectById 的 N+1
@@ -108,16 +118,19 @@ public class CouponController {
     @Operation(summary = "创建优惠券")
     @RequireRole(3)
     @PostMapping("/admin/coupons")
-    public Result<Void> create(@RequestBody Coupon coupon) {
-        couponService.create(coupon);
+    public Result<Void> create(@org.springframework.validation.annotation.Validated @RequestBody CouponSaveDTO dto) {
+        // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted / receivedCount
+        couponService.create(dto.toEntity());
         return Result.success();
     }
 
     @Operation(summary = "更新优惠券")
     @RequireRole(3)
     @PutMapping("/admin/coupons/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody Coupon coupon) {
-        coupon.setId(id);
+    public Result<Void> update(@PathVariable Long id,
+                               @org.springframework.validation.annotation.Validated @RequestBody CouponSaveDTO dto) {
+        Coupon coupon = dto.toEntity();
+        coupon.setId(id); // id 仅取路径参数，不接收请求体
         couponService.update(coupon);
         return Result.success();
     }

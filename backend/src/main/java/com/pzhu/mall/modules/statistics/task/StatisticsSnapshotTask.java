@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pzhu.mall.common.config.RedisKeyPrefix;
 import com.pzhu.mall.modules.statistics.service.MerchantStatisticsService;
 import com.pzhu.mall.modules.statistics.service.PlatformStatisticsService;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -11,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 数据统计定时预计算任务（每日凌晨执行）。
@@ -28,17 +31,23 @@ public class StatisticsSnapshotTask {
     /** 快照 TTL：25 小时，覆盖到次日 1:00 的下一次预计算并留 1 小时重叠 */
     private static final Duration SNAPSHOT_TTL = Duration.ofHours(25);
 
+    /** 审计修复（P1-6）：Redisson 分布式锁键 */
+    private static final String TASK_LOCK_KEY = RedisKeyPrefix.STATISTICS + ":task:lock:platform";
+
     private final PlatformStatisticsService platformStatisticsService;
     private final MerchantStatisticsService merchantStatisticsService;
     private final StringRedisTemplate stringRedisTemplate;
+    private final RedissonClient redissonClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public StatisticsSnapshotTask(PlatformStatisticsService platformStatisticsService,
                                   MerchantStatisticsService merchantStatisticsService,
-                                  StringRedisTemplate stringRedisTemplate) {
+                                  StringRedisTemplate stringRedisTemplate,
+                                  RedissonClient redissonClient) {
         this.platformStatisticsService = platformStatisticsService;
         this.merchantStatisticsService = merchantStatisticsService;
         this.stringRedisTemplate = stringRedisTemplate;
+        this.redissonClient = redissonClient;
     }
 
     /**
@@ -50,16 +59,9 @@ public class StatisticsSnapshotTask {
     @Scheduled(cron = "0 0 1 * * ?")
     public void preComputePlatformDashboard() {
         log.info("[统计任务] 开始预计算平台看板指标");
-        // 安全修复：分布式锁，防止多实例部署下重复预计算（Redis 异常时降级放行）
-        boolean locked = false;
-        try {
-            Boolean ok = stringRedisTemplate.opsForValue().setIfAbsent(
-                    RedisKeyPrefix.STATISTICS + ":task:lock:platform", "1", Duration.ofMinutes(30));
-            locked = Boolean.TRUE.equals(ok);
-        } catch (Exception ignored) {
-            locked = true;
-        }
-        if (!locked) {
+        // 审计修复（P1-6）：改用 Redisson 分布式锁（带持有者标识 + watchdog 续期），
+        // 原 SET NX + DEL 实现无法识别持有者，可能误删其他实例的锁
+        if (!tryLock()) {
             log.info("[统计任务] 已有其他实例在执行平台看板预计算，本次跳过");
             return;
         }
@@ -72,11 +74,28 @@ public class StatisticsSnapshotTask {
         } catch (Exception e) {
             log.error("[统计任务] 平台看板预计算失败", e);
         } finally {
-            try {
-                stringRedisTemplate.delete(RedisKeyPrefix.STATISTICS + ":task:lock:platform");
-            } catch (Exception ignored) {
-                // 锁带 TTL，自动释放
+            unlock();
+        }
+    }
+
+    /** 审计修复（P1-6）：tryLock(0, -1) —— 不等待 + watchdog 自动续期；Redis 异常时降级放行 */
+    private boolean tryLock() {
+        try {
+            return redissonClient.getLock(TASK_LOCK_KEY).tryLock(0, -1, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.warn("[统计任务] 获取分布式锁失败，降级本机继续执行", e);
+            return true;
+        }
+    }
+
+    private void unlock() {
+        try {
+            RLock lock = redissonClient.getLock(TASK_LOCK_KEY);
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
             }
+        } catch (Exception e) {
+            log.warn("[统计任务] 释放分布式锁失败（watchdog 到期后自动释放）", e);
         }
     }
 

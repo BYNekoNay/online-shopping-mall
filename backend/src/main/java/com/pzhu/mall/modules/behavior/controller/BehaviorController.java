@@ -100,6 +100,12 @@ public class BehaviorController {
         if (dto == null || dto.getProductId() == null) {
             return Result.success();
         }
+        // 审计修复（P1-16）：校验商品存在且未软删，防止对任意 productId 刷点击污染推荐矩阵与曝光日志
+        Product product = productMapper.selectById(dto.getProductId());
+        if (product == null || (product.getIsDeleted() != null && product.getIsDeleted() == 1)) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PRODUCT_NOT_FOUND);
+        }
         dto.setUserId(userId);
         behaviorService.recordRecommendClick(dto);
         return Result.success();
@@ -156,6 +162,18 @@ public class BehaviorController {
     @PostMapping("/favorites/{productId}")
     public Result<Void> favorite(@PathVariable Long productId) {
         Long userId = LoginUserContext.getCurrentUserId();
+        // 审计修复（P1-16）：收藏必须校验商品存在、未软删且已上架（ONLINE），
+        // 防止对任意 productId / 已下架商品刷收藏行为污染推荐矩阵
+        Product product = productMapper.selectById(productId);
+        if (product == null || (product.getIsDeleted() != null && product.getIsDeleted() == 1)) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PRODUCT_NOT_FOUND);
+        }
+        if (com.pzhu.mall.common.enums.ProductStatus.of(product.getStatus())
+                != com.pzhu.mall.common.enums.ProductStatus.ONLINE) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "商品未上架，无法收藏");
+        }
         behaviorService.record(userId, productId, 2); // 2=收藏
         return Result.success();
     }

@@ -302,6 +302,83 @@ class OrderGroupProcessorTest {
         verify(orderMapper).insert(any(Order.class)); // 订单未被阻断
     }
 
+    // ==================== 审计修复 P1-10：积分抵扣按折后剩余应付钳制 ====================
+
+    private CreateOrderDTO dtoWithPointsAndCoupon() {
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setUserCouponId(7L);
+        dto.setUsePoints(true);
+        return dto;
+    }
+
+    @Test
+    void processGroup_pointsDeduct_clampedToRemainingPayable() {
+        // 商品 100 + 运费 10 - 促销 60 - 券 40 = 剩余应付 10
+        when(freightService.calculate(eq(1L), eq("GD"), any())).thenReturn(new BigDecimal("10.00"));
+        when(promotionService.calculateDiscount(eq(1L), any())).thenReturn(new BigDecimal("60.00"));
+        when(couponService.calculateDiscountByUserCoupon(eq(7L), any(), eq(100L), eq(1L), any(), any()))
+                .thenReturn(new BigDecimal("40.00"));
+        // 积分可抵扣 50 元（5000 积分）——超过剩余应付 10 元，必须钳制
+        when(pointsService.calculateDeduct(eq(100L), any()))
+                .thenReturn(new BigDecimal[]{new BigDecimal("50.00"), new BigDecimal(5000)});
+        when(orderMapper.insert(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(99L);
+            return 1;
+        });
+
+        processor.processGroup(100L, 1L, Collections.singletonList(item(10L, 1)),
+                "{}", "GD", dtoWithPointsAndCoupon(), true, true, null);
+
+        ArgumentCaptor<Order> captor = ArgumentCaptor.forClass(Order.class);
+        verify(orderMapper).insert(captor.capture());
+        Order saved = captor.getValue();
+        assertEquals(0, new BigDecimal("10.00").compareTo(saved.getPointsDeductAmount()),
+                "积分抵扣应钳制为折后剩余应付 10.00，实际: " + saved.getPointsDeductAmount());
+        assertEquals(0, BigDecimal.ZERO.compareTo(saved.getPayAmount()),
+                "实付金额应为 0，实际: " + saved.getPayAmount());
+        // 按钳制后金额反算实际扣除积分（100 积分 = 1 元）
+        verify(pointsService).settleDeduct(eq(100L), eq(1000), eq(99L));
+    }
+
+    @Test
+    void processGroup_pointsDeduct_withinRemaining_keepsCalculatedValue() {
+        // 剩余应付 100，积分抵扣 5 元不触发钳制
+        when(freightService.calculate(eq(1L), eq("GD"), any())).thenReturn(BigDecimal.ZERO);
+        when(promotionService.calculateDiscount(eq(1L), any())).thenReturn(BigDecimal.ZERO);
+        when(couponService.calculateDiscountByUserCoupon(eq(7L), any(), eq(100L), eq(1L), any(), any()))
+                .thenReturn(BigDecimal.ZERO);
+        when(pointsService.calculateDeduct(eq(100L), any()))
+                .thenReturn(new BigDecimal[]{new BigDecimal("5.00"), new BigDecimal(500)});
+
+        processor.processGroup(100L, 1L, Collections.singletonList(item(10L, 1)),
+                "{}", "GD", dtoWithPointsAndCoupon(), true, true, null);
+
+        ArgumentCaptor<Order> captor = ArgumentCaptor.forClass(Order.class);
+        verify(orderMapper).insert(captor.capture());
+        Order saved = captor.getValue();
+        assertEquals(0, new BigDecimal("5.00").compareTo(saved.getPointsDeductAmount()));
+        assertEquals(0, new BigDecimal("95.00").compareTo(saved.getPayAmount()));
+        verify(pointsService).settleDeduct(eq(100L), eq(500), isNull());
+    }
+
+    @Test
+    void processGroup_pointsDeduct_remainingZero_noPointsDeducted() {
+        // 促销已把应付全部抵扣完 → 剩余 0 → 不扣任何积分
+        when(freightService.calculate(eq(1L), eq("GD"), any())).thenReturn(BigDecimal.ZERO);
+        when(promotionService.calculateDiscount(eq(1L), any())).thenReturn(new BigDecimal("100.00"));
+        when(pointsService.calculateDeduct(eq(100L), any()))
+                .thenReturn(new BigDecimal[]{new BigDecimal("50.00"), new BigDecimal(5000)});
+
+        processor.processGroup(100L, 1L, Collections.singletonList(item(10L, 1)),
+                "{}", "GD", dtoWithPointsAndCoupon(), true, false, null);
+
+        ArgumentCaptor<Order> captor = ArgumentCaptor.forClass(Order.class);
+        verify(orderMapper).insert(captor.capture());
+        assertEquals(0, BigDecimal.ZERO.compareTo(captor.getValue().getPointsDeductAmount()));
+        verify(pointsService, never()).settleDeduct(anyLong(), anyInt(), any());
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

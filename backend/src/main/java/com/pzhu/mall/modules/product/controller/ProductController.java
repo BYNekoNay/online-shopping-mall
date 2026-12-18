@@ -91,8 +91,12 @@ public class ProductController {
                                                                                  @RequestParam(defaultValue = "1") long pageNum,
                                                                                  @RequestParam(defaultValue = "20") long pageSize) {
         // H-22 修复：分页返回，pageSize 上限 100，防止热门商品评价全量加载
+        // 审计修复（P1-13）：pageSize<=0 会绕过 MyBatis-Plus 分页上限导致全表扫描，须钳制到 [1,100]
         if (pageSize > 100) {
             pageSize = 100;
+        }
+        if (pageSize < 1) {
+            pageSize = 20;
         }
         if (pageNum < 1) {
             pageNum = 1;

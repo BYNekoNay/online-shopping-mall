@@ -349,6 +349,131 @@ class CouponServiceTest {
         assertTrue(ex.getMessage().contains("限领"));
     }
 
+    // ==================== 审计修复 P1-12：规则解析 / 过期流转 / 原子下线 ====================
+
+    @Test
+    void calculateDiscount_decimalDiscountNotTruncated() {
+        // 审计修复（P1-12）：满减面额不再 intValue() 截断小数（19.9 曾被截成 19）
+        assertEquals(0, new BigDecimal("19.90").compareTo(
+                service.calculateDiscount("{\"threshold\":100,\"discount\":19.9}", new BigDecimal("150"))));
+    }
+
+    @Test
+    void calculateDiscount_nonPositiveDiscount_returnsZero() {
+        // 审计修复（P1-12）：discount<=0 视为非法规则（负折扣会反向抬高应付金额）
+        assertEquals(BigDecimal.ZERO,
+                service.calculateDiscount("{\"threshold\":100,\"discount\":0}", new BigDecimal("150")));
+        assertEquals(BigDecimal.ZERO,
+                service.calculateDiscount("{\"threshold\":100,\"discount\":-5}", new BigDecimal("150")));
+    }
+
+    @Test
+    void calculateDiscount_cappedAtGoodsAmount() {
+        // 审计修复（P1-12）：抵扣不得超过参与金额（防止侵蚀运费/其他商品金额）
+        assertEquals(0, new BigDecimal("150").compareTo(
+                service.calculateDiscount("{\"threshold\":100,\"discount\":500}", new BigDecimal("150"))));
+    }
+
+    @Test
+    void offline_atomicSingleSql_noReadModifyWrite() {
+        // 审计修复（P1-12）：下线改为单条原子 SQL（SET stock = received_count），
+        // 原实现 selectById → setStock → updateById 在并发领取下会覆盖回旧值
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        when(couponMapper.selectById(1L)).thenReturn(c);
+        when(couponMapper.update(isNull(), any())).thenReturn(1);
+
+        service.offline(1L);
+
+        verify(couponMapper).update(isNull(), any());
+        verify(couponMapper, never()).updateById(any());
+    }
+
+    @Test
+    void offline_notFound_throws() {
+        when(couponMapper.selectById(1L)).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.offline(1L));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+    }
+
+    @Test
+    void offline_updateMissed_throws() {
+        // 已软删/并发删除：原子更新影响 0 行 → 抛 NOT_FOUND
+        when(couponMapper.selectById(1L)).thenReturn(coupon("{\"threshold\":100,\"discount\":20}"));
+        when(couponMapper.update(isNull(), any())).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.offline(1L));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+    }
+
+    @Test
+    void expireUserCoupons_marksExpiredUnused() {
+        // 审计修复（P1-12）：定时/懒过期批量把已过 valid_to 的未使用券置为已过期(2)
+        when(userCouponMapper.update(isNull(), any())).thenReturn(3);
+
+        int updated = service.expireUserCoupons();
+
+        assertEquals(3, updated);
+        verify(userCouponMapper).update(isNull(), any());
+    }
+
+    @Test
+    void listAvailable_filtersValidFrom() {
+        // 审计修复（P1-12）：未到领取开始时间的券不得出现在"可领取"列表
+        when(couponMapper.selectList(any())).thenReturn(List.of());
+        when(userCouponMapper.selectList(any())).thenReturn(List.of());
+
+        service.listAvailable(100L);
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(couponMapper).selectList(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        assertTrue(sql.contains("valid_from"), "可领取列表必须过滤 valid_from，实际 SQL: " + sql);
+        assertTrue(sql.contains("valid_to"), "可领取列表必须过滤 valid_to，实际 SQL: " + sql);
+    }
+
+    @Test
+    void create_missingValidTo_throws() {
+        // 审计修复（P1-12）：有效期必填（validTo 为空时 receive() 过期校验会 NPE）
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setName("测试券");
+        c.setType(2);
+        c.setValidFrom(LocalDateTime.now());
+        c.setValidTo(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(c));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).insert(any());
+    }
+
+    @Test
+    void create_blankRule_throws() {
+        // 审计修复（P1-12）：discount_rule 必填（空规则券永不产生抵扣）
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setName("测试券");
+        c.setType(2);
+        c.setDiscountRule("  ");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(c));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).insert(any());
+    }
+
+    @Test
+    void create_validCoupon_inserts() {
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setName("测试券");
+        c.setType(2);
+        c.setValidFrom(LocalDateTime.now().minusDays(1));
+        c.setValidTo(LocalDateTime.now().plusDays(7));
+
+        service.create(c);
+
+        verify(couponMapper).insert(c);
+    }
+
     // ==================== helpers ====================
 
     private static Coupon coupon(String rule) {

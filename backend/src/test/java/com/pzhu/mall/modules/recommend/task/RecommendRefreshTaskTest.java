@@ -22,15 +22,23 @@ class RecommendRefreshTaskTest {
     private RecommendService recommendService;
     private StringRedisTemplate stringRedisTemplate;
     private com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper userBehaviorMapper;
+    private org.redisson.api.RedissonClient redissonClient;
+    private org.redisson.api.RLock lock;
     private RecommendRefreshTask task;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws InterruptedException {
         recommendCalculateService = mock(RecommendCalculateService.class);
         recommendService = mock(RecommendService.class);
         stringRedisTemplate = mock(StringRedisTemplate.class);
         userBehaviorMapper = mock(com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper.class);
-        task = new RecommendRefreshTask(recommendCalculateService, recommendService, stringRedisTemplate, userBehaviorMapper);
+        redissonClient = mock(org.redisson.api.RedissonClient.class);
+        lock = mock(org.redisson.api.RLock.class);
+        when(redissonClient.getLock(anyString())).thenReturn(lock);
+        when(lock.tryLock(anyLong(), anyLong(), any(java.util.concurrent.TimeUnit.class))).thenReturn(true);
+        when(lock.isHeldByCurrentThread()).thenReturn(true);
+        task = new RecommendRefreshTask(recommendCalculateService, recommendService,
+                stringRedisTemplate, userBehaviorMapper, redissonClient);
     }
 
     private static org.springframework.data.redis.core.Cursor<String> cursorOf(String... values) {

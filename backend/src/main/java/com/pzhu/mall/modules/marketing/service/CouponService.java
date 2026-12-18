@@ -46,7 +46,7 @@ public class CouponService {
         if (coupon == null || coupon.getIsDeleted() == 1) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        if (LocalDateTime.now().isAfter(coupon.getValidTo())) {
+        if (coupon.getValidTo() == null || LocalDateTime.now().isAfter(coupon.getValidTo())) {
             throw new BusinessException(ErrorCode.COUPON_EXPIRED);
         }
         // M-08 修复：校验领取开始时间（validFrom 为 null 视为不限制，兼容历史数据）
@@ -111,7 +111,7 @@ public class CouponService {
         if (coupon == null || coupon.getIsDeleted() == 1) {
             return BigDecimal.ZERO;
         }
-        if (LocalDateTime.now().isAfter(coupon.getValidTo())) {
+        if (coupon.getValidTo() == null || LocalDateTime.now().isAfter(coupon.getValidTo())) {
             return BigDecimal.ZERO;
         }
         return parseAndCalc(coupon.getDiscountRule(), goodsAmount, "couponId=" + couponId);
@@ -128,6 +128,9 @@ public class CouponService {
      * M-09 修复：统一的 discount_rule 解析入口，同时支持满减（discount）与折扣率（rate）两种规则，
      * 消除原先两个重载各自复制一份解析逻辑的问题。规则同时含 discount 与 rate 时优先按满减处理。
      *
+     * <p>审计修复（P1-12）：不再用 {@code intValue()} 截断小数（满减面额 19.9 会被截成 19）；
+     * {@code discount <= 0} 视为非法规则（负折扣会反向抬高应付金额）；抵扣额统一不得超过参与金额。</p>
+     *
      * @param ruleJson    discount_rule JSON 字符串
      * @param goodsAmount 参与优惠的商品金额
      * @param logTag      日志标签（定位问题用）
@@ -136,32 +139,64 @@ public class CouponService {
         if (ruleJson == null || ruleJson.isEmpty()) {
             return BigDecimal.ZERO;
         }
+        if (goodsAmount == null || goodsAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
         try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = MAPPER;
-            java.util.Map<String, Object> rule = mapper.readValue(ruleJson, java.util.Map.class);
-            int threshold = ((Number) rule.getOrDefault("threshold", 0)).intValue();
-            if (goodsAmount.compareTo(new BigDecimal(threshold)) < 0) {
+            java.util.Map<String, Object> rule = MAPPER.readValue(ruleJson, java.util.Map.class);
+            BigDecimal threshold = toDecimal(rule.get("threshold"));
+            if (goodsAmount.compareTo(threshold) < 0) {
                 return BigDecimal.ZERO;
             }
+            BigDecimal discount;
             if (rule.containsKey("discount")) {
                 // 满减模式：{"threshold":100,"discount":20}
-                int discount = ((Number) rule.get("discount")).intValue();
-                return new BigDecimal(discount);
-            }
-            if (rule.containsKey("rate")) {
+                discount = toDecimal(rule.get("discount"));
+                if (discount.compareTo(BigDecimal.ZERO) <= 0) {
+                    log.warn("[优惠券] 满减面额异常 {} discount={}", logTag, discount);
+                    return BigDecimal.ZERO;
+                }
+            } else if (rule.containsKey("rate")) {
                 // M-09 修复：折扣率模式：{"threshold":100,"rate":0.8}，rate 为 0~1 的折扣比例
-                double rate = ((Number) rule.get("rate")).doubleValue();
-                if (rate <= 0 || rate >= 1) {
+                BigDecimal rate = toDecimal(rule.get("rate"));
+                if (rate.compareTo(BigDecimal.ZERO) <= 0 || rate.compareTo(BigDecimal.ONE) >= 0) {
                     log.warn("[优惠券] 折扣率异常 {} rate={}", logTag, rate);
                     return BigDecimal.ZERO;
                 }
-                return goodsAmount.multiply(BigDecimal.ONE.subtract(new BigDecimal(String.valueOf(rate))))
+                discount = goodsAmount.multiply(BigDecimal.ONE.subtract(rate))
                         .setScale(2, java.math.RoundingMode.HALF_UP);
+            } else {
+                return BigDecimal.ZERO;
             }
+            // 抵扣不得超过参与金额，防止满减面额超过品类小计时侵蚀运费/其他商品金额
+            if (discount.compareTo(goodsAmount) > 0) {
+                discount = goodsAmount;
+            }
+            return discount;
         } catch (Exception e) {
             log.warn("[优惠券] 解析 discount_rule 失败 {}", logTag, e);
         }
         return BigDecimal.ZERO;
+    }
+
+    /**
+     * 审计修复（P1-12）：JSON 数值安全转 BigDecimal（不截断小数），非法值返回 0。
+     */
+    private static BigDecimal toDecimal(Object v) {
+        if (v == null) {
+            return BigDecimal.ZERO;
+        }
+        if (v instanceof BigDecimal bd) {
+            return bd;
+        }
+        if (v instanceof Number n) {
+            return new BigDecimal(n.toString());
+        }
+        try {
+            return new BigDecimal(String.valueOf(v).trim());
+        } catch (Exception e) {
+            return BigDecimal.ZERO;
+        }
     }
 
     /**
@@ -210,7 +245,7 @@ public class CouponService {
         }
         // M-02 修复③：有效期校验
         LocalDateTime now = LocalDateTime.now();
-        if (now.isAfter(coupon.getValidTo())
+        if (coupon.getValidTo() == null || now.isAfter(coupon.getValidTo())
                 || (coupon.getValidFrom() != null && now.isBefore(coupon.getValidFrom()))) {
             return BigDecimal.ZERO;
         }
@@ -324,6 +359,9 @@ public class CouponService {
         LambdaQueryWrapper<Coupon> qw = new LambdaQueryWrapper<>();
         qw.eq(Coupon::getIsDeleted, 0)
           .gt(Coupon::getValidTo, now)
+          // 审计修复（P1-12）：未到领取开始时间的券不得出现在"可领取"列表
+          // （与 receive() 的 COUPON_NOT_STARTED 校验口径一致；validFrom 为 null 视为不限制）
+          .and(w -> w.isNull(Coupon::getValidFrom).or().le(Coupon::getValidFrom, now))
           .apply("stock > received_count")
           .orderByDesc(Coupon::getCreateTime);
         List<Coupon> all = couponMapper.selectList(qw);
@@ -388,21 +426,29 @@ public class CouponService {
         if (coupon.getStock() != null && coupon.getStock() < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "库存不能为负数");
         }
-        if (coupon.getValidFrom() != null && coupon.getValidTo() != null
-                && !coupon.getValidTo().isAfter(coupon.getValidFrom())) {
+        // 审计修复（P1-12）：有效期与规则必填——validTo 为空时 receive() 的过期校验会 NPE，
+        // discountRule 为空则券永不产生抵扣
+        if (coupon.getValidFrom() == null || coupon.getValidTo() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券有效期开始/结束时间不能为空");
+        }
+        if (!coupon.getValidTo().isAfter(coupon.getValidFrom())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "有效期结束时间必须晚于开始时间");
         }
-        if (coupon.getDiscountRule() != null && !coupon.getDiscountRule().isBlank()) {
-            try {
-                MAPPER.readTree(coupon.getDiscountRule());
-            } catch (Exception e) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 必须是合法 JSON");
-            }
+        if (coupon.getDiscountRule() == null || coupon.getDiscountRule().isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 不能为空");
+        }
+        try {
+            MAPPER.readTree(coupon.getDiscountRule());
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 必须是合法 JSON");
         }
     }
 
     /**
      * 提前下线优惠券（stock 置为 received_count，使其不可再被领取）。
+     *
+     * <p>审计修复（P1-12）：原实现"读-改-写"（selectById → setStock → updateById）在并发领取下
+     * 会把刚被领取的库存覆盖回旧值（多出可领额度）。改为单条原子 SQL {@code SET stock = received_count}。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void offline(Long couponId) {
@@ -410,8 +456,15 @@ public class CouponService {
         if (coupon == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        coupon.setStock(coupon.getReceivedCount());
-        couponMapper.updateById(coupon);
+        int updated = couponMapper.update(null,
+                new LambdaUpdateWrapper<Coupon>()
+                        .setSql("stock = received_count")
+                        .eq(Coupon::getId, couponId)
+                        .eq(Coupon::getIsDeleted, 0)
+        );
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "优惠券不存在或已删除");
+        }
         log.info("[优惠券] 管理员下线优惠券 id={}", couponId);
     }
 
@@ -428,17 +481,44 @@ public class CouponService {
 
     /**
      * 释放优惠券（订单取消时调用）。
+     *
+     * <p>审计修复（P1-12）：释放时若券模板已过 {@code valid_to}，直接置为"已过期(2)"而非"未使用(0)"，
+     * 否则用户会看到一张"可用"却无法下单的券（calculateDiscount 会因有效期返回 0 抵扣）。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void releaseByOrderId(Long orderId) {
         LambdaUpdateWrapper<UserCoupon> uw = new LambdaUpdateWrapper<>();
         uw.eq(UserCoupon::getRelatedOrderId, orderId)
           .eq(UserCoupon::getStatus, 1)
-          .set(UserCoupon::getStatus, 0)
+          .setSql("status = CASE WHEN EXISTS (SELECT 1 FROM coupon c WHERE c.id = user_coupon.coupon_id "
+                  + "AND c.valid_to IS NOT NULL AND c.valid_to < NOW()) THEN 2 ELSE 0 END")
           .set(UserCoupon::getUseTime, null)
           .set(UserCoupon::getRelatedOrderId, null);
         userCouponMapper.update(null, uw);
-        log.info("[优惠券] 订单={} 取消，释放关联优惠券", orderId);
+        log.info("[优惠券] 订单={} 取消，释放关联优惠券（已过有效期者置为已过期）", orderId);
+    }
+
+    /**
+     * 审计修复（P1-12）：批量把已过 {@code valid_to} 的未使用用户券置为"已过期(2)"。
+     *
+     * <p>定时任务每日 03:30 执行；消费者端"我的优惠券"列表读取前也会懒调用一次，
+     * 保证任意时刻看到的券状态与有效期一致。单条原子 SQL，无读-改-写竞态。</p>
+     *
+     * @return 受影响行数
+     */
+    @org.springframework.scheduling.annotation.Scheduled(cron = "0 30 3 * * ?")
+    public int expireUserCoupons() {
+        int updated = userCouponMapper.update(null,
+                new LambdaUpdateWrapper<UserCoupon>()
+                        .setSql("status = 2")
+                        .eq(UserCoupon::getStatus, 0)
+                        .exists("SELECT 1 FROM coupon c WHERE c.id = user_coupon.coupon_id "
+                                + "AND c.valid_to IS NOT NULL AND c.valid_to < NOW()")
+        );
+        if (updated > 0) {
+            log.info("[优惠券] 过期处理：{} 张未使用券置为已过期", updated);
+        }
+        return updated;
     }
 
     /**

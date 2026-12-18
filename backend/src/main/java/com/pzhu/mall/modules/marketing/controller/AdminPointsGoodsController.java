@@ -2,11 +2,13 @@ package com.pzhu.mall.modules.marketing.controller;
 
 import com.pzhu.mall.common.result.PageResult;
 import com.pzhu.mall.common.result.Result;
+import com.pzhu.mall.modules.marketing.dto.PointsGoodsSaveDTO;
 import com.pzhu.mall.modules.marketing.entity.PointsGoods;
 import com.pzhu.mall.modules.marketing.service.PointsExchangeService;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -32,15 +34,17 @@ public class AdminPointsGoodsController {
 
     @Operation(summary = "创建兑换商品")
     @PostMapping
-    public Result<Void> create(@RequestBody PointsGoods goods) {
-        pointsExchangeService.create(goods);
+    public Result<Void> create(@Validated @RequestBody PointsGoodsSaveDTO dto) {
+        // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
+        pointsExchangeService.create(dto.toEntity());
         return Result.success();
     }
 
     @Operation(summary = "更新兑换商品")
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody PointsGoods goods) {
-        goods.setId(id);
+    public Result<Void> update(@PathVariable Long id, @Validated @RequestBody PointsGoodsSaveDTO dto) {
+        PointsGoods goods = dto.toEntity();
+        goods.setId(id); // id 仅取路径参数
         pointsExchangeService.update(goods);
         return Result.success();
     }

@@ -492,6 +492,85 @@ class OrderServiceTest {
         verify(stockService, never()).deduct(anyLong(), anyInt());
     }
 
+    // ==================== createOrder（审计修复 P1-8 边界） ====================
+
+    @Test
+    void createOrder_emptyCartItemIds_throwsParamError() {
+        // 审计修复（P1-8）：productItems 与 cartItemIds 均为空时必须显式拒绝，
+        // 原实现会把空列表传给 .in(Cart::getId, ...)，拼出 `IN ()` 触发 SQL 语法错误 500
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-empty-cart");
+        dto.setProductItems(null);
+        dto.setCartItemIds(Collections.emptyList());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.createOrder(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(stockService, never()).deduct(anyLong(), anyInt());
+        verify(stockService, never()).deductProduct(anyLong(), anyInt());
+    }
+
+    @Test
+    void createOrder_nullCartItemIds_throwsParamError() {
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-null-cart");
+        dto.setProductItems(null);
+        dto.setCartItemIds(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.createOrder(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createOrder_allGroupsFail_deletesIdempotentKey() {
+        // 审计修复（P1-8）：全部分组失败时必须删除 24h 幂等键，否则用户修正后
+        // 仍被"订单已提交，请勿重复操作"锁死（Redis 键不随 DB 事务回滚）
+        LoginUserContext.set(100L, 1);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+                .thenReturn(true);
+
+        com.pzhu.mall.modules.user.mapper.AddressMapper addressMapper =
+                mock(com.pzhu.mall.modules.user.mapper.AddressMapper.class);
+        inject(service, "addressMapper", addressMapper);
+
+        Product product = new Product();
+        product.setId(10L);
+        product.setShopId(1L);
+        product.setStatus(1); // ONLINE
+        product.setIsDeleted(0);
+        when(productMapper.selectById(10L)).thenReturn(product);
+
+        com.pzhu.mall.modules.user.entity.Address address = new com.pzhu.mall.modules.user.entity.Address();
+        address.setId(5L);
+        address.setUserId(100L);
+        address.setReceiver("张三");
+        address.setPhone("13800000000");
+        address.setProvince("四川省");
+        address.setCity("成都市");
+        address.setDistrict("武侯区");
+        address.setDetail("某某路 1 号");
+        when(addressMapper.selectById(5L)).thenReturn(address);
+
+        // 库存预扣失败 → 该分组失败 → 全失败分支
+        when(stockService.deductProduct(eq(10L), anyInt())).thenReturn(false);
+
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-all-fail");
+        dto.setAddressId(5L);
+        ProductItemDTO pi = new ProductItemDTO();
+        pi.setProductId(10L);
+        pi.setQuantity(1);
+        dto.setProductItems(Collections.singletonList(pi));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.createOrder(dto));
+        assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
+        // 幂等键必须被释放
+        verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.ORDER
+                + ":idempotent:100:req-all-fail");
+    }
+
     // ==================== review（M-01 赠品拦截 + 评价行为） ====================
 
     @Test
@@ -652,12 +731,55 @@ class OrderServiceTest {
     @Test
     void listByUser_filtersDeletedOrders() {
         // O-06：listByUser 过滤 is_deleted=1（审核修正验证）
+        // 审计修复（P1-13）：缺省分页参数不再退化为全量 selectList，统一走 selectPage（默认 20 条）
         LoginUserContext.set(100L, 1);
-        when(orderMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20);
+        page.setRecords(java.util.Collections.emptyList());
+        when(orderMapper.selectPage(any(), any())).thenReturn(page);
 
-        // 无分页参数走 selectList 分支（避免 selectPage 返回 null 的 NPE）
         service.listByUser();
-        verify(orderMapper).selectList(any());
+
+        verify(orderMapper).selectPage(any(), any());
+        verify(orderMapper, never()).selectList(any());
+    }
+
+    @Test
+    void listByUser_illegalPageSize_fallsBackToDefault() {
+        // 审计修复（P1-13）：pageSize<=0 / pageNum<1 必须回退合法默认值（20 / 1），不得全表扫描
+        LoginUserContext.set(100L, 1);
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20);
+        page.setRecords(java.util.Collections.emptyList());
+        when(orderMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listByUser(0, 0, null);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order>> captor =
+                org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.extension.plugins.pagination.Page.class);
+        verify(orderMapper).selectPage(captor.capture(), any());
+        assertEquals(1L, captor.getValue().getCurrent());
+        assertEquals(20L, captor.getValue().getSize());
+    }
+
+    @Test
+    void listByUser_oversizedPageSize_clampedTo100() {
+        // 审计修复（P1-13）：pageSize 超上限钳制为 100
+        LoginUserContext.set(100L, 1);
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 100);
+        page.setRecords(java.util.Collections.emptyList());
+        when(orderMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listByUser(2, 9999, null);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order>> captor =
+                org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.extension.plugins.pagination.Page.class);
+        verify(orderMapper).selectPage(captor.capture(), any());
+        assertEquals(2L, captor.getValue().getCurrent());
+        assertEquals(100L, captor.getValue().getSize());
     }
 
     // ==================== ship（E-1 补测：发货链路） ====================

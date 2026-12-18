@@ -49,7 +49,8 @@ public class PointsService {
         BigDecimal safeAmount = goodsAmount != null && goodsAmount.compareTo(BigDecimal.ZERO) > 0
                 ? goodsAmount : BigDecimal.ZERO;
         BigDecimal byPoints = new BigDecimal(points).divide(new BigDecimal(100), 2, RoundingMode.DOWN);
-        BigDecimal byAmount = safeAmount.multiply(new BigDecimal("0.5"));
+        // 审计修复（P1-12）：金额上限同样按"分"向下取整，避免 3 位小数穿透到订单金额与积分反算
+        BigDecimal byAmount = safeAmount.multiply(new BigDecimal("0.5")).setScale(2, RoundingMode.DOWN);
         BigDecimal deduct = byPoints.min(byAmount);
         if (deduct.compareTo(BigDecimal.ZERO) < 0) {
             deduct = BigDecimal.ZERO;
@@ -240,7 +241,10 @@ public class PointsService {
      * 查询积分变动流水（分页，使用 MyBatis-Plus selectPage 避免 OOM）。
      */
     public Page<PointsRecord> listRecords(Long userId, int pageNum, int pageSize) {
-        Page<PointsRecord> page = new Page<>(pageNum, pageSize);
+        // 审计修复（P1-13）：分页参数钳制，pageNum<1 归 1、pageSize 超出 [1,100] 归边界，防全表扫描
+        int safePageNum = Math.max(1, pageNum);
+        int safePageSize = Math.min(100, Math.max(1, pageSize));
+        Page<PointsRecord> page = new Page<>(safePageNum, safePageSize);
         LambdaQueryWrapper<PointsRecord> qw = new LambdaQueryWrapper<>();
         qw.eq(PointsRecord::getUserId, userId)
           .orderByDesc(PointsRecord::getCreateTime);
@@ -277,6 +281,7 @@ public class PointsService {
      * 真实 FIFO 需记录"消耗映射"，毕设场景采用近似实现并文档声明。</p>
      */
     @org.springframework.scheduling.annotation.Scheduled(cron = "0 0 3 * * ?")
+    @Transactional(rollbackFor = Exception.class)
     public void expirePoints() {
         LocalDateTime now = LocalDateTime.now();
         // 查所有已过期且未清理的获取记录
@@ -302,7 +307,9 @@ public class PointsService {
             int updated = userMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
                             .setSql("points = GREATEST(points - {0}, 0)", e.getValue())
-                            .eq(User::getId, e.getKey()));
+                            .eq(User::getId, e.getKey())
+                            // 审计修复（P1-12）：仅扣正余额用户，余额 ≤0 时不产生无效更新与虚假"已清理"统计
+                            .gt(User::getPoints, 0));
             if (updated > 0) {
                 cleared += e.getValue();
             }

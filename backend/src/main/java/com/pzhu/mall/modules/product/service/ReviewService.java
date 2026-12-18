@@ -39,6 +39,9 @@ public class ReviewService {
 
     private static final Logger log = LoggerFactory.getLogger(ReviewService.class);
 
+    /** 审计修复（P1-11）：评价内容最大长度，与 review.content VARCHAR(1000) 对齐 */
+    public static final int MAX_CONTENT_LENGTH = 1000;
+
     @Resource
     private ReviewMapper reviewMapper;
 
@@ -59,6 +62,11 @@ public class ReviewService {
         // O-10/P-11 修复：评分必须为 1~5 的整数，越界直接拒绝（此前任意值可入库）
         if (rating == null || rating < 1 || rating > 5) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "评分必须在 1~5 之间");
+        }
+        // 审计修复（P1-11）：评价内容长度兜底校验（review.content 为 VARCHAR(1000)，
+        // 超长直接写库会触发 Data too long 500），与 ReviewDTO @Size 双重保障
+        if (content != null && content.length() > MAX_CONTENT_LENGTH) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "评价内容最长 " + MAX_CONTENT_LENGTH + " 字符");
         }
         OrderItem item = orderItemMapper.selectById(orderItemId);
         if (item == null) {
@@ -135,14 +143,17 @@ public class ReviewService {
      * 此前前端 review.userNickname 恒为 undefined，评价人全部显示"匿名用户"。</p>
      */
     public PageResult<ReviewVO> listByProduct(Long productId, long pageNum, long pageSize) {
-        Page<Review> page = new Page<>(pageNum, pageSize);
+        // 审计修复（P1-13）：分页参数钳制（pageNum>=1，pageSize∈[1,100]），防止 pageSize<=0 全表扫描
+        long safePageNum = Math.max(1L, pageNum);
+        long safePageSize = Math.min(100L, Math.max(1L, pageSize));
+        Page<Review> page = new Page<>(safePageNum, safePageSize);
         Page<Review> result = reviewMapper.selectPage(page,
                 new LambdaQueryWrapper<Review>()
                         .eq(Review::getProductId, productId)
                         .orderByDesc(Review::getCreateTime)
         );
         List<ReviewVO> vos = toVOList(result.getRecords());
-        return new PageResult<>(result.getTotal(), pageNum, pageSize, result.getPages(), vos);
+        return new PageResult<>(result.getTotal(), safePageNum, safePageSize, result.getPages(), vos);
     }
 
     /**

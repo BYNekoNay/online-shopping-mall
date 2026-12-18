@@ -85,6 +85,10 @@ class BehaviorControllerTest {
     void recommendClick_loggedIn_forcesUserIdFromLogin() {
         // BC-04：推荐位点击（登录）→ userId 强制取登录态（防伪造）
         LoginUserContext.set(100L, 1);
+        com.pzhu.mall.modules.product.entity.Product product = new com.pzhu.mall.modules.product.entity.Product();
+        product.setId(10L);
+        product.setIsDeleted(0);
+        when(productMapper.selectById(10L)).thenReturn(product);
         var dto = new com.pzhu.mall.modules.behavior.dto.RecommendClickDTO();
         dto.setProductId(10L);
         dto.setUserId(999L); // 伪造的 userId
@@ -92,6 +96,76 @@ class BehaviorControllerTest {
         controller.recommendClick(dto);
 
         verify(behaviorService).recordRecommendClick(argThat(c -> c.getUserId() == 100L && c.getProductId() == 10L));
+    }
+
+    // ==================== 审计修复 P1-16：点击/收藏商品校验 ====================
+
+    @Test
+    void recommendClick_productNotFound_throws() {
+        // 审计修复（P1-16）：商品不存在时拒绝，防止对任意 productId 刷点击污染推荐矩阵
+        LoginUserContext.set(100L, 1);
+        when(productMapper.selectById(10L)).thenReturn(null);
+        var dto = new com.pzhu.mall.modules.behavior.dto.RecommendClickDTO();
+        dto.setProductId(10L);
+
+        com.pzhu.mall.common.exception.BusinessException ex = assertThrows(
+                com.pzhu.mall.common.exception.BusinessException.class, () -> controller.recommendClick(dto));
+        assertEquals(com.pzhu.mall.common.enums.ErrorCode.PRODUCT_NOT_FOUND.getCode(), ex.getCode());
+        verify(behaviorService, never()).recordRecommendClick(any());
+    }
+
+    @Test
+    void recommendClick_deletedProduct_throws() {
+        // 审计修复（P1-16）：已软删商品同样拒绝
+        LoginUserContext.set(100L, 1);
+        com.pzhu.mall.modules.product.entity.Product product = new com.pzhu.mall.modules.product.entity.Product();
+        product.setId(10L);
+        product.setIsDeleted(1);
+        when(productMapper.selectById(10L)).thenReturn(product);
+        var dto = new com.pzhu.mall.modules.behavior.dto.RecommendClickDTO();
+        dto.setProductId(10L);
+
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> controller.recommendClick(dto));
+        verify(behaviorService, never()).recordRecommendClick(any());
+    }
+
+    @Test
+    void favorite_onlineProduct_records() {
+        // 审计修复（P1-16）：已上架商品正常收藏
+        LoginUserContext.set(100L, 1);
+        com.pzhu.mall.modules.product.entity.Product product = new com.pzhu.mall.modules.product.entity.Product();
+        product.setId(10L);
+        product.setIsDeleted(0);
+        product.setStatus(1); // ONLINE
+        when(productMapper.selectById(10L)).thenReturn(product);
+
+        controller.favorite(10L);
+
+        verify(behaviorService).record(100L, 10L, 2);
+    }
+
+    @Test
+    void favorite_offlineProduct_throws() {
+        // 审计修复（P1-16）：未上架商品不可收藏
+        LoginUserContext.set(100L, 1);
+        com.pzhu.mall.modules.product.entity.Product product = new com.pzhu.mall.modules.product.entity.Product();
+        product.setId(10L);
+        product.setIsDeleted(0);
+        product.setStatus(0); // 非 ONLINE
+        when(productMapper.selectById(10L)).thenReturn(product);
+
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> controller.favorite(10L));
+        verify(behaviorService, never()).record(anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void favorite_productNotFound_throws() {
+        // 审计修复（P1-16）：商品不存在不可收藏
+        LoginUserContext.set(100L, 1);
+        when(productMapper.selectById(10L)).thenReturn(null);
+
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> controller.favorite(10L));
+        verify(behaviorService, never()).record(anyLong(), anyLong(), anyInt());
     }
 
     @Test

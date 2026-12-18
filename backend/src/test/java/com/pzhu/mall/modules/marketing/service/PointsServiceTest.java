@@ -65,8 +65,18 @@ class PointsServiceTest {
         // 100000 积分 → 1000 元；商品 20 元 → 上限 10 元
         when(userMapper.selectById(1L)).thenReturn(user(100000));
         BigDecimal[] r = service.calculateDeduct(1L, new BigDecimal("20"));
-        assertEquals(new BigDecimal("10.0"), r[0]);
+        // 审计修复（P1-12）：byAmount 统一保留 2 位小数（DOWN），避免 3 位小数穿透到订单金额
+        assertEquals(new BigDecimal("10.00"), r[0]);
         assertEquals(new BigDecimal(1000), r[1]);
+    }
+
+    @Test
+    void calculateDeduct_byAmountRoundsDownToTwoDecimals() {
+        // 审计修复（P1-12）：金额上限按分向下取整（0.5×19.999=9.9995 → 9.99）
+        when(userMapper.selectById(1L)).thenReturn(user(100000));
+        BigDecimal[] r = service.calculateDeduct(1L, new BigDecimal("19.999"));
+        assertEquals(new BigDecimal("9.99"), r[0]);
+        assertEquals(2, r[0].scale());
     }
 
     @Test

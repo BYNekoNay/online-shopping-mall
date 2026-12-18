@@ -235,6 +235,7 @@ CREATE TABLE `refund` (
   `reason` VARCHAR(255) NOT NULL,
   `amount` DECIMAL(10,2) NOT NULL COMMENT '申请退款金额',
   `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0-待审核，1-审核通过，2-审核拒绝，3-已退款',
+  `prev_order_status` TINYINT DEFAULT NULL COMMENT '申请退款前的订单状态（审核拒绝时还原）',
   `handle_remark` VARCHAR(255) DEFAULT NULL,
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

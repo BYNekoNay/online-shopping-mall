@@ -15,9 +15,6 @@ public class JwtInterceptor implements HandlerInterceptor {
     private static final String[] WHITE_LIST = {
             "/api/auth/register",
             "/api/auth/login",
-            "/api/products",
-            "/api/products/search",
-            "/api/products/",
             "/api/recommend/guess-you-like",
             "/api/recommend/similar/",
             "/api/promotions/active",
@@ -29,6 +26,22 @@ public class JwtInterceptor implements HandlerInterceptor {
             "/api/behavior/recommend-click"
     };
 
+    /**
+     * 审计修复（P1-5）：商品公开只读端点（仅 GET）。
+     *
+     * <p>原白名单含 {@code "/api/products"}（精确）与 {@code "/api/products/"}（前缀），
+     * 前缀匹配会把 {@code /api/products/search/history}、{@code /api/products/browse-history}
+     * 等"我的"私有端点一并匿名放行；这些端点内部读取
+     * {@code LoginUserContext.getCurrentUserId()} 得到 null，导致 500 或语义错乱。</p>
+     *
+     * <p>现仅精确放行以下 GET 端点：
+     * {@code /api/products}、{@code /api/products/}、{@code /api/products/search}、
+     * {@code /api/products/categories/tree}、{@code /api/products/{id}}、
+     * {@code /api/products/{id}/reviews}、{@code /api/products/{id}/rating}。</p>
+     */
+    private static final java.util.regex.Pattern PUBLIC_PRODUCT_GET = java.util.regex.Pattern.compile(
+            "^/api/products(?:/search|/categories/tree|/\\d+(?:/(?:reviews|rating))?)?/?$");
+
     public JwtInterceptor(JwtUtil jwtUtil, AccountStatusService accountStatusService) {
         this.jwtUtil = jwtUtil;
         this.accountStatusService = accountStatusService;
@@ -39,7 +52,7 @@ public class JwtInterceptor implements HandlerInterceptor {
         String uri = request.getRequestURI();
 
         try {
-            if (isWhiteListed(uri)) {
+            if (isWhiteListed(uri, request.getMethod())) {
                 String authHeader = request.getHeader("Authorization");
                 if (authHeader != null && authHeader.startsWith("Bearer ")) {
                     String token = authHeader.substring(7);
@@ -108,7 +121,7 @@ public class JwtInterceptor implements HandlerInterceptor {
         LoginUserContext.clear();
     }
 
-    private boolean isWhiteListed(String uri) {
+    private boolean isWhiteListed(String uri, String method) {
         for (String pattern : WHITE_LIST) {
             if (pattern.endsWith("/")) {
                 // 前缀匹配时，确保后续路径不是 admin/ 等受保护路径（M1 修复：toLowerCase 防大小写绕过）
@@ -122,6 +135,7 @@ public class JwtInterceptor implements HandlerInterceptor {
                 return true;
             }
         }
-        return false;
+        // 审计修复（P1-5）：商品公开只读端点仅对 GET 放行（见 PUBLIC_PRODUCT_GET 注释）
+        return "GET".equalsIgnoreCase(method) && PUBLIC_PRODUCT_GET.matcher(uri).matches();
     }
 }

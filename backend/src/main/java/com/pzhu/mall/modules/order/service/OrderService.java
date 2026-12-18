@@ -65,6 +65,10 @@ public class OrderService {
     /** 幂等 key 过期时间（24 小时，覆盖订单超时取消窗口） */
     private static final long IDEMPOTENT_TTL_HOURS = 24;
 
+    /** 审计修复（P1-13）：分页默认值与上限（pageSize 缺省/非法时回退，避免全表扫描） */
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int MAX_PAGE_SIZE = 100;
+
     @Resource
     private OrderMapper orderMapper;
 
@@ -137,10 +141,16 @@ public class OrderService {
         // 1. 获取商品列表
         List<ProductItemDTO> items = dto.getProductItems();
         if (items == null || items.isEmpty()) {
+            // 审计修复（P1-8）：cartItemIds 为空时直接拒绝——原实现会把空/ null 列表传给
+            // .in(Cart::getId, ...)，拼出 `IN ()` 或 `IN (null)` 触发 SQL 语法错误 500
+            List<Long> cartItemIds = dto.getCartItemIds();
+            if (cartItemIds == null || cartItemIds.isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "请选择要购买的商品");
+            }
             // 从购物车读取（校验归属：只读取当前用户的购物车项）
             List<Cart> carts = cartMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Cart>()
-                    .in(Cart::getId, dto.getCartItemIds())
+                    .in(Cart::getId, cartItemIds)
                     .eq(Cart::getUserId, userId)
             );
             items = carts.stream().map(c -> {
@@ -331,6 +341,13 @@ public class OrderService {
         // 此前库存不足时 failedShops 累积后 continue，最终 allOrders 为空仍返回 code:0，
         // 前端会把下单失败误判为成功（无订单可支付），严重误导用户。
         if (allOrders.isEmpty() && !failedShops.isEmpty()) {
+            // 审计修复（P1-8）：全部分组失败时必须删除 24h 幂等键，否则用户修正后
+            // 仍被"订单已提交，请勿重复操作"锁死，无法重试（Redis 键不随 DB 事务回滚）
+            try {
+                stringRedisTemplate.delete(idempotentKey);
+            } catch (Exception e) {
+                log.warn("[订单] 全失败回滚幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
+            }
             throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
                     "下单失败：" + String.join("；", failedShops));
         }
@@ -352,9 +369,12 @@ public class OrderService {
 
     /**
      * 获取当前用户的订单列表。
-     * <p>O-07 修复：支持分页（pageNum/pageSize 可选，缺省返回全量以兼容既有前端）。</p>
+     * <p>O-07 修复：支持分页（pageNum/pageSize 可选）。</p>
      * <p>FRONT-02 修复：新增 status 过滤（参照 listByMerchant 的 status 实现），
      * 前端订单列表 tab 筛选此前因后端忽略 status 参数而恒显示全部订单。</p>
+     * <p>审计修复（P1-13）：分页参数钳制——pageNum&lt;1 归 1、pageSize 超出 [1,100] 归边界；
+     * 缺省或非法（pageSize&lt;=0）时回退合法默认值，<b>不再退化为全量 selectList</b>
+     * （历史订单多的用户会一次性拉全表，pageSize&lt;=0 更会绕过 MyBatis-Plus 分页插件上限）。</p>
      */
     public List<OrderVO> listByUser(Integer pageNum, Integer pageSize, Integer status) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
@@ -366,14 +386,12 @@ public class OrderService {
             qw.eq(Order::getStatus, status);
         }
         qw.orderByDesc(Order::getCreateTime);
-        List<Order> orders;
-        if (pageNum != null && pageSize != null && pageSize > 0) {
-            com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order> page =
-                    new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(pageNum, pageSize);
-            orders = orderMapper.selectPage(page, qw).getRecords();
-        } else {
-            orders = orderMapper.selectList(qw);
-        }
+        int safePageNum = (pageNum == null || pageNum < 1) ? 1 : pageNum;
+        int safePageSize = (pageSize == null || pageSize <= 0)
+                ? DEFAULT_PAGE_SIZE : Math.min(pageSize, MAX_PAGE_SIZE);
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Order> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(safePageNum, safePageSize);
+        List<Order> orders = orderMapper.selectPage(page, qw).getRecords();
         return toVOList(orders);
     }
 
@@ -742,8 +760,14 @@ public class OrderService {
         reviewService.submit(orderItemId, userId, rating, content, null);
 
         // 记录评价行为（behaviorType=4，仅好评计入，rating>=4）
+        // 审计修复（P1-11）：埋点为 best-effort，异常不得让已成功提交的评价接口返回 500
         if (rating != null && rating >= 4) {
-            behaviorService.record(userId, item.getProductId(), 4);
+            try {
+                behaviorService.record(userId, item.getProductId(), 4);
+            } catch (Exception e) {
+                log.warn("[评价] 评价行为埋点失败（不影响评价）orderItemId={} productId={}",
+                        orderItemId, item.getProductId(), e);
+            }
         }
     }
 

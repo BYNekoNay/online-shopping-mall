@@ -214,9 +214,20 @@ public class OrderGroupProcessor {
         BigDecimal pointsDeduct = BigDecimal.ZERO;
         Integer pointsUsed = 0;
         if (applyPoints && Boolean.TRUE.equals(dto.getUsePoints())) {
+            // 审计修复（P1-10）：积分抵扣上限必须按"折后剩余应付"钳制。
+            // 原实现仅按商品金额算抵扣，促销/优惠券抵扣后 payAmount 归零时仍会多扣用户积分
+            // （白扣积分且订单金额已为 0）。
+            BigDecimal remaining = goodsAmount.add(freightAmount)
+                    .subtract(promotionDiscount)
+                    .subtract(couponDiscount)
+                    .max(BigDecimal.ZERO);
             BigDecimal[] deductResult = pointsService.calculateDeduct(userId, goodsAmount);
             pointsDeduct = deductResult[0];
-            pointsUsed = deductResult[1].intValue();
+            if (pointsDeduct.compareTo(remaining) > 0) {
+                pointsDeduct = remaining;
+            }
+            // 按钳制后的金额反算实际扣除积分（100 积分 = 1 元），避免多扣
+            pointsUsed = pointsDeduct.multiply(BigDecimal.valueOf(100)).intValue();
         }
 
         // 实付金额

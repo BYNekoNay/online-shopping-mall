@@ -55,8 +55,11 @@ public class AdminSystemController {
         }
         if (startTime != null && endTime != null) {
             try {
-                LocalDateTime s = LocalDateTime.parse(startTime + " 00:00:00");
-                LocalDateTime e = LocalDateTime.parse(endTime + " 23:59:59");
+                // 审计修复（P1-7）：原实现 LocalDateTime.parse(startTime + " 00:00:00") 恒抛
+                // DateTimeParseException（ISO 格式要求 'T' 分隔），按日期筛选日志必报 10001。
+                // 改为按 LocalDate 解析后补当天起止时间。
+                LocalDateTime s = java.time.LocalDate.parse(startTime).atStartOfDay();
+                LocalDateTime e = java.time.LocalDate.parse(endTime).atTime(23, 59, 59);
                 qw.between(OperationLog::getCreateTime, s, e);
             } catch (java.time.format.DateTimeParseException ex) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "日期格式错误，正确格式：yyyy-MM-dd");

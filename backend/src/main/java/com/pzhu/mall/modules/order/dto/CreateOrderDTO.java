@@ -42,8 +42,10 @@ public class CreateOrderDTO {
 
     /**
      * 用户备注。
+     * <p>审计修复（P1-8）：收紧为 255，与 orders.remark VARCHAR(255) 对齐，
+     * 避免超长备注触发 Data too long 500。</p>
      */
-    @javax.validation.constraints.Size(max = 500, message = "备注最长500字符")
+    @javax.validation.constraints.Size(max = 255, message = "备注最长255字符")
     private String remark;
 
     public String getRequestId() { return requestId; }

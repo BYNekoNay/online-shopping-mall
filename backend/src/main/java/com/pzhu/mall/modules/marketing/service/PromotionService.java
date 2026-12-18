@@ -43,14 +43,22 @@ public class PromotionService {
 
     /**
      * 根据促销类型计算单条促销的折扣金额。
+     *
+     * <p>审计修复（P1-12）：统一保留 2 位小数（HALF_UP）并钳制到 [0, goodsAmount]——
+     * 此前折扣可能带 3 位以上小数（穿透到订单金额）或超过商品金额（侵蚀运费/其他分组金额）；
+     * 组合套餐价必须为正；满减门槛/减免额不再 intValue() 截断小数。</p>
      */
     BigDecimal calculateSingleDiscount(Promotion p, BigDecimal goodsAmount) {
         if (p.getType() == null || p.getRuleJson() == null || p.getRuleJson().isEmpty()) {
             return BigDecimal.ZERO;
         }
+        if (goodsAmount == null || goodsAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal discount;
         try {
             java.util.Map<String, Object> rule = OBJECT_MAPPER.readValue(p.getRuleJson(), java.util.Map.class);
-            return switch (p.getType()) {
+            discount = switch (p.getType()) {
                 case 1 -> { // 限时折扣：ruleJson={"discountPercent":0.8}
                     double percent = ((Number) rule.getOrDefault("discountPercent", 1.0)).doubleValue();
                     // M10 修复：校验折扣比例范围（0.01~0.99），防止异常配置
@@ -62,10 +70,14 @@ public class PromotionService {
                     yield goodsAmount.multiply(BigDecimal.ONE.subtract(pct));
                 }
                 case 2 -> { // 满减：ruleJson={"threshold":100,"reduce":20}
-                    int threshold = ((Number) rule.getOrDefault("threshold", 0)).intValue();
-                    int reduce = ((Number) rule.getOrDefault("reduce", 0)).intValue();
-                    if (goodsAmount.compareTo(new BigDecimal(threshold)) >= 0) {
-                        yield new BigDecimal(reduce);
+                    BigDecimal threshold = toDecimal(rule.get("threshold"));
+                    BigDecimal reduce = toDecimal(rule.get("reduce"));
+                    if (reduce.compareTo(BigDecimal.ZERO) <= 0) {
+                        log.warn("[促销] 满减金额异常 promotionId={} reduce={}", p.getId(), reduce);
+                        yield BigDecimal.ZERO;
+                    }
+                    if (goodsAmount.compareTo(threshold) >= 0) {
+                        yield reduce;
                     }
                     yield BigDecimal.ZERO;
                 }
@@ -73,8 +85,14 @@ public class PromotionService {
                 case 4 -> { // 组合套餐：ruleJson={"packagePrice":299}
                     Object priceObj = rule.get("packagePrice");
                     if (priceObj != null) {
+                        BigDecimal packagePrice = toDecimal(priceObj);
+                        // 审计修复（P1-12）：套餐价必须为正，负价/零价配置一律视为无效
+                        if (packagePrice.compareTo(BigDecimal.ZERO) <= 0) {
+                            log.warn("[促销] 组合套餐价异常 promotionId={} packagePrice={}", p.getId(), packagePrice);
+                            yield BigDecimal.ZERO;
+                        }
                         // H-14 修复：套餐价高于商品金额时折扣为负，会把订单金额越减越大，需与 0 取较大值
-                        BigDecimal diff = goodsAmount.subtract(new BigDecimal(priceObj.toString()));
+                        BigDecimal diff = goodsAmount.subtract(packagePrice);
                         yield diff.compareTo(BigDecimal.ZERO) > 0 ? diff : BigDecimal.ZERO;
                     }
                     yield BigDecimal.ZERO;
@@ -83,6 +101,38 @@ public class PromotionService {
             };
         } catch (Exception e) {
             log.warn("[促销] 解析 rule_json 失败 promotionId={} rule={}", p.getId(), p.getRuleJson(), e);
+            return BigDecimal.ZERO;
+        }
+        if (discount == null) {
+            return BigDecimal.ZERO;
+        }
+        // 统一保留 2 位小数并钳制到 [0, goodsAmount]
+        discount = discount.setScale(2, java.math.RoundingMode.HALF_UP);
+        if (discount.compareTo(BigDecimal.ZERO) < 0) {
+            discount = BigDecimal.ZERO;
+        }
+        if (discount.compareTo(goodsAmount) > 0) {
+            discount = goodsAmount.setScale(2, java.math.RoundingMode.DOWN);
+        }
+        return discount;
+    }
+
+    /**
+     * 审计修复（P1-12）：JSON 数值安全转 BigDecimal（不截断小数），非法值返回 0。
+     */
+    private static BigDecimal toDecimal(Object v) {
+        if (v == null) {
+            return BigDecimal.ZERO;
+        }
+        if (v instanceof BigDecimal bd) {
+            return bd;
+        }
+        if (v instanceof Number n) {
+            return new BigDecimal(n.toString());
+        }
+        try {
+            return new BigDecimal(String.valueOf(v).trim());
+        } catch (Exception e) {
             return BigDecimal.ZERO;
         }
     }
@@ -243,16 +293,21 @@ public class PromotionService {
         if (p.getScopeId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "促销范围 scopeId（店铺ID）不能为空");
         }
-        if (p.getStartTime() != null && p.getEndTime() != null
-                && !p.getEndTime().isAfter(p.getStartTime())) {
+        if (p.getStartTime() == null || p.getEndTime() == null) {
+            // 审计修复（P1-12）：时间窗必填——缺省时间会导致促销"建了不生效"或永久生效
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "活动开始/结束时间不能为空");
+        }
+        if (!p.getEndTime().isAfter(p.getStartTime())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "活动结束时间必须晚于开始时间");
         }
-        if (p.getRuleJson() != null && !p.getRuleJson().isBlank()) {
-            try {
-                OBJECT_MAPPER.readTree(p.getRuleJson());
-            } catch (Exception e) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 必须是合法 JSON");
-            }
+        if (p.getRuleJson() == null || p.getRuleJson().isBlank()) {
+            // 审计修复（P1-12）：rule_json 必填，空规则促销不会产生任何优惠
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 不能为空");
+        }
+        try {
+            OBJECT_MAPPER.readTree(p.getRuleJson());
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 必须是合法 JSON");
         }
     }
 

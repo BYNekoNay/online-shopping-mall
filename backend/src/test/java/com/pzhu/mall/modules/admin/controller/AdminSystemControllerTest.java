@@ -75,6 +75,29 @@ class AdminSystemControllerTest {
     }
 
     @Test
+    void logs_validDateRange_doesNotThrow() {
+        // 审计修复（P1-7）：原实现 LocalDateTime.parse(start + " 00:00:00") 恒抛 DateTimeParseException
+        // （ISO 格式要求 'T' 分隔），按日期筛选日志必报 10001；改为 LocalDate 解析后补起止时间
+        Page<OperationLog> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        page.setTotal(0);
+        when(operationLogMapper.selectPage(any(Page.class), any())).thenReturn(page);
+
+        assertDoesNotThrow(() -> controller.logs(1, 10, null, "2026-12-01", "2026-12-18"));
+
+        verify(operationLogMapper).selectPage(any(Page.class), any());
+    }
+
+    @Test
+    void logs_slashDateFormat_throwsParamError() {
+        // 审计修复（P1-7）：非 yyyy-MM-dd 格式必须转业务异常（40001），不得抛 500
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.logs(1, 10, null, "2026/12/01", "2026-12-18"));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(operationLogMapper, never()).selectPage(any(Page.class), any());
+    }
+
+    @Test
     void dicts_returnsList() {
         when(dictMapper.selectList(any())).thenReturn(Collections.singletonList(new Dict()));
 

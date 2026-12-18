@@ -106,8 +106,15 @@ public class LoginAttemptService {
         return RedisKeyPrefix.LOGIN_FAIL + ":register:" + ip;
     }
 
+    /**
+     * 审计修复（P1-2）：Key 命名空间隔离。
+     * <p>原实现为 {@code LOGIN_FAIL + ":" + username + ":" + ip}，与
+     * {@link #ipKey(String)}（{@code :ip:}）和 {@link #registerKey(String)}（{@code :register:}）
+     * 共享同一层命名空间——当用户名为 "ip" 或 "register" 时会与 IP/注册限流键发生碰撞，
+     * 可被用于绕过或误触发限流。现统一增加 {@code :user:} 段彻底隔离。</p>
+     */
     private String userKey(String username, String ip) {
-        return RedisKeyPrefix.LOGIN_FAIL + ":" + username + ":" + ip;
+        return RedisKeyPrefix.LOGIN_FAIL + ":user:" + username + ":" + ip;
     }
 
     private String ipKey(String ip) {

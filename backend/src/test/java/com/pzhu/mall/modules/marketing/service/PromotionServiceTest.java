@@ -36,7 +36,9 @@ class PromotionServiceTest {
         p.setRuleJson("{\"threshold\":100,\"reduce\":20}");
 
         BigDecimal discount = service.calculateSingleDiscount(p, new BigDecimal("150"));
-        assertEquals(new BigDecimal("20"), discount);
+        // 审计修复（P1-12）：金额统一保留 2 位小数（HALF_UP）
+        assertEquals(0, new BigDecimal("20.00").compareTo(discount));
+        assertEquals(2, discount.scale());
     }
 
     @Test
@@ -46,7 +48,58 @@ class PromotionServiceTest {
         p.setRuleJson("{\"threshold\":100,\"reduce\":20}");
 
         BigDecimal discount = service.calculateSingleDiscount(p, new BigDecimal("50"));
-        assertEquals(BigDecimal.ZERO, discount);
+        assertEquals(0, BigDecimal.ZERO.compareTo(discount));
+    }
+
+    @Test
+    void calculateDiscount_promotionType2_decimalReduceNotTruncated() {
+        // 审计修复（P1-12）：满减门槛/减免额不再 intValue() 截断小数
+        Promotion p = new Promotion();
+        p.setType(2);
+        p.setRuleJson("{\"threshold\":100.5,\"reduce\":19.9}");
+
+        assertEquals(0, new BigDecimal("19.90").compareTo(
+                service.calculateSingleDiscount(p, new BigDecimal("100.50"))));
+        // 门槛未达标
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+                service.calculateSingleDiscount(p, new BigDecimal("100.40"))));
+    }
+
+    @Test
+    void calculateDiscount_promotionType2_nonPositiveReduce_returnsZero() {
+        // 审计修复（P1-12）：减免额 ≤0 视为非法规则
+        Promotion p = new Promotion();
+        p.setType(2);
+        p.setRuleJson("{\"threshold\":100,\"reduce\":0}");
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+                service.calculateSingleDiscount(p, new BigDecimal("150"))));
+    }
+
+    @Test
+    void calculateDiscount_packagePriceMustBePositive() {
+        // 审计修复（P1-12）：组合套餐价必须为正，负价/零价配置一律视为无效
+        Promotion p = new Promotion();
+        p.setType(4);
+        p.setRuleJson("{\"packagePrice\":-100}");
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+                service.calculateSingleDiscount(p, new BigDecimal("200"))));
+
+        p.setRuleJson("{\"packagePrice\":0}");
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+                service.calculateSingleDiscount(p, new BigDecimal("200"))));
+    }
+
+    @Test
+    void calculateDiscount_cappedAtGoodsAmount() {
+        // 审计修复（P1-12）：折扣不得超过商品金额（否则侵蚀运费/其他分组金额）
+        Promotion p = new Promotion();
+        p.setType(2);
+        p.setRuleJson("{\"threshold\":50,\"reduce\":999}");
+
+        BigDecimal discount = service.calculateSingleDiscount(p, new BigDecimal("100"));
+        assertEquals(0, new BigDecimal("100.00").compareTo(discount));
     }
 
     @Test

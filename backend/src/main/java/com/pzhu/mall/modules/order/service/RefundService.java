@@ -57,6 +57,13 @@ public class RefundService {
     @Resource
     private com.pzhu.mall.modules.product.mapper.SkuMapper skuMapper;
 
+    /**
+     * 审计修复（P1-9）：仅用于"历史退款单缺少 prev_order_status 快照"时，
+     * 按是否已有物流记录推导申请前的订单状态（已发货 → 2，未发货 → 1）。
+     */
+    @Resource
+    private com.pzhu.mall.modules.logistics.mapper.LogisticsMapper logisticsMapper;
+
     /** 退款幂等 key 过期时间（3 天） */
     private static final long REFUND_IDEMPOTENT_TTL_HOURS = 72;
 
@@ -182,7 +189,28 @@ public class RefundService {
         refund.setReason(dto.getReason());
         refund.setAmount(dto.getAmount());
         refund.setStatus(0); // 待审核
+        // 审计修复（P1-9）：快照申请前的订单状态，供审核拒绝时还原
+        refund.setPrevOrderStatus(status);
         refundMapper.insert(refund);
+
+        // 审计修复（P1-9）：申请退款即把订单置为"退款中(6)"，使消费者端"退款中"Tab 可见，
+        // 同时阻止并发重复申请 / 确认收货等状态迁移。
+        // 原子更新（WHERE status = 申请时读到的状态）防并发覆盖；失败则回滚本次退款单。
+        int statusUpdated = orderMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
+                        .set(Order::getStatus, 6)
+                        .eq(Order::getId, dto.getOrderId())
+                        .eq(Order::getStatus, status)
+        );
+        if (statusUpdated == 0) {
+            // 释放幂等键，允许用户刷新后重试（事务回滚不会回滚 Redis 键）
+            try {
+                stringRedisTemplate.delete(idempotentKey);
+            } catch (Exception e) {
+                log.warn("[退款] 订单状态变化后释放幂等键失败 key={}（TTL 到期自动释放）", idempotentKey, e);
+            }
+            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单状态已变化，请刷新后重试");
+        }
     }
 
     /**
@@ -251,6 +279,19 @@ public class RefundService {
             // L2-05 规则声明：退款审核通过后优惠券不退还（券已核销，退款不恢复用券资格，
             // 与主流电商"退款退钱不退券"规则一致）；如后续需求要求按比例退券，在此补充实现
         } else {
+            // 审计修复（P1-9）：审核拒绝后还原申请前的订单状态（仅当订单仍处于"退款中(6)"），
+            // 否则订单会被永久卡在退款中，用户既看不到原状态也无法再次申请
+            int restoreStatus = resolvePrevOrderStatus(refund, order);
+            int restored = orderMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
+                            .set(Order::getStatus, restoreStatus)
+                            .eq(Order::getId, order.getId())
+                            .eq(Order::getStatus, 6)
+            );
+            if (restored == 0) {
+                log.warn("[退款] 拒绝后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
+                        refundId, order.getId(), order.getStatus());
+            }
             // 安全修复：审核拒绝后释放 Redis 幂等键，允许用户修正后重新申请
             // （此前拒绝后幂等键仍保留 72h，用户被无故锁死无法再次提交）
             String idempotentKey = RedisKeyPrefix.ORDER + ":refund:apply:" + refund.getOrderId() + ":"
@@ -261,6 +302,31 @@ public class RefundService {
                 log.warn("[退款] 释放幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
             }
         }
+    }
+
+    /**
+     * 审计修复（P1-9）：解析审核拒绝后应还原的订单状态。
+     * <p>优先使用申请时写入的 {@code prev_order_status} 快照；历史退款单（列新增前创建）
+     * 无快照时，按是否已有物流记录推导：已发货 → 2（已发货），未发货 → 1（待发货）。</p>
+     */
+    private int resolvePrevOrderStatus(Refund refund, Order order) {
+        Integer prev = refund.getPrevOrderStatus();
+        if (prev != null) {
+            return prev;
+        }
+        boolean shipped = false;
+        if (logisticsMapper != null) {
+            try {
+                Long cnt = logisticsMapper.selectCount(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                com.pzhu.mall.modules.logistics.entity.Logistics>()
+                                .eq(com.pzhu.mall.modules.logistics.entity.Logistics::getOrderId, order.getId()));
+                shipped = cnt != null && cnt > 0;
+            } catch (Exception e) {
+                log.warn("[退款] 推导申请前订单状态失败 orderId={}，按未发货处理", order.getId(), e);
+            }
+        }
+        return shipped ? 2 : 1;
     }
 
     /**

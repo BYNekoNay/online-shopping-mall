@@ -191,7 +191,11 @@ public class MerchantProductController {
         productService.getProductMapper().updateById(product);
 
         // L2-03 修复：商品级库存变更后失效 Redis 预扣 key（懒加载兜底）
-        evictStockRedisKey(null, product.getId());
+        // 审计修复（P1-4）：延迟到事务提交后失效，避免提交前失效被并发请求回填旧库存
+        Long evictProductId = product.getId();
+        com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                () -> evictStockRedisKey(null, evictProductId),
+                "商品编辑后失效库存 key productId=" + evictProductId);
 
         // 安全修复：SKU 增量更新，尽量复用旧 SKU 主键，避免"全删重建"导致：
         // 1) 未支付订单支付时按旧 skuId 扣库存失败（SKU 被软删除）；
@@ -216,7 +220,10 @@ public class MerchantProductController {
                     existing.setStock(skuDto.getStock());
                     existing.setImage(skuDto.getImage());
                     productService.getSkuMapper().updateById(existing);
-                    evictStockRedisKey(existing.getId(), null);
+                    Long evictSkuId = existing.getId();
+                    com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                            () -> evictStockRedisKey(evictSkuId, null),
+                            "SKU 编辑后失效库存 key skuId=" + evictSkuId);
                 } else {
                     Sku sku = new Sku();
                     sku.setProductId(product.getId());
@@ -233,8 +240,11 @@ public class MerchantProductController {
         for (Sku oldSku : remainingOld.values()) {
             oldSku.setIsDeleted(1);
             productService.getSkuMapper().updateById(oldSku);
-            // L2-03 修复：旧 SKU 库存 key 一并失效
-            evictStockRedisKey(oldSku.getId(), null);
+            // L2-03 修复：旧 SKU 库存 key 一并失效（审计修复 P1-4：延迟到事务提交后）
+            Long evictOldSkuId = oldSku.getId();
+            com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                    () -> evictStockRedisKey(evictOldSkuId, null),
+                    "SKU 软删除后失效库存 key skuId=" + evictOldSkuId);
         }
 
         return Result.success(productService.toVO(product));

@@ -1,8 +1,11 @@
 package com.pzhu.mall.modules.recommend.task;
 
 import com.pzhu.mall.common.config.RedisKeyPrefix;
+import com.pzhu.mall.modules.behavior.entity.UserBehavior;
 import com.pzhu.mall.modules.recommend.service.RecommendCalculateService;
 import com.pzhu.mall.modules.recommend.service.RecommendService;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -11,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 推荐结果定时刷新任务。
@@ -22,6 +26,19 @@ public class RecommendRefreshTask {
 
     private static final Logger log = LoggerFactory.getLogger(RecommendRefreshTask.class);
 
+    /**
+     * 审计修复（P1-6）：全量与增量任务共用同一把互斥锁键。
+     * <p>原实现两者各用一把 {@code SET NX} 锁（refresh / incremental），2:00 全量与 2:30 增量
+     * 任务可能因执行超时重叠运行，对同一批用户并发重算并互相覆盖推荐结果。</p>
+     */
+    private static final String TASK_LOCK_KEY = RedisKeyPrefix.RECOMMEND + ":task:lock";
+
+    /** 增量刷新游标分批大小 */
+    private static final int BATCH_SIZE = 1000;
+
+    /** 增量刷新最大批次数（1000 × 500 = 50w 行为），防止异常数据导致死循环 */
+    private static final int MAX_BATCHES = 500;
+
     private final RecommendCalculateService recommendCalculateService;
 
     private final RecommendService recommendService;
@@ -30,14 +47,18 @@ public class RecommendRefreshTask {
 
     private final com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper userBehaviorMapper;
 
+    private final RedissonClient redissonClient;
+
     public RecommendRefreshTask(RecommendCalculateService recommendCalculateService,
                                 RecommendService recommendService,
                                 StringRedisTemplate stringRedisTemplate,
-                                com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper userBehaviorMapper) {
+                                com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper userBehaviorMapper,
+                                RedissonClient redissonClient) {
         this.recommendCalculateService = recommendCalculateService;
         this.recommendService = recommendService;
         this.stringRedisTemplate = stringRedisTemplate;
         this.userBehaviorMapper = userBehaviorMapper;
+        this.redissonClient = redissonClient;
     }
 
     /**
@@ -46,8 +67,8 @@ public class RecommendRefreshTask {
     @Scheduled(cron = "0 0 2 * * ?")
     public void refresh() {
         log.info("[推荐-定时任务] 开始执行推荐结果刷新");
-        // 安全修复：分布式锁，防止多实例部署下同一时刻重复执行全量重算
-        if (!tryLock("refresh", java.time.Duration.ofMinutes(30))) {
+        // 审计修复（P1-6）：改用 Redisson 分布式锁（带持有者标识 + watchdog 续期）
+        if (!tryLock()) {
             log.info("[推荐-定时任务] 已有其他实例在执行刷新，本次跳过");
             return;
         }
@@ -61,27 +82,34 @@ public class RecommendRefreshTask {
         } catch (Exception e) {
             log.error("[推荐-定时任务] 推荐结果刷新失败", e);
         } finally {
-            unlock("refresh");
+            unlock();
         }
     }
 
-    /** 分布式锁：SET NX EX；Redis 不可用时降级放行（单实例仍可正常执行） */
-    private boolean tryLock(String name, java.time.Duration ttl) {
+    /**
+     * 审计修复（P1-6）：Redisson 分布式锁——锁值带持有者（线程）标识，
+     * 释放前校验 {@code isHeldByCurrentThread()}，避免原 {@code SET NX + DEL} 实现中
+     * "A 实例锁过期后 B 实例删掉 C 实例的锁"以及"执行超时锁提前失效"的并发问题。
+     * <p>{@code tryLock(0, -1, SECONDS)}：不等待，租期 -1 交由 watchdog 自动续期。
+     * Redis 不可用时降级放行（单实例仍可正常执行）。</p>
+     */
+    private boolean tryLock() {
         try {
-            Boolean ok = stringRedisTemplate.opsForValue()
-                    .setIfAbsent(RedisKeyPrefix.RECOMMEND + ":task:lock:" + name, "1", ttl);
-            return Boolean.TRUE.equals(ok);
+            return redissonClient.getLock(TASK_LOCK_KEY).tryLock(0, -1, TimeUnit.SECONDS);
         } catch (Exception e) {
-            log.warn("[推荐-定时任务] 获取分布式锁失败，降级本机继续执行 lock={}", name, e);
+            log.warn("[推荐-定时任务] 获取分布式锁失败，降级本机继续执行", e);
             return true;
         }
     }
 
-    private void unlock(String name) {
+    private void unlock() {
         try {
-            stringRedisTemplate.delete(RedisKeyPrefix.RECOMMEND + ":task:lock:" + name);
-        } catch (Exception ignored) {
-            // 锁带 TTL，删除失败也会自动释放
+            RLock lock = redissonClient.getLock(TASK_LOCK_KEY);
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        } catch (Exception e) {
+            log.warn("[推荐-定时任务] 释放分布式锁失败（watchdog 到期后自动释放）", e);
         }
     }
 
@@ -94,22 +122,14 @@ public class RecommendRefreshTask {
     @Scheduled(cron = "0 30 2 * * ?")
     public void refreshIncremental() {
         log.info("[推荐-增量任务] 开始增量重算最近24h活跃用户");
-        // 安全修复：分布式锁，防止多实例重复执行增量重算
-        if (!tryLock("incremental", java.time.Duration.ofMinutes(30))) {
-            log.info("[推荐-增量任务] 已有其他实例在执行增量重算，本次跳过");
+        // 审计修复（P1-6）：与全量任务共用同一把互斥锁
+        if (!tryLock()) {
+            log.info("[推荐-增量任务] 已有其他实例在执行刷新，本次跳过");
             return;
         }
         try {
             java.time.LocalDateTime since = java.time.LocalDateTime.now().minusHours(24);
-            List<com.pzhu.mall.modules.behavior.entity.UserBehavior> recent = userBehaviorMapper.selectList(
-                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.behavior.entity.UserBehavior>()
-                            .ge(com.pzhu.mall.modules.behavior.entity.UserBehavior::getCreateTime, since)
-                            .in(com.pzhu.mall.modules.behavior.entity.UserBehavior::getBehaviorType, 1, 2, 3, 4)
-                            .last("LIMIT 5000"));
-            java.util.Set<Long> userIds = recent.stream()
-                    .map(com.pzhu.mall.modules.behavior.entity.UserBehavior::getUserId)
-                    .filter(java.util.Objects::nonNull)
-                    .collect(java.util.stream.Collectors.toSet());
+            Set<Long> userIds = collectActiveUserIds(since);
             if (userIds.isEmpty()) {
                 log.info("[推荐-增量任务] 无活跃用户，跳过");
                 return;
@@ -128,8 +148,55 @@ public class RecommendRefreshTask {
         } catch (Exception e) {
             log.error("[推荐-增量任务] 执行失败（全量任务次日兜底）", e);
         } finally {
-            unlock("incremental");
+            unlock();
         }
+    }
+
+    /**
+     * 审计修复（P1-6）：收集最近 24h 活跃用户 ID。
+     *
+     * <p>原实现 {@code .last("LIMIT 5000")} 直接截断：24h 行为量超过 5000 条时，
+     * 靠后的活跃用户永远不会被增量重算（且无序 LIMIT 每次命中的用户集合并不稳定）。
+     * 现改为按主键游标分批（{@code id > lastId ORDER BY id ASC LIMIT 1000}），
+     * 收集全部活跃用户后去重。</p>
+     */
+    private Set<Long> collectActiveUserIds(java.time.LocalDateTime since) {
+        Set<Long> userIds = new java.util.LinkedHashSet<>();
+        long lastId = 0L;
+        int batch = 0;
+        while (batch < MAX_BATCHES) {
+            batch++;
+            List<UserBehavior> rows = userBehaviorMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserBehavior>()
+                            .select(UserBehavior::getId, UserBehavior::getUserId)
+                            .gt(UserBehavior::getId, lastId)
+                            .ge(UserBehavior::getCreateTime, since)
+                            .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
+                            .orderByAsc(UserBehavior::getId)
+                            .last("LIMIT " + BATCH_SIZE));
+            if (rows == null || rows.isEmpty()) {
+                break;
+            }
+            for (UserBehavior behavior : rows) {
+                if (behavior == null) {
+                    continue;
+                }
+                if (behavior.getId() != null && behavior.getId() > lastId) {
+                    lastId = behavior.getId();
+                }
+                if (behavior.getUserId() != null) {
+                    userIds.add(behavior.getUserId());
+                }
+            }
+            if (rows.size() < BATCH_SIZE) {
+                break;
+            }
+        }
+        if (batch >= MAX_BATCHES) {
+            log.warn("[推荐-增量任务] 游标分批达到上限 {} 批（每批 {} 条），可能仍有活跃用户未被收集",
+                    MAX_BATCHES, BATCH_SIZE);
+        }
+        return userIds;
     }
 
     /**

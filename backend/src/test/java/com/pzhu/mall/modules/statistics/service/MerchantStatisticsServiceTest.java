@@ -16,16 +16,26 @@ import org.mockito.ArgumentCaptor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
- * ST-01 修复验证：商家销售统计仅统计已支付有效订单状态（1/2/3/4/6），
- * 待付款(0)/已取消(5)/已退款(7)不得计入销售额与热销 TOP10。
+ * 商家统计单元测试。
+ *
+ * <p>ST-01：仅统计已支付有效订单状态（1/2/3/4/6）。</p>
+ * <p>审计修复（P1-15）：
+ * <ul>
+ *   <li>销售趋势金额改按 {@code orders.pay_amount} 实付口径（原按明细 price×quantity，忽略优惠/积分抵扣）；</li>
+ *   <li>热销 TOP10 改为 DB 聚合（JOIN + GROUP BY + ORDER BY amount DESC LIMIT 10），
+ *       不再把店铺全部订单与明细加载进内存排序。</li>
+ * </ul>
  */
 class MerchantStatisticsServiceTest {
 
@@ -53,6 +63,17 @@ class MerchantStatisticsServiceTest {
         inject(service, "reviewMapper", reviewMapper);
     }
 
+    private static Map<String, Object> row(long productId, String name, int sales, String amount) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("productId", productId);
+        m.put("name", name);
+        m.put("sales", new BigDecimal(sales));
+        m.put("amount", new BigDecimal(amount));
+        return m;
+    }
+
+    // ==================== 销售统计 ====================
+
     @Test
     void getSalesStatistics_onlyCountsPaidStatuses() {
         LocalDate start = LocalDate.of(2026, 8, 1);
@@ -70,29 +91,86 @@ class MerchantStatisticsServiceTest {
     }
 
     @Test
-    void getTopProducts_onlyCountsPaidStatuses() {
+    void getSalesStatistics_emptyOrders_returnsZeroSummary() {
+        LocalDate start = LocalDate.of(2026, 8, 1);
+        LocalDate end = LocalDate.of(2026, 8, 31);
         when(orderMapper.selectList(any())).thenReturn(Collections.emptyList());
 
-        List<Map<String, Object>> top = service.getTopProducts(1L);
+        Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
 
-        assertTrue(top.isEmpty());
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<LambdaQueryWrapper<Order>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(orderMapper).selectList(captor.capture());
-        String sqlSegment = captor.getValue().getExpression().getSqlSegment();
-        assertTrue(sqlSegment.contains("status") && sqlSegment.contains("IN"));
+        assertEquals(BigDecimal.ZERO, result.get("totalAmount"));
+        assertEquals(0, result.get("totalOrders"));
+        assertTrue(((List<?>) result.get("trend")).isEmpty());
     }
 
     @Test
-    void getTopProducts_noOrderItems_returnsEmptyWithoutEmptyIn() {
-        // 线上实锤修复（code 10005 / IN ()）：商家有订单但名下无任何订单明细（零销量）时，
-        // 不得把空集合拼进 IN () 触发 SQLSyntaxErrorException，应直接返回空结果
+    void getSalesStatistics_usesPayAmountCaliber() {
+        // 审计修复（P1-15）：金额按 orders.pay_amount 实付口径，
+        // 原实现按明细 price×quantity 累加（忽略促销/优惠券/积分抵扣），销售金额虚高
+        LocalDate start = LocalDate.of(2026, 8, 1);
+        LocalDate end = LocalDate.of(2026, 8, 31);
+
         Order order = new Order();
         order.setId(1L);
         order.setShopId(1L);
         order.setStatus(1);
+        order.setCreateTime(java.time.LocalDateTime.of(2026, 8, 10, 12, 0));
+        order.setPayAmount(new BigDecimal("80.00")); // 明细合计 200，实付 80
         when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
-        when(orderItemMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
+
+        assertEquals(0, new BigDecimal("80.00").compareTo((BigDecimal) result.get("totalAmount")));
+        assertEquals(1, result.get("totalOrders"));
+        assertEquals(1, ((List<?>) result.get("trend")).size());
+        // 不再加载订单明细（金额口径已切换）
+        verify(orderItemMapper, never()).selectList(any());
+    }
+
+    @Test
+    void getSalesStatistics_nullPayAmount_countsAsZero() {
+        LocalDate start = LocalDate.of(2026, 8, 1);
+        LocalDate end = LocalDate.of(2026, 8, 31);
+
+        Order order = new Order();
+        order.setId(1L);
+        order.setShopId(1L);
+        order.setStatus(1);
+        order.setCreateTime(java.time.LocalDateTime.of(2026, 8, 10, 12, 0));
+        order.setPayAmount(null);
+        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
+
+        Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
+
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) result.get("totalAmount")));
+    }
+
+    // ==================== 热销 TOP10（DB 聚合） ====================
+
+    @Test
+    void getTopProducts_usesDbAggregate() {
+        // 审计修复（P1-15）：TOP10 由 DB JOIN + GROUP BY 聚合，不再内存排序
+        when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
+                .thenReturn(List.of(row(10L, "商品A", 3, "300.00")));
+        when(reviewMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        List<Map<String, Object>> top = service.getTopProducts(1L);
+
+        verify(orderItemMapper).selectTopProductsByShop(eq(1L), eq(10));
+        // 订单与明细不再全量加载
+        verify(orderMapper, never()).selectList(any());
+        verify(orderItemMapper, never()).selectList(any());
+        assertEquals(1, top.size());
+        assertEquals(10L, top.get(0).get("productId"));
+        assertEquals("商品A", top.get(0).get("name"));
+        assertEquals(3, top.get(0).get("sales"));
+        assertEquals(0, new BigDecimal("300.00").compareTo((BigDecimal) top.get(0).get("amount")));
+    }
+
+    @Test
+    void getTopProducts_noRows_returnsEmptyWithoutReviewQuery() {
+        // 零销量商家：聚合结果为空 → 直接返回，不查评价（避免 IN ()）
+        when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt())).thenReturn(Collections.emptyList());
 
         List<Map<String, Object>> top = service.getTopProducts(1L);
 
@@ -101,60 +179,18 @@ class MerchantStatisticsServiceTest {
     }
 
     @Test
-    void getTopProducts_allGiftItems_returnsEmptyWithoutEmptyIn() {
-        // 同上：明细全为赠品行时 salesByProduct 亦为空，同样不得拼进 IN ()
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
+    void getTopProducts_nullRows_returnsEmpty() {
+        when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt())).thenReturn(null);
 
-        OrderItem gift = new OrderItem();
-        gift.setOrderId(1L);
-        gift.setProductId(99L);
-        gift.setPrice(BigDecimal.ZERO);
-        gift.setQuantity(1);
-        gift.setIsGift(1);
-        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(gift));
-
-        List<Map<String, Object>> top = service.getTopProducts(1L);
-
-        assertTrue(top.isEmpty());
+        assertTrue(service.getTopProducts(1L).isEmpty());
         verify(reviewMapper, never()).selectList(any());
-    }
-
-    private static void inject(Object target, String fieldName, Object value) {
-        try {
-            var field = target.getClass().getDeclaredField(fieldName);
-            field.setAccessible(true);
-            field.set(target, value);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    // ==================== B-3 好评率 ====================
-
-    private void stubTopProductsContext() {
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
-
-        OrderItem real = new OrderItem();
-        real.setOrderId(1L);
-        real.setProductId(10L);
-        real.setPrice(new BigDecimal("100"));
-        real.setQuantity(1);
-        real.setIsGift(0);
-        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(real));
     }
 
     @Test
     void getTopProducts_positiveRate_80Percent() {
-        // M-01：10 条评价 8 条 ≥4 分 → positiveRate="80%"
-        stubTopProductsContext();
+        // 10 条评价 8 条 ≥4 分 → positiveRate="80%"
+        when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
+                .thenReturn(List.of(row(10L, "商品A", 1, "100.00")));
         java.util.List<com.pzhu.mall.modules.product.entity.Review> reviews = new java.util.ArrayList<>();
         for (int i = 0; i < 10; i++) {
             com.pzhu.mall.modules.product.entity.Review r = new com.pzhu.mall.modules.product.entity.Review();
@@ -172,8 +208,9 @@ class MerchantStatisticsServiceTest {
 
     @Test
     void getTopProducts_noReviews_returnsNull() {
-        // M-02：无评价 → positiveRate=null（前端显示 "-"）
-        stubTopProductsContext();
+        // 无评价 → positiveRate=null（前端显示 "-"）
+        when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
+                .thenReturn(List.of(row(10L, "商品A", 1, "100.00")));
         when(reviewMapper.selectList(any())).thenReturn(Collections.emptyList());
 
         List<Map<String, Object>> top = service.getTopProducts(1L);
@@ -184,26 +221,9 @@ class MerchantStatisticsServiceTest {
 
     @Test
     void getTopProducts_mixedProducts_independentRate() {
-        // M-03：多商品独立计算（商品A 50% / 商品B 无评价 null）
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
-
-        OrderItem itemA = new OrderItem();
-        itemA.setOrderId(1L);
-        itemA.setProductId(10L);
-        itemA.setPrice(new BigDecimal("100"));
-        itemA.setQuantity(1);
-        itemA.setIsGift(0);
-        OrderItem itemB = new OrderItem();
-        itemB.setOrderId(1L);
-        itemB.setProductId(20L);
-        itemB.setPrice(new BigDecimal("200"));
-        itemB.setQuantity(1);
-        itemB.setIsGift(0);
-        when(orderItemMapper.selectList(any())).thenReturn(java.util.Arrays.asList(itemA, itemB));
+        // 多商品独立计算（商品A 50% / 商品B 无评价 null）
+        when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
+                .thenReturn(List.of(row(10L, "商品A", 1, "100.00"), row(20L, "商品B", 1, "200.00")));
 
         com.pzhu.mall.modules.product.entity.Review r1 = new com.pzhu.mall.modules.product.entity.Review();
         r1.setProductId(10L);
@@ -222,80 +242,13 @@ class MerchantStatisticsServiceTest {
         assertNull(byProduct.get(20L).get("positiveRate"));
     }
 
-    @Test
-    void getSalesStatistics_emptyOrders_returnsZeroSummary() {
-        LocalDate start = LocalDate.of(2026, 8, 1);
-        LocalDate end = LocalDate.of(2026, 8, 31);
-        when(orderMapper.selectList(any())).thenReturn(Collections.emptyList());
-
-        Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
-
-        assertEquals(BigDecimal.ZERO, result.get("totalAmount"));
-        assertEquals(0, result.get("totalOrders"));
-        assertTrue(((List<?>) result.get("trend")).isEmpty());
+    private static void inject(Object target, String fieldName, Object value) {
+        try {
+            var field = target.getClass().getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(target, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
-
-    @Test
-    void getSalesStatistics_excludesGiftItems() {
-        // M-01 赠品行排除：订单含赠品（price=0, isGift=1），销售额只算真实商品
-        LocalDate start = LocalDate.of(2026, 8, 1);
-        LocalDate end = LocalDate.of(2026, 8, 31);
-
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        order.setCreateTime(java.time.LocalDateTime.of(2026, 8, 10, 12, 0));
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
-
-        OrderItem real = new OrderItem();
-        real.setOrderId(1L);
-        real.setPrice(new BigDecimal("100"));
-        real.setQuantity(2);
-        real.setIsGift(0);
-        OrderItem gift = new OrderItem();
-        gift.setOrderId(1L);
-        gift.setPrice(BigDecimal.ZERO);
-        gift.setQuantity(1);
-        gift.setIsGift(1);
-        when(orderItemMapper.selectList(any())).thenReturn(java.util.Arrays.asList(real, gift));
-
-        Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
-
-        // 只算真实商品 100*2=200，赠品不计
-        assertEquals(new BigDecimal("200"), result.get("totalAmount"));
-        assertEquals(1, result.get("totalOrders"));
-        assertEquals(1, ((List<?>) result.get("trend")).size());
-    }
-
-    @Test
-    void getTopProducts_excludesGiftItems() {
-        // M-01 热销排除赠品行
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
-
-        OrderItem real = new OrderItem();
-        real.setOrderId(1L);
-        real.setProductId(10L);
-        real.setPrice(new BigDecimal("50"));
-        real.setQuantity(3);
-        real.setIsGift(0);
-        OrderItem gift = new OrderItem();
-        gift.setOrderId(1L);
-        gift.setProductId(99L);
-        gift.setPrice(BigDecimal.ZERO);
-        gift.setQuantity(1);
-        gift.setIsGift(1);
-        when(orderItemMapper.selectList(any())).thenReturn(java.util.Arrays.asList(real, gift));
-
-        List<Map<String, Object>> top = service.getTopProducts(1L);
-
-        // 赠品商品 99 不应出现在热销中
-        assertTrue(top.stream().noneMatch(m -> java.util.Objects.equals(m.get("productId"), 99L)));
-        assertTrue(top.stream().anyMatch(m -> java.util.Objects.equals(m.get("productId"), 10L)));
-    }
-
 }

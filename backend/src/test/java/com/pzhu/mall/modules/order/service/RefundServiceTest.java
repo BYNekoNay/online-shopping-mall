@@ -51,6 +51,7 @@ class RefundServiceTest {
     private ValueOperations<String, String> valueOperations;
     private com.pzhu.mall.modules.product.mapper.ProductMapper productMapper;
     private com.pzhu.mall.modules.product.mapper.SkuMapper skuMapper;
+    private com.pzhu.mall.modules.logistics.mapper.LogisticsMapper logisticsMapper;
     private RefundService service;
 
     @BeforeAll
@@ -59,6 +60,8 @@ class RefundServiceTest {
         TableInfoHelper.initTableInfo(assistant, Refund.class);
         TableInfoHelper.initTableInfo(assistant, Order.class);
         TableInfoHelper.initTableInfo(assistant, OrderItem.class);
+        // 审计修复（P1-9）：还原订单状态时会用 LambdaQueryWrapper<Logistics> 推导历史退款单的原状态
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.mall.modules.logistics.entity.Logistics.class);
     }
 
     @BeforeEach
@@ -73,6 +76,9 @@ class RefundServiceTest {
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
         productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
         skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
+        logisticsMapper = mock(com.pzhu.mall.modules.logistics.mapper.LogisticsMapper.class);
+        // 审计修复（P1-9）：apply() 需把订单原子置为"退款中(6)"，默认放行（单测可覆盖）
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
 
         service = new RefundService();
         inject(service, "refundMapper", refundMapper);
@@ -82,6 +88,7 @@ class RefundServiceTest {
         inject(service, "stringRedisTemplate", stringRedisTemplate);
         inject(service, "productMapper", productMapper);
         inject(service, "skuMapper", skuMapper);
+        inject(service, "logisticsMapper", logisticsMapper);
 
         LoginUserContext.set(100L, 1);
     }
@@ -373,17 +380,101 @@ class RefundServiceTest {
     }
 
     @Test
-    void audit_reject_noOrderUpdateNoClawback() {
+    void audit_reject_restoresOrderStatus_noClawback() {
+        // 审计修复（P1-9）：审核拒绝后必须把订单从"退款中(6)"还原为申请前的状态，
+        // 否则订单会永久卡在退款中，用户既看不到原状态也无法再次申请退款
         Refund refund = refund(1L, 5L, 0);
+        refund.setPrevOrderStatus(3);
         when(refundMapper.selectById(1L)).thenReturn(refund);
         when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
         when(refundMapper.update(isNull(), any())).thenReturn(1);
 
         service.audit(1L, false, "不符合退款条件", 8L);
 
-        verify(orderMapper, never()).update(any(), any());
+        verify(orderMapper).update(isNull(), any());   // 订单状态还原（WHERE status=6）
         verify(pointsService, never()).clawback(anyLong());
         verify(pointsService, never()).refundDeduct(anyLong());
+        verify(stringRedisTemplate).delete(anyString()); // 幂等键释放，允许重新申请
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void audit_reject_restoresSnapshotStatus() {
+        // 审计修复（P1-9）：还原值必须取申请时写入的 prev_order_status 快照
+        Refund refund = refund(1L, 5L, 0);
+        refund.setPrevOrderStatus(2);
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+
+        service.audit(1L, false, "不符合退款条件", 8L);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(orderMapper).update(isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(2),
+                "应还原为申请前的状态 2（已发货）");
+        verify(logisticsMapper, never()).selectCount(any());
+    }
+
+    @Test
+    void audit_reject_legacyRefundShipped_derivesShippedStatus() {
+        // 审计修复（P1-9）：历史退款单（prev_order_status 为 NULL）按物流记录推导，
+        // 已有物流记录 → 还原为 2（已发货）
+        Refund refund = refund(1L, 5L, 0);
+        refund.setPrevOrderStatus(null);
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(logisticsMapper.selectCount(any())).thenReturn(1L);
+
+        service.audit(1L, false, "不符合退款条件", 8L);
+
+        verify(logisticsMapper).selectCount(any());
+        verify(orderMapper).update(isNull(), any());
+    }
+
+    @Test
+    void audit_reject_legacyRefundNotShipped_derivesPendingStatus() {
+        // 审计修复（P1-9）：无物流记录 → 还原为 1（待发货）
+        Refund refund = refund(1L, 5L, 0);
+        refund.setPrevOrderStatus(null);
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(logisticsMapper.selectCount(any())).thenReturn(0L);
+
+        service.audit(1L, false, "不符合退款条件", 8L);
+
+        verify(logisticsMapper).selectCount(any());
+        verify(orderMapper).update(isNull(), any());
+    }
+
+    @Test
+    void apply_setsOrderToRefunding_andSnapshotsPrevStatus() {
+        // 审计修复（P1-9）：申请退款即把订单置为"退款中(6)"，并快照申请前状态
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+
+        service.apply(applyDto(5L, null, new BigDecimal("200.00")));
+
+        ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
+        verify(refundMapper).insert(captor.capture());
+        assertEquals(3, captor.getValue().getPrevOrderStatus(), "应快照申请前的订单状态");
+        verify(orderMapper).update(isNull(), any()); // 订单 → 退款中(6)
+    }
+
+    @Test
+    void apply_orderStatusChangedConcurrently_throwsAndReleasesKey() {
+        // 审计修复（P1-9）：原子更新订单状态未命中（并发下订单状态已变）时拒绝并释放幂等键
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(orderMapper.update(isNull(), any())).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
+        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        verify(stringRedisTemplate).delete(anyString()); // 幂等键释放，允许重试
     }
 
     @Test

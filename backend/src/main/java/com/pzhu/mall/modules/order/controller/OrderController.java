@@ -86,7 +86,7 @@ public class OrderController {
 
     @Operation(summary = "评价订单项")
     @PostMapping("/{orderItemId}/review")
-    public Result<Void> review(@PathVariable Long orderItemId, @RequestBody ReviewDTO dto) {
+    public Result<Void> review(@PathVariable Long orderItemId, @Validated @RequestBody ReviewDTO dto) {
         orderService.review(orderItemId, dto.getRating(), dto.getContent());
         return Result.success();
     }
@@ -98,8 +98,15 @@ public class OrderController {
     }
 
     public static class ReviewDTO {
+        @javax.validation.constraints.NotNull(message = "评分不能为空")
+        @javax.validation.constraints.Min(value = 1, message = "评分必须在 1~5 之间")
+        @javax.validation.constraints.Max(value = 5, message = "评分必须在 1~5 之间")
         private Integer rating;
+
+        /** 审计修复（P1-11）：评价内容长度校验（review.content VARCHAR(1000)） */
+        @javax.validation.constraints.Size(max = 1000, message = "评价内容最长1000字符")
         private String content;
+
         public Integer getRating() { return rating; }
         public void setRating(Integer rating) { this.rating = rating; }
         public String getContent() { return content; }

@@ -21,14 +21,22 @@ class StatisticsSnapshotTaskTest {
     private PlatformStatisticsService platformStatisticsService;
     private MerchantStatisticsService merchantStatisticsService;
     private StringRedisTemplate stringRedisTemplate;
+    private org.redisson.api.RedissonClient redissonClient;
+    private org.redisson.api.RLock lock;
     private StatisticsSnapshotTask task;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws InterruptedException {
         platformStatisticsService = mock(PlatformStatisticsService.class);
         merchantStatisticsService = mock(MerchantStatisticsService.class);
         stringRedisTemplate = mock(StringRedisTemplate.class);
-        task = new StatisticsSnapshotTask(platformStatisticsService, merchantStatisticsService, stringRedisTemplate);
+        redissonClient = mock(org.redisson.api.RedissonClient.class);
+        lock = mock(org.redisson.api.RLock.class);
+        when(redissonClient.getLock(anyString())).thenReturn(lock);
+        when(lock.tryLock(anyLong(), anyLong(), any(java.util.concurrent.TimeUnit.class))).thenReturn(true);
+        when(lock.isHeldByCurrentThread()).thenReturn(true);
+        task = new StatisticsSnapshotTask(platformStatisticsService, merchantStatisticsService,
+                stringRedisTemplate, redissonClient);
     }
 
     @Test

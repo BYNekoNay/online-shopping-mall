@@ -56,6 +56,23 @@ public class BehaviorService {
     private static final int BEHAVIOR_MAX_PER_WINDOW = 300;
     private static final Duration BEHAVIOR_WINDOW = Duration.ofMinutes(10);
 
+    /** 审计修复（P1-16）：曝光埋点单次上报商品数上限 */
+    private static final int MAX_EXPOSURE_PRODUCTS = 50;
+
+    /** 审计修复（P1-16）：推荐位 source 长度上限（recommend_exposure_log.source 列宽） */
+    private static final int MAX_SOURCE_LENGTH = 32;
+
+    /**
+     * 审计修复（P1-16）：频率限制 Lua 脚本——首次计数时原子设置过期时间，
+     * 避免 INCR 与 EXPIRE 之间崩溃导致计数键永不过期。
+     */
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> RATE_LIMIT_SCRIPT =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "local c = redis.call('INCR', KEYS[1])\n"
+                            + "if c == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end\n"
+                            + "return c",
+                    Long.class);
+
     /**
      * 记录用户行为（浏览/收藏/购买/评价）。
      *
@@ -114,12 +131,14 @@ public class BehaviorService {
     private boolean isBehaviorRateExceeded(Long userId) {
         try {
             String key = RedisKeyPrefix.BEHAVIOR + ":rate:" + userId;
-            Long count = stringRedisTemplate.opsForValue().increment(key);
+            // 审计修复（P1-16）：改为 Lua 原子 INCR + EXPIRE。
+            // 原实现 INCR 后再单独 EXPIRE，两步之间若进程崩溃/重启，计数键永不过期，
+            // 用户行为上报会被永久限流（表现为"浏览/收藏突然不记录"）。
+            Long count = stringRedisTemplate.execute(RATE_LIMIT_SCRIPT,
+                    java.util.Collections.singletonList(key),
+                    String.valueOf(BEHAVIOR_WINDOW.getSeconds()));
             if (count == null) {
                 return false;
-            }
-            if (count == 1L) {
-                stringRedisTemplate.expire(key, BEHAVIOR_WINDOW);
             }
             return count > BEHAVIOR_MAX_PER_WINDOW;
         } catch (Exception e) {
@@ -188,6 +207,20 @@ public class BehaviorService {
         if (productIds == null || productIds.isEmpty()) {
             return;
         }
+        // 审计修复（P1-16）：曝光埋点同样纳入频率限制（此前仅 record() 限流，曝光可被脚本无限刷库）
+        if (userId != null && isBehaviorRateExceeded(userId)) {
+            log.warn("[推荐-曝光] 用户={} 上报过于频繁，本次曝光已丢弃", userId);
+            return;
+        }
+        // 审计修复（P1-16）：单次上报商品数与 source 长度校验，防止超大报文刷库 / 超长字符串写库报错
+        if (productIds.size() > MAX_EXPOSURE_PRODUCTS) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "单次曝光商品数不能超过 " + MAX_EXPOSURE_PRODUCTS);
+        }
+        if (source.length() > MAX_SOURCE_LENGTH) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "推荐位来源 source 最长 " + MAX_SOURCE_LENGTH + " 字符");
+        }
         LocalDateTime now = LocalDateTime.now();
         for (Long productId : productIds) {
             if (productId == null) {
@@ -221,22 +254,35 @@ public class BehaviorService {
         // 点击记为浏览行为（type=1），纳入评分矩阵
         record(dto.getUserId(), dto.getProductId(), 1);
 
-        // 回标曝光：同用户+同商品+同来源 最近一条 clicked=0 → clicked=1
+        // 回标曝光：同用户+同商品+同来源 最新一条 → clicked=1
+        // 审计修复（P1-16）：原实现用 `UPDATE ... WHERE clicked=0 LIMIT 1`（无 ORDER BY），
+        // MySQL 更新的是任意一条而非最新一条，CTR 分子会回标到最早的曝光上。
+        // 改为先按 create_time DESC 取最新一条的目标 id，再按主键原子更新。
         Long userId = dto.getUserId();
         Long productId = dto.getProductId();
         String source = dto.getSource() != null ? dto.getSource() : "home-guess";
         if (userId != null && productId != null) {
-            int updated = recommendExposureLogMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.pzhu.mall.modules.behavior.entity.RecommendExposureLog>()
-                            .set(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getClicked, 1)
-                            .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getUserId, userId)
-                            .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getProductId, productId)
-                            .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getSource, source)
-                            .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getClicked, 0)
-                            .last("LIMIT 1")
-            );
+            com.pzhu.mall.modules.behavior.entity.RecommendExposureLog latest =
+                    recommendExposureLogMapper.selectOne(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                    com.pzhu.mall.modules.behavior.entity.RecommendExposureLog>()
+                                    .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getUserId, userId)
+                                    .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getProductId, productId)
+                                    .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getSource, source)
+                                    .orderByDesc(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getCreateTime)
+                                    .last("LIMIT 1")
+                    );
+            int updated = 0;
+            if (latest != null && latest.getId() != null) {
+                updated = recommendExposureLogMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                                com.pzhu.mall.modules.behavior.entity.RecommendExposureLog>()
+                                .set(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getClicked, 1)
+                                .eq(com.pzhu.mall.modules.behavior.entity.RecommendExposureLog::getId, latest.getId())
+                );
+            }
             if (updated == 0) {
-                // 无未点击曝光记录：插入一条 clicked=1（视为已点击）
+                // 无曝光记录：插入一条 clicked=1（视为已点击）
                 com.pzhu.mall.modules.behavior.entity.RecommendExposureLog record =
                         new com.pzhu.mall.modules.behavior.entity.RecommendExposureLog();
                 record.setUserId(userId);

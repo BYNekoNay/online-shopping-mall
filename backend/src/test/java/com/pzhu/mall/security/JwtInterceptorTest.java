@@ -43,6 +43,7 @@ class JwtInterceptorUnitTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
 
         when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getMethod()).thenReturn("GET");
         when(request.getHeader("Authorization")).thenReturn(null);
 
         assertTrue(interceptor.preHandle(request, response, null));
@@ -56,6 +57,7 @@ class JwtInterceptorUnitTest {
 
         String token = jwtUtil.generateToken(100L, 1);
         when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getMethod()).thenReturn("GET");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
 
         assertTrue(interceptor.preHandle(request, response, null));
@@ -73,6 +75,7 @@ class JwtInterceptorUnitTest {
         String expiredToken = jwtUtil.generateToken(100L, 1);
 
         when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getMethod()).thenReturn("GET");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + expiredToken);
 
         assertTrue(interceptor.preHandle(request, response, null));
@@ -85,6 +88,7 @@ class JwtInterceptorUnitTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
 
         when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getMethod()).thenReturn("GET");
         when(request.getHeader("Authorization")).thenReturn("Bearer not-a-valid-token");
 
         assertTrue(interceptor.preHandle(request, response, null));
@@ -158,6 +162,7 @@ class JwtInterceptorUnitTest {
 
         String token = jwtUtil.generateToken(300L, 1);
         when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getMethod()).thenReturn("GET");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
         when(accountStatusService.getActiveRole(300L)).thenReturn(null);
 
@@ -210,12 +215,63 @@ class JwtInterceptorUnitTest {
 
         String token = jwtUtil.generateToken(600L, 3);
         when(request.getRequestURI()).thenReturn("/api/products");
+        when(request.getMethod()).thenReturn("GET");
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
         when(accountStatusService.getActiveRole(600L)).thenReturn(2);
 
         assertTrue(interceptor.preHandle(request, response, null));
         assertEquals(600L, LoginUserContext.getCurrentUserId());
         assertEquals(2, LoginUserContext.getCurrentRole());
+        LoginUserContext.clear();
+    }
+
+    // ==================== 审计修复（P1-5）：商品白名单收紧 ====================
+
+    private boolean preHandle(String uri, String method, String authHeader) {
+        JwtInterceptor interceptor = createInterceptor();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getRequestURI()).thenReturn(uri);
+        when(request.getMethod()).thenReturn(method);
+        when(request.getHeader("Authorization")).thenReturn(authHeader);
+        return interceptor.preHandle(request, response, null);
+    }
+
+    @Test
+    void publicProductGetEndpoints_anonymousAllowed() {
+        // 公开只读端点（GET）仍匿名放行
+        assertTrue(preHandle("/api/products", "GET", null));
+        assertTrue(preHandle("/api/products/", "GET", null));
+        assertTrue(preHandle("/api/products/search", "GET", null));
+        assertTrue(preHandle("/api/products/categories/tree", "GET", null));
+        assertTrue(preHandle("/api/products/123", "GET", null));
+        assertTrue(preHandle("/api/products/123/reviews", "GET", null));
+        assertTrue(preHandle("/api/products/123/rating", "GET", null));
+    }
+
+    @Test
+    void privateProductEndpoints_anonymousRejected() {
+        // 审计修复（P1-5）：原 "/api/products/" 前缀白名单把"我的"私有端点暴露给匿名用户
+        for (String uri : new String[]{"/api/products/search/history", "/api/products/browse-history"}) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> preHandle(uri, "GET", null));
+            assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode(), uri);
+        }
+    }
+
+    @Test
+    void productNonGetMethods_anonymousRejected() {
+        // 商品路径仅 GET 公开，写操作一律要求登录
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> preHandle("/api/products/123", "POST", null));
+        assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
+    }
+
+    @Test
+    void privateProductEndpoint_withToken_allowed() {
+        String token = jwtUtil.generateToken(700L, 1);
+        assertTrue(preHandle("/api/products/search/history", "GET", "Bearer " + token));
+        assertEquals(700L, LoginUserContext.getCurrentUserId());
         LoginUserContext.clear();
     }
 

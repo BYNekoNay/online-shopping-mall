@@ -45,12 +45,15 @@ public class PointsController {
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "20") Integer pageSize) {
         Long userId = LoginUserContext.getCurrentUserId();
-        Page<PointsRecord> page = pointsService.listRecords(userId, pageNum, pageSize);
+        // 审计修复（P1-13）：分页参数钳制（pageNum>=1，pageSize∈[1,100]），响应回显钳制后的值
+        int safePageNum = Math.max(1, pageNum == null ? 1 : pageNum);
+        int safePageSize = Math.min(100, Math.max(1, pageSize == null ? 20 : pageSize));
+        Page<PointsRecord> page = pointsService.listRecords(userId, safePageNum, safePageSize);
         return Result.success(Map.of(
                 "records", page.getRecords(),
                 "total", page.getTotal(),
-                "pageNum", pageNum,
-                "pageSize", pageSize
+                "pageNum", safePageNum,
+                "pageSize", safePageSize
         ));
     }
 }

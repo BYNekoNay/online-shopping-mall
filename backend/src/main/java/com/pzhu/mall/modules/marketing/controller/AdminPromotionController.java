@@ -1,11 +1,13 @@
 package com.pzhu.mall.modules.marketing.controller;
 
 import com.pzhu.mall.common.result.Result;
+import com.pzhu.mall.modules.marketing.dto.PromotionSaveDTO;
 import com.pzhu.mall.modules.marketing.entity.Promotion;
 import com.pzhu.mall.modules.marketing.service.PromotionService;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -32,15 +34,17 @@ public class AdminPromotionController {
 
     @Operation(summary = "创建促销活动")
     @PostMapping
-    public Result<Void> create(@RequestBody Promotion promotion) {
-        promotionService.create(promotion);
+    public Result<Void> create(@Validated @RequestBody PromotionSaveDTO dto) {
+        // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
+        promotionService.create(dto.toEntity());
         return Result.success();
     }
 
     @Operation(summary = "更新促销活动")
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody Promotion promotion) {
-        promotion.setId(id);
+    public Result<Void> update(@PathVariable Long id, @Validated @RequestBody PromotionSaveDTO dto) {
+        Promotion promotion = dto.toEntity();
+        promotion.setId(id); // id 仅取路径参数
         promotionService.update(promotion);
         return Result.success();
     }

@@ -194,13 +194,47 @@ class StockServiceTest {
     // ==================== rollback / rollbackProduct ====================
 
     @Test
-    void rollback_usesLuaExecute_notIncrement() {
+    void rollback_usesLuaExecute_notIncrement() throws InterruptedException {
         // 审计修复（P0-2）：归还改用 Lua（仅 key 已存在时 INCRBY），不得再直接 INCRBY
         service.rollback(1L, 5);
 
         verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:1")), eq("5"));
         verify(stringRedisTemplate, never()).opsForValue();
-        verify(lock).lock();
+        // 审计修复（P1-3）：不得再使用无参 lock.lock()（无限阻塞），必须是限时 tryLock + watchdog
+        verify(lock, never()).lock();
+        verify(lock).tryLock(eq(3L), eq(-1L), any(TimeUnit.class));
+    }
+
+    @Test
+    void rollback_lockNotAcquired_throwsSystemBusy() throws InterruptedException {
+        // 审计修复（P1-3）：归还获取锁失败必须报错（由上层事务/重试兜底），不得无限等待
+        when(lock.tryLock(anyLong(), anyLong(), any(TimeUnit.class))).thenReturn(false);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.rollback(1L, 5));
+        assertEquals(ErrorCode.SYSTEM_BUSY.getCode(), ex.getCode());
+        verify(stringRedisTemplate, never()).execute(any(), anyList(), anyString());
+    }
+
+    @Test
+    void rollback_lockInterrupted_throwsSystemBusy() throws InterruptedException {
+        when(lock.tryLock(anyLong(), anyLong(), any(TimeUnit.class)))
+                .thenThrow(new InterruptedException("interrupt"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.rollback(1L, 5));
+        assertEquals(ErrorCode.SYSTEM_BUSY.getCode(), ex.getCode());
+        assertTrue(Thread.interrupted());
+    }
+
+    @Test
+    void deduct_usesWatchdogLease() throws InterruptedException {
+        // 审计修复（P1-3）：扣减锁租期必须传 -1（启用 Redisson watchdog 自动续期），
+        // 固定租期会让耗时超过租期的临界区失去互斥保护
+        when(stringRedisTemplate.hasKey("mall:stock:1")).thenReturn(true);
+        when(stringRedisTemplate.execute(any(), anyList(), anyString(), anyString())).thenReturn(99L);
+
+        service.deduct(1L, 1);
+
+        verify(lock).tryLock(eq(3L), eq(-1L), any(TimeUnit.class));
     }
 
     @Test

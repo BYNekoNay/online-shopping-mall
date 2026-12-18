@@ -210,19 +210,37 @@ class BehaviorServiceTest {
     }
 
     @Test
-    void recordRecommendClick_marksExposureClicked() {
-        // BE-02 修复验证：点击回标最近一条未点击曝光（clicked 0→1），无曝光时插入 clicked=1
+    void recordRecommendClick_marksLatestExposureClicked() {
+        // 审计修复（P1-16）：点击回标必须命中"最新一条"曝光记录，
+        // 原实现 `UPDATE ... WHERE clicked=0 LIMIT 1`（无 ORDER BY）更新的是任意一条。
         RecommendClickDTO dto = new RecommendClickDTO();
         dto.setUserId(100L);
         dto.setSource("home-guess");
         dto.setProductId(10L);
         dto.setPosition(1);
+
+        RecommendExposureLog latest = new RecommendExposureLog();
+        latest.setId(7L);
+        latest.setUserId(100L);
+        latest.setSource("home-guess");
+        latest.setProductId(10L);
+        latest.setClicked(0);
+        when(recommendExposureLogMapper.selectOne(any())).thenReturn(latest);
         when(recommendExposureLogMapper.update(any(), any())).thenReturn(1);
 
         service.recordRecommendClick(dto);
 
-        // 曝光被回标（未走插入分支）
-        verify(recommendExposureLogMapper).update(any(), any());
+        // 先查最新一条（ORDER BY create_time DESC LIMIT 1）
+        verify(recommendExposureLogMapper).selectOne(any());
+        // 再按主键原子更新
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(recommendExposureLogMapper).update(any(), captor.capture());
+        // 先取 SQL 片段触发参数物化（MP 的 paramNameValuePairs 为惰性填充）
+        captor.getValue().getSqlSegment();
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(7L),
+                "必须按最新曝光记录主键 id=7 更新");
         verify(recommendExposureLogMapper, never()).insert(any());
     }
 
@@ -234,6 +252,7 @@ class BehaviorServiceTest {
         dto.setSource("product-similar");
         dto.setProductId(10L);
         dto.setPosition(2);
+        when(recommendExposureLogMapper.selectOne(any())).thenReturn(null);
         when(recommendExposureLogMapper.update(any(), any())).thenReturn(0);
 
         service.recordRecommendClick(dto);
@@ -242,6 +261,75 @@ class BehaviorServiceTest {
         verify(recommendExposureLogMapper).insert(captor.capture());
         assertEquals(1, captor.getValue().getClicked());
         assertEquals(10L, captor.getValue().getProductId());
+    }
+
+    // ==================== 审计修复 P1-16：曝光埋点限流与入参校验 ====================
+
+    @Test
+    void recordRecommendExposure_tooManyProducts_throws() {
+        // 审计修复（P1-16）：单次曝光商品数超过 50 拒绝，防止超大报文刷库
+        RecommendExposureDTO dto = new RecommendExposureDTO();
+        dto.setUserId(null); // 匿名上报不触发限流
+        dto.setSource("home-guess");
+        List<Long> ids = new java.util.ArrayList<>();
+        for (long i = 1; i <= 51; i++) {
+            ids.add(i);
+        }
+        dto.setProductIds(ids);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.recordRecommendExposure(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(recommendExposureLogMapper, never()).insert(any());
+    }
+
+    @Test
+    void recordRecommendExposure_sourceTooLong_throws() {
+        // 审计修复（P1-16）：source 超过 32 字符拒绝（recommend_exposure_log.source 列宽）
+        RecommendExposureDTO dto = new RecommendExposureDTO();
+        dto.setUserId(null);
+        dto.setSource("a".repeat(33));
+        dto.setProductIds(List.of(10L));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.recordRecommendExposure(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(recommendExposureLogMapper, never()).insert(any());
+    }
+
+    @Test
+    void recordRecommendExposure_rateLimited_dropsExposure() {
+        // 审计修复（P1-16）：曝光埋点纳入频率限制，超限直接丢弃
+        org.springframework.data.redis.core.StringRedisTemplate redis =
+                mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        inject(service, "stringRedisTemplate", redis);
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), any(), any()))
+                .thenReturn(301L);
+
+        RecommendExposureDTO dto = new RecommendExposureDTO();
+        dto.setUserId(100L);
+        dto.setSource("home-guess");
+        dto.setProductIds(List.of(10L, 20L));
+
+        service.recordRecommendExposure(dto);
+
+        verify(recommendExposureLogMapper, never()).insert(any());
+    }
+
+    @Test
+    void record_rateLimit_usesAtomicLuaScript() {
+        // 审计修复（P1-16）：限流计数必须用 Lua 原子 INCR + EXPIRE，
+        // 原实现 INCR 后再单独 EXPIRE，两步之间崩溃会导致计数键永不过期（用户被永久限流）
+        org.springframework.data.redis.core.StringRedisTemplate redis =
+                mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        inject(service, "stringRedisTemplate", redis);
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), any(), any()))
+                .thenReturn(1L);
+
+        service.record(100L, 10L, 1);
+
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class), any(), any());
+        verify(redis, never()).opsForValue();
+        // 未超限 → 行为正常入库
+        verify(userBehaviorMapper).insert(any());
     }
 
     private static void inject(Object target, String fieldName, Object value) {

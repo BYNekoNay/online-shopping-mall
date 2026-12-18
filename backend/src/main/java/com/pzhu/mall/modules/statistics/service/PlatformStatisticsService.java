@@ -112,8 +112,10 @@ public class PlatformStatisticsService {
         );
 
         // 今日新增用户
+        // 审计修复（P1-14）：排除已软删用户，避免看板新增用户数虚高
         long newUserCount = userMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+                        .eq(User::getIsDeleted, 0)
                         .ge(User::getCreateTime, dayStart)
         );
 
@@ -229,6 +231,9 @@ public class PlatformStatisticsService {
         long payCount = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
                         .eq(Order::getIsDeleted, 0)
+                        // 审计修复（P1-14）：仅统计有效已支付订单（1待发货/2已发货/3已收货/4已完成/6退款中），
+                        // 原实现仅判 pay_time 非空，已退款(7)/已取消(5)订单也会计入漏斗"已支付"层
+                        .in(Order::getStatus, 1, 2, 3, 4, 6)
                         .ge(Order::getCreateTime, start)
                         .le(Order::getCreateTime, end)
                         .isNotNull(Order::getPayTime)

@@ -53,6 +53,11 @@ public class StockService {
     @Value("${mall.stock.lock-wait-seconds:3}")
     private long lockWaitSeconds;
 
+    /**
+     * @deprecated 审计修复（P1-3）后不再使用：tryLock 传 -1 由 Redisson Watchdog 自动续期，
+     * 固定租期会让耗时超过租期的临界区失去互斥保护。保留字段仅为兼容既有配置与测试注入。
+     */
+    @Deprecated
     @Value("${mall.stock.lock-lease-seconds:10}")
     private long lockLeaseSeconds;
 
@@ -159,8 +164,11 @@ public class StockService {
         RLock lock = redissonClient.getLock(lockKey);
 
         try {
-            // 尝试获取锁，等待 lockWaitSeconds 秒，锁自动释放 lockLeaseSeconds 秒（看门狗自动续期）
-            if (!lock.tryLock(lockWaitSeconds, lockLeaseSeconds, TimeUnit.SECONDS)) {
+            // 审计修复（P1-3）：leaseTime 传 -1，Redisson 才会启用 Watchdog 自动续期。
+            // 原实现传 lockLeaseSeconds=10：扣减逻辑（懒加载 DB 查询 + Lua）一旦超过 10s，
+            // 锁会被自动释放，其他线程可并发进入临界区破坏预扣一致性，且 finally 中
+            // isHeldByCurrentThread() 为 false 导致锁无法释放、续期也从未生效。
+            if (!lock.tryLock(lockWaitSeconds, -1, TimeUnit.SECONDS)) {
                 throw new BusinessException(ErrorCode.SYSTEM_BUSY);
             }
         } catch (InterruptedException e) {
@@ -201,7 +209,21 @@ public class StockService {
     private void rollbackWithLock(String stockKey, String lockKey, int quantity) {
         if (quantity <= 0) return;
         RLock lock = redissonClient.getLock(lockKey);
-        lock.lock();
+        // 审计修复（P1-3）：原实现使用无参 lock.lock()，Redis 抖动或锁未释放时会无限阻塞
+        // （调用方为退款/取消订单的 afterCommit 回调，阻塞即线程池耗尽）。
+        // 现改为限时 tryLock + Watchdog 续期，获取失败立即报错，由上层事务/重试兜底。
+        boolean acquired;
+        try {
+            acquired = lock.tryLock(lockWaitSeconds, -1, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "归还库存被中断，请稍后重试");
+        }
+        if (!acquired) {
+            log.error("归还库存获取分布式锁失败，lockKey={}, stockKey={}, quantity={}",
+                    lockKey, stockKey, quantity);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "库存归还繁忙，请稍后重试");
+        }
         try {
             // 审计修复（P0-2）：key 不存在时不初始化，避免可售库存被永久锁死为 qty
             stringRedisTemplate.execute(RESTORE_IF_EXISTS_SCRIPT,

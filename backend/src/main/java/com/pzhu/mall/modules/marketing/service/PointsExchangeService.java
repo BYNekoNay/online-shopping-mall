@@ -195,5 +195,12 @@ public class PointsExchangeService {
         if (g.getStock() == null || g.getStock() < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "库存不能为负");
         }
+        // 审计修复（P1-12）：image / description 长度校验（对应列 VARCHAR(500)，超长直接写库会 500）
+        if (g.getImage() != null && g.getImage().length() > 500) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图片地址最长500字符");
+        }
+        if (g.getDescription() != null && g.getDescription().length() > 500) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品描述最长500字符");
+        }
     }
 }
