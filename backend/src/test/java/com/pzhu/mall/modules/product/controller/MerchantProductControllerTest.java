@@ -205,6 +205,89 @@ class MerchantProductControllerTest {
         return dto;
     }
 
+    // ==================== 第 3 批 P1：批量操作与嵌套校验 ====================
+
+    @Test
+    void batchOperate_invalidAction_throwsParamError() {
+        // P1-6：非法 action 原实现不匹配任何分支却仍执行 updateById 并计入成功
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+
+        var dto = new MerchantProductController.BatchOperateDTO();
+        dto.setAction("publish");
+        dto.setProductIds(List.of(1L));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.batchOperate(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(productMapper, never()).updateById(any());
+    }
+
+    @Test
+    void batchOperate_tooManyIds_throwsParamError() {
+        // P1-6：单次批量上限 100，防止大事务长时间锁表
+        var dto = new MerchantProductController.BatchOperateDTO();
+        dto.setAction("off");
+        dto.setProductIds(java.util.stream.LongStream.rangeClosed(1, 101).boxed().toList());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.batchOperate(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(productService, never()).getProductMapper();
+    }
+
+    @Test
+    void batchOperate_delete_cascadesSkuSoftDeleteAndEvictsStock() {
+        // P1-6：删除商品必须级联软删 SKU，并在提交后失效商品/SKU 库存缓存
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        var skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        when(productService.getSkuMapper()).thenReturn(skuMapper);
+
+        Product product = new Product();
+        product.setId(1L);
+        product.setShopId(1L);
+        product.setStatus(1);
+        when(productMapper.selectById(1L)).thenReturn(product);
+
+        com.pzhu.mall.modules.product.entity.Sku sku = new com.pzhu.mall.modules.product.entity.Sku();
+        sku.setId(5L);
+        sku.setProductId(1L);
+        sku.setIsDeleted(0);
+        when(skuMapper.selectList(any())).thenReturn(List.of(sku));
+
+        var dto = new MerchantProductController.BatchOperateDTO();
+        dto.setAction("delete");
+        dto.setProductIds(List.of(1L));
+
+        var result = controller.batchOperate(dto);
+
+        assertEquals(Integer.valueOf(1), product.getIsDeleted());
+        verify(productMapper).updateById(product);
+        assertEquals(Integer.valueOf(1), sku.getIsDeleted(), "删除商品必须级联软删其 SKU");
+        verify(skuMapper).updateById(sku);
+        // 无活跃事务时 AfterCommitExecutor 立即执行 → 库存缓存键被清理
+        verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.STOCK + ":5");
+        verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.STOCK + ":product:1");
+        assertEquals(1, result.getData().get("success"));
+    }
+
+    @Test
+    void createProductDTO_skus_hasValidAnnotation() throws Exception {
+        // P1-5：嵌套 SKU 列表必须标 @Valid，否则 SKU 的价格/库存/规格约束不会生效
+        var field = MerchantProductController.CreateProductDTO.class.getDeclaredField("skus");
+        assertNotNull(field.getAnnotation(javax.validation.Valid.class),
+                "CreateProductDTO.skus 必须标注 @Valid");
+    }
+
+    @Test
+    void skuDTO_specJson_hasNotBlankAndSize() throws Exception {
+        // P1-13：sku.spec_json 为 VARCHAR(500) NOT NULL
+        var field = MerchantProductController.SkuDTO.class.getDeclaredField("specJson");
+        assertNotNull(field.getAnnotation(javax.validation.constraints.NotBlank.class));
+        var size = field.getAnnotation(javax.validation.constraints.Size.class);
+        assertNotNull(size);
+        assertEquals(500, size.max());
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

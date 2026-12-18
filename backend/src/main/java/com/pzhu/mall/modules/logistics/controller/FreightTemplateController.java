@@ -50,7 +50,7 @@ public class FreightTemplateController {
     @Operation(summary = "保存运费模板（商家）")
     @RequireRole(2)
     @PostMapping("/merchant/freight-templates")
-    public Result<Void> merchantSave(@RequestBody FreightTemplateDTO dto) {
+    public Result<Void> merchantSave(@org.springframework.validation.annotation.Validated @RequestBody FreightTemplateDTO dto) {
         Long shopId = getShopId();
         // H-05 修复：使用 DTO 接收并强制绑定当前店铺，防止传入他人模板 ID 覆盖其运费模板（IDOR）
         FreightTemplate template = new FreightTemplate();
@@ -72,6 +72,9 @@ public class FreightTemplateController {
     }
 
     @Operation(summary = "计算运费")
+    // 审计修复（P1-12）：补 @RequireRole(2)。该端点挂在 /api/merchant/** 下，
+    // 原实现无角色校验，消费者/未登录也能调用商家端运费试算接口。
+    @RequireRole(2)
     @GetMapping("/merchant/freight-templates/calculate")
     public Result<BigDecimal> calculate(@RequestParam Long shopId,
                                         @RequestParam String province,
@@ -136,6 +139,10 @@ public class FreightTemplateController {
     /** 运费模板编辑 DTO（仅包含允许客户端控制的字段）。 */
     public static class FreightTemplateDTO {
         private Long id;
+        // 审计修复（P1-12）：freight_template.name 为 VARCHAR(50) NOT NULL，
+        // 原实现无任何校验，空名/超长名会直接触发 DB 报错 500
+        @javax.validation.constraints.NotBlank(message = "模板名称不能为空")
+        @javax.validation.constraints.Size(max = 50, message = "模板名称最长50字符")
         private String name;
         private String regionRuleJson;
         private java.math.BigDecimal freeShippingThreshold;

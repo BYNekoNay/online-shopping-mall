@@ -162,6 +162,26 @@ class ShopServiceTest {
         org.junit.jupiter.api.Assertions.assertNull(vo.getStatus());
     }
 
+    @Test
+    void apply_duplicateKey_throwsBusinessException() {
+        // 第 3 批 P1-13：并发重复提交撞 uk_merchant_user_id 唯一键 → 业务异常（不得 500）
+        when(shopMapper.selectOne(any())).thenReturn(null);
+        when(shopMapper.insert(any())).thenThrow(
+                new org.springframework.dao.DuplicateKeyException("uk_merchant_user_id"));
+
+        com.pzhu.mall.modules.shop.dto.ShopApplyDTO dto = new com.pzhu.mall.modules.shop.dto.ShopApplyDTO();
+        dto.setName("并发申请");
+        dto.setContactName("张三");
+        dto.setContactPhone("13800000000");
+        dto.setLicenseNo("LIC003");
+
+        BusinessException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                BusinessException.class, () -> service.apply(100L, dto));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("请勿重复提交入驻申请"));
+    }
+
     // ==================== B-5 店铺装修校验 ====================
 
     @Test

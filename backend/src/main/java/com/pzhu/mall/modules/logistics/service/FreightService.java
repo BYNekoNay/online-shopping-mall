@@ -153,6 +153,11 @@ public class FreightService {
                 && template.getFreeShippingThreshold().compareTo(java.math.BigDecimal.ZERO) < 0) {
             throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "免邮门槛不能为负数");
         }
+        // 审计修复（P1-12）：freight_template.region_rule_json 为 JSON NOT NULL，
+        // 前端不传/传空串时原实现直接 INSERT 空值触发 DB 报错，此处兜底为合法空数组
+        if (template.getRegionRuleJson() == null || template.getRegionRuleJson().isBlank()) {
+            template.setRegionRuleJson("[]");
+        }
         if (template.getRegionRuleJson() != null && !template.getRegionRuleJson().isBlank()) {
             try {
                 com.fasterxml.jackson.databind.JsonNode root = MAPPER.readTree(template.getRegionRuleJson());

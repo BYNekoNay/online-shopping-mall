@@ -221,7 +221,8 @@ class RecommendServiceTest {
         // ItemCF 返回相似商品
         Map<Long, Double> scores = new HashMap<>();
         scores.put(500L, 0.9);
-        when(recommendCalculateService.computeSimilarProducts(1L, 5)).thenReturn(scores);
+        // 审计修复（P1-4）：similar() 按 max(limit, ITEMCF_M)=10 计算候选池，避免小 num 污染缓存
+        when(recommendCalculateService.computeSimilarProducts(1L, 10)).thenReturn(scores);
         Product p = product(500L, "ItemCF相似", 10);
         p.setStatus(1);
         when(productMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(p));
@@ -290,7 +291,8 @@ class RecommendServiceTest {
         Map<Long, Double> sim10 = new HashMap<>();
         sim10.put(20L, 0.9);
         sim10.put(30L, 0.5);
-        when(recommendCalculateService.computeSimilarProducts(10L, 5)).thenReturn(sim10);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, sim10));
 
         // 批量加载相似商品
         Product p20 = product(20L, "相似商品A", 50);
@@ -327,7 +329,8 @@ class RecommendServiceTest {
 
         Map<Long, Double> sim10 = new HashMap<>();
         sim10.put(20L, 0.9);
-        when(recommendCalculateService.computeSimilarProducts(10L, 5)).thenReturn(sim10);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, sim10));
 
         // 相似商品已下架（status=2）
         Product offline = product(20L, "下架商品", 50);
@@ -352,7 +355,8 @@ class RecommendServiceTest {
         Map<Long, Double> sim10 = new HashMap<>();
         sim10.put(20L, 0.9);
         sim10.put(30L, 0.5);
-        when(recommendCalculateService.computeSimilarProducts(10L, 5)).thenReturn(sim10);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, sim10));
         when(productMapper.selectBatchIds(any())).thenReturn(List.of(product(20L, "A", 1), product(30L, "B", 1)));
 
         List<RecommendVO> result = service.historyBased(1L, 1);
@@ -384,7 +388,8 @@ class RecommendServiceTest {
         Map<Long, Double> sim10 = new HashMap<>();
         sim10.put(20L, 0.9);
         sim10.put(30L, 0.5);
-        when(recommendCalculateService.computeSimilarProducts(10L, 5)).thenReturn(sim10);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, sim10));
 
         Product p20 = product(20L, "同类商品A", 50);
         Product p30 = product(30L, "同类商品B", 30);
@@ -419,7 +424,8 @@ class RecommendServiceTest {
         Map<Long, Double> sim10 = new HashMap<>();
         sim10.put(20L, 0.9);
         sim10.put(30L, 0.5);
-        when(recommendCalculateService.computeSimilarProducts(10L, 5)).thenReturn(sim10);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, sim10));
         when(productMapper.selectBatchIds(any())).thenReturn(List.of(product(20L, "A", 1), product(30L, "B", 1)));
 
         List<RecommendVO> result = service.purchaseBased(1L, 1);
@@ -461,8 +467,10 @@ class RecommendServiceTest {
         assertEquals(10L, result.get(0).getProductId());
         // E2E 修复后：DB 回源结果的 algorithmType 必须原样返回（不再被写死为 3）
         assertEquals(1, result.get(0).getAlgorithmType());
-        // 回源后写 Redis（member 为 "productId:algorithmType"，保留推荐来源供缓存命中时还原）
-        verify(zsetOps, atLeastOnce()).add(eq("mall:recommend:100"), eq("10:1"), anyDouble());
+        // 回源后写 Redis（member 为 "productId:algorithmType:rawScore"，
+        // ZSet score 存位次分以保留类目打散顺序）
+        verify(zsetOps, atLeastOnce()).add(eq("mall:recommend:100"),
+                argThat(m -> m != null && m.startsWith("10:1")), anyDouble());
     }
 
     @Test
@@ -611,9 +619,10 @@ class RecommendServiceTest {
         // 对外只返回 5 条，且 Top-1 是池内最高分商品
         assertEquals(5, result.size());
         assertEquals(1L, result.get(0).getProductId(), "Top-1 必须是池内最高分商品");
-        // Redis 回写完整候选池 20 条（member 格式 productId:algorithmType），不是 5 条
+        // Redis 回写完整候选池 20 条（member 格式 productId:algorithmType:rawScore），不是 5 条
         verify(zsetOps, times(20)).add(eq("mall:recommend:100"), anyString(), anyDouble());
-        verify(zsetOps).add(eq("mall:recommend:100"), eq("20:1"), anyDouble());
+        verify(zsetOps).add(eq("mall:recommend:100"),
+                argThat(m -> m != null && m.startsWith("20:1")), anyDouble());
     }
 
     @Test
@@ -694,7 +703,7 @@ class RecommendServiceTest {
         Map<Long, Double> scores = new HashMap<>();
         scores.put(500L, 0.9);
         scores.put(501L, 0.8);
-        when(recommendCalculateService.computeSimilarProducts(1L, 5)).thenReturn(scores);
+        when(recommendCalculateService.computeSimilarProducts(1L, 10)).thenReturn(scores);
 
         Product pDeleted = product(501L, "已软删商品", 10);
         pDeleted.setIsDeleted(1);
@@ -705,6 +714,207 @@ class RecommendServiceTest {
 
         assertEquals(1, result.size());
         assertEquals(500L, result.get(0).getProductId());
+    }
+
+    // ==================== 第 3 批 P1 审计修复回归 ====================
+
+    @Test
+    void similar_smallNum_computesItemCfPool_andWritesOnlyVisible() {
+        // P1-4：limit=3 < ITEMCF_M(10) 时按 10 计算候选池；
+        // 先按可见性过滤再回写 Redis，最后按 limit 截取返回
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+
+        Map<Long, Double> scores = new java.util.LinkedHashMap<>();
+        scores.put(500L, 0.9);
+        scores.put(501L, 0.8); // 已软删 → 不得进入结果与缓存
+        scores.put(502L, 0.7);
+        scores.put(503L, 0.6);
+        when(recommendCalculateService.computeSimilarProducts(1L, 10)).thenReturn(scores);
+
+        Product pDeleted = product(501L, "已软删", 1);
+        pDeleted.setIsDeleted(1);
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(500L, "A", 1), pDeleted, product(502L, "B", 1), product(503L, "C", 1)));
+
+        List<RecommendVO> result = service.similar(1L, 3);
+
+        verify(recommendCalculateService).computeSimilarProducts(1L, 10);
+        assertEquals(3, result.size());
+        verify(zsetOps).add(eq("mall:recommend:similar:1"), eq("500"), anyDouble());
+        verify(zsetOps).add(eq("mall:recommend:similar:1"), eq("502"), anyDouble());
+        verify(zsetOps).add(eq("mall:recommend:similar:1"), eq("503"), anyDouble());
+        verify(zsetOps, never()).add(eq("mall:recommend:similar:1"), eq("501"), anyDouble());
+    }
+
+    @Test
+    void readFromRedis_filtersBeforeTruncating() {
+        // P1-4：读缓存必须"先读完整候选池 → 过滤可见性 → 再截取"，
+        // 旧实现先按 limit 取窗口再过滤，下架商品会把有效结果挤掉
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        ZSetOperations.TypedTuple<String> t1 = mock(ZSetOperations.TypedTuple.class);
+        when(t1.getValue()).thenReturn("1:1:0.9");
+        when(t1.getScore()).thenReturn(99999.0);
+        ZSetOperations.TypedTuple<String> t2 = mock(ZSetOperations.TypedTuple.class);
+        when(t2.getValue()).thenReturn("2:1:0.8");
+        when(t2.getScore()).thenReturn(99998.0);
+        ZSetOperations.TypedTuple<String> t3 = mock(ZSetOperations.TypedTuple.class);
+        when(t3.getValue()).thenReturn("3:1:0.7");
+        when(t3.getScore()).thenReturn(99997.0);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:100"), eq(0L), anyLong()))
+                .thenReturn(new java.util.LinkedHashSet<>(List.of(t1, t2, t3)));
+
+        Product pDeleted = product(2L, "已软删商品", 10);
+        pDeleted.setIsDeleted(1);
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(1L, "正常1", 10), pDeleted, product(3L, "正常3", 10)));
+
+        List<RecommendVO> result = service.guessYouLike(100L, 2);
+
+        // limit=2：过滤掉已软删商品后仍能返回满 2 条（1、3）
+        assertEquals(2, result.size());
+        assertEquals(1L, result.get(0).getProductId());
+        assertEquals(3L, result.get(1).getProductId());
+        // 真实推荐分从 member 第三段还原（ZSet score 是位次分）
+        assertEquals(0.9, result.get(0).getScore(), 1e-9);
+    }
+
+    @Test
+    void guessYouLike_allInvisible_doesNotWriteRedis_fallsBackToHot() {
+        // P1-4：DB 候选池经可见性过滤后为空时不得回写 Redis（脏数据），直接走热门兜底
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+
+        RecommendResult rr = new RecommendResult();
+        rr.setProductId(2L);
+        rr.setScore(new BigDecimal("0.9"));
+        rr.setAlgorithmType(1);
+        when(recommendResultMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<RecommendResult> p = inv.getArgument(0);
+                    p.setRecords(List.of(rr));
+                    p.setTotal(1);
+                    return p;
+                });
+        Product pDeleted = product(2L, "已软删商品", 10);
+        pDeleted.setIsDeleted(1);
+        when(productMapper.selectBatchIds(any())).thenReturn(List.of(pDeleted));
+
+        Product hot = product(300L, "兜底热门", 999);
+        when(productMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<Product> p = inv.getArgument(0);
+                    p.setRecords(List.of(hot));
+                    return p;
+                });
+
+        List<RecommendVO> result = service.guessYouLike(100L, 10);
+
+        assertEquals(1, result.size());
+        assertEquals(300L, result.get(0).getProductId());
+        assertEquals(4, result.get(0).getAlgorithmType());
+        verify(zsetOps, never()).add(eq("mall:recommend:100"), anyString(), anyDouble());
+    }
+
+    @Test
+    void writeToRedis_preservesDiversifiedOrderByPositionScore() {
+        // P1-1：ZSet score 存位次分（SORT_BASE - sortOrder），member 追加 rawScore，
+        // 保证读取端 reverseRange 拿到的是类目打散后的顺序而不是原始 score DESC
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+
+        RecommendResult first = new RecommendResult();
+        first.setProductId(10L);
+        first.setScore(new BigDecimal("0.5"));   // 分数低但位次靠前（打散后）
+        first.setAlgorithmType(1);
+        first.setSortOrder(1);
+        RecommendResult second = new RecommendResult();
+        second.setProductId(20L);
+        second.setScore(new BigDecimal("0.9"));
+        second.setAlgorithmType(1);
+        second.setSortOrder(2);
+        when(recommendResultMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<RecommendResult> p = inv.getArgument(0);
+                    p.setRecords(List.of(first, second)); // DB 按 sort_order ASC 返回
+                    p.setTotal(2);
+                    return p;
+                });
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(10L, "打散位次1", 1), product(20L, "打散位次2", 1)));
+
+        List<RecommendVO> result = service.guessYouLike(100L, 10);
+
+        // 返回顺序 = sort_order 顺序（不是 score 降序）
+        assertEquals(10L, result.get(0).getProductId());
+        assertEquals(20L, result.get(1).getProductId());
+        // 位次分：100000 - sortOrder
+        verify(zsetOps).add(eq("mall:recommend:100"), eq("10:1:0.5"), eq(99999.0));
+        verify(zsetOps).add(eq("mall:recommend:100"), eq("20:1:0.9"), eq(99998.0));
+    }
+
+    @Test
+    void behaviorBased_cacheHit_skipsBatchCompute() {
+        // P1-3：种子商品的相似结果命中 Redis 缓存时，不得再触发批量 ItemCF 计算
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        ZSetOperations.TypedTuple<String> tuple = mock(ZSetOperations.TypedTuple.class);
+        when(tuple.getValue()).thenReturn("20");
+        when(tuple.getScore()).thenReturn(0.9);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:similar:10"), eq(0L), anyLong()))
+                .thenReturn(Collections.singleton(tuple));
+
+        var viewed = new com.pzhu.mall.modules.behavior.entity.UserBehavior();
+        viewed.setUserId(1L);
+        viewed.setProductId(10L);
+        viewed.setBehaviorType(1);
+        when(userBehaviorMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(java.util.Collections.singletonList(viewed));
+        when(productMapper.selectBatchIds(any())).thenReturn(List.of(product(20L, "缓存相似商品", 5)));
+
+        List<RecommendVO> result = service.historyBased(1L, 10);
+
+        assertEquals(1, result.size());
+        assertEquals(20L, result.get(0).getProductId());
+        verify(recommendCalculateService, never()).computeSimilarProductsBatch(anySet(), anyInt());
+        verify(recommendCalculateService, never()).computeSimilarProducts(anyLong(), anyInt());
+    }
+
+    @Test
+    void behaviorBased_cacheMiss_callsBatchOnce() {
+        // P1-3：多个种子商品缓存未命中时，只调用一次批量计算（单次加载行为矩阵）
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+
+        var b1 = new com.pzhu.mall.modules.behavior.entity.UserBehavior();
+        b1.setUserId(1L);
+        b1.setProductId(10L);
+        b1.setBehaviorType(3);
+        var b2 = new com.pzhu.mall.modules.behavior.entity.UserBehavior();
+        b2.setUserId(1L);
+        b2.setProductId(11L);
+        b2.setBehaviorType(3);
+        when(userBehaviorMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(b1, b2));
+
+        Map<Long, Double> sim10 = new HashMap<>();
+        sim10.put(20L, 0.9);
+        Map<Long, Double> sim11 = new HashMap<>();
+        sim11.put(21L, 0.8);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, sim10, 11L, sim11));
+        when(productMapper.selectBatchIds(any()))
+                .thenReturn(List.of(product(20L, "相似A", 1), product(21L, "相似B", 1)));
+
+        List<RecommendVO> result = service.purchaseBased(1L, 10);
+
+        assertEquals(2, result.size());
+        verify(recommendCalculateService, times(1)).computeSimilarProductsBatch(anySet(), anyInt());
+        verify(recommendCalculateService, never()).computeSimilarProducts(anyLong(), anyInt());
     }
 
     // ==================== helpers ====================

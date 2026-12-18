@@ -200,4 +200,25 @@ class UserServiceTest {
 
         assertThrows(BusinessException.class, () -> service.login("user1", "12345678"));
     }
+
+    // ==================== updateProfile（第 3 批 P1-10） ====================
+
+    @Test
+    void updateProfile_allNull_returnsEarlyWithoutSql() {
+        // P1-10：四个字段全为 null 时必须早退，
+        // 否则会生成 "UPDATE user SET WHERE ..." 的空 SET 语句 → MySQL 语法错误 500
+        assertDoesNotThrow(() -> service.updateProfile(1L, null, null, null, null));
+
+        verify(userMapper, never()).update(any(), any());
+        verify(userMapper, never()).updateById(any());
+        verify(userMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void updateProfile_singleField_stillUpdates() {
+        // P1-10：只要有一个字段非 null 就正常走更新（早退不得误伤正常请求）
+        assertDoesNotThrow(() -> service.updateProfile(1L, "新昵称", null, null, null));
+
+        verify(userMapper).update(any(), any());
+    }
 }

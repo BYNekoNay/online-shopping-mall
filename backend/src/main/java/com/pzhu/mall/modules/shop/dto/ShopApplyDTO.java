@@ -22,7 +22,10 @@ public class ShopApplyDTO {
     @javax.validation.constraints.Size(max = 50, message = "营业执照号最长50字符")
     private String licenseNo;
 
-    @javax.validation.constraints.Size(max = 500, message = "营业执照图片URL最长500字符")
+    // 审计修复（P1-13）：shop.license_image 为 VARCHAR(255) NOT NULL，
+    // 原实现仅 @Size(max=500)：既允许空值（DB 报错 500），又允许超长（Data too long）
+    @javax.validation.constraints.NotBlank(message = "营业执照图片不能为空")
+    @javax.validation.constraints.Size(max = 255, message = "营业执照图片URL最长255字符")
     private String licenseImage;
 
     @javax.validation.constraints.Size(max = 500, message = "申请理由最长500字符")

@@ -31,6 +31,14 @@ public class AddressService {
     }
 
     /**
+     * 新增地址（DTO 入口，审计修复 P1-11：避免直接绑定实体造成 Mass Assignment）。
+     */
+    @Transactional
+    public Long add(Long userId, com.pzhu.mall.modules.user.dto.AddressDTO dto) {
+        return add(userId, dto == null ? new Address() : dto.toEntity());
+    }
+
+    /**
      * 新增地址。
      * <p>U-06 修复：用户无任何默认地址时，新地址自动设为默认（避免"无默认地址"状态）。</p>
      */
@@ -39,6 +47,8 @@ public class AddressService {
         // 安全修复：清空客户端可能传入的主键，防止 Mass Assignment 指定 ID 插入
         address.setId(null);
         address.setUserId(userId);
+        // 审计修复（P1-11）：补回逻辑删除字段后显式置 0，避免 INSERT 写入 null
+        address.setIsDeleted(0);
         boolean isDefaultRequested = address.getIsDefault() != null && address.getIsDefault() == 1;
         if (isDefaultRequested) {
             // 如果设为默认，先清除该用户的其他默认地址
@@ -61,7 +71,19 @@ public class AddressService {
     }
 
     /**
+     * 更新地址（DTO 入口，审计修复 P1-11：避免直接绑定实体造成 Mass Assignment）。
+     */
+    @Transactional
+    public void update(Long userId, Long addressId, com.pzhu.mall.modules.user.dto.AddressDTO dto) {
+        update(userId, addressId, dto == null ? new Address() : dto.toEntity());
+    }
+
+    /**
      * 更新地址。
+     *
+     * <p>审计修复（P1-11）：保持"用户始终有默认地址"不变式 ——
+     * 原地址是默认地址且本次请求改为非默认时，若还有其他未删地址则顺延最近一条为默认；
+     * 若仅此一条则保持默认（否则用户会落入"无默认地址"状态，下单选地址异常）。</p>
      */
     @Transactional
     public void update(Long userId, Long addressId, Address data) {
@@ -69,10 +91,28 @@ public class AddressService {
         if (exist == null || !Objects.equals(exist.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        if (data.getIsDefault() != null && data.getIsDefault() == 1) {
+        boolean wasDefault = Integer.valueOf(1).equals(exist.getIsDefault());
+        Integer requestedDefault = data.getIsDefault();
+
+        if (Integer.valueOf(1).equals(requestedDefault)) {
             var uw = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Address>();
             uw.set(Address::getIsDefault, 0).eq(Address::getUserId, userId);
             addressMapper.update(null, uw);
+        } else if (wasDefault && Integer.valueOf(0).equals(requestedDefault)) {
+            // 取消默认：把默认身份顺延给最近创建的其他地址；仅此一条则保持默认
+            List<Address> others = addressMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Address>()
+                            .eq(Address::getUserId, userId)
+                            .ne(Address::getId, addressId)
+                            .orderByDesc(Address::getCreateTime)
+            );
+            if (others != null && !others.isEmpty()) {
+                Address next = others.get(0);
+                next.setIsDefault(1);
+                addressMapper.updateById(next);
+            } else {
+                data.setIsDefault(1);
+            }
         }
         data.setId(addressId);
         data.setUserId(userId);

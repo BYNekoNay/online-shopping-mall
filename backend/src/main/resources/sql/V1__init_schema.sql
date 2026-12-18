@@ -375,9 +375,11 @@ CREATE TABLE `recommend_result` (
   `product_id` BIGINT UNSIGNED NOT NULL,
   `algorithm_type` TINYINT NOT NULL COMMENT '1-UserCF，2-ItemCF，3-混合，4-热门兜底',
   `score` DECIMAL(6,4) NOT NULL,
+  `sort_order` INT NOT NULL DEFAULT 0 COMMENT '类目打散后的展示位次（1起），读取按 sort_order ASC, score DESC',
   `generate_time` DATETIME NOT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_user_id_score` (`user_id`,`score`)
+  KEY `idx_user_id_score` (`user_id`,`score`),
+  KEY `idx_user_id_sort` (`user_id`,`sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='推荐结果缓存表';
 
 CREATE TABLE `search_history` (

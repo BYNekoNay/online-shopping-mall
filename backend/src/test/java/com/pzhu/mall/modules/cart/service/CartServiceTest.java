@@ -94,6 +94,7 @@ class CartServiceTest {
     @Test
     void add_existingRow_atomicallyIncrements() {
         when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(cartMapper.selectList(any())).thenReturn(Collections.singletonList(cartRow(1L, 10L, null, 3)));
         when(cartMapper.update(isNull(), any())).thenReturn(1);
 
         Cart req = new Cart();
@@ -101,6 +102,7 @@ class CartServiceTest {
         req.setQuantity(2);
         service.add(req);
 
+        verify(cartMapper).update(isNull(), any());
         verify(cartMapper, never()).insert(any(Cart.class));
     }
 
@@ -108,7 +110,8 @@ class CartServiceTest {
     void add_duplicateKeyConflict_fallsBackToIncrement() {
         // M-05 修复验证：并发加购时 INSERT 撞唯一键 → 回退为原子累加
         when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
-        when(cartMapper.update(isNull(), any())).thenReturn(0);
+        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.update(isNull(), any())).thenReturn(1);
         when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku"));
 
         Cart req = new Cart();
@@ -116,7 +119,89 @@ class CartServiceTest {
         req.setQuantity(2);
 
         assertDoesNotThrow(() -> service.add(req));
-        verify(cartMapper, times(2)).update(isNull(), any());
+        verify(cartMapper).update(isNull(), any());
+    }
+
+    @Test
+    void add_duplicateKeyConflict_incrementOverLimit_throws() {
+        // 第 3 批 P1-7：唯一键冲突后的回退累加若仍超限（UPDATE 影响 0 行），
+        // 必须显式报错，不得静默吞掉（否则用户看到"加购成功"但数量没变）
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.update(isNull(), any())).thenReturn(0);
+        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku"));
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(2);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    void add_existingRow_overMaxQuantity_throws() {
+        // P1-7：合并已有行时累加后超过 99 → 明确报错（不再跌入 insert 产生重复行）
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 500));
+        when(cartMapper.selectList(any())).thenReturn(Collections.singletonList(cartRow(1L, 10L, null, 98)));
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(5);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(cartMapper, never()).update(isNull(), any());
+        verify(cartMapper, never()).insert(any(Cart.class));
+    }
+
+    @Test
+    void add_existingRow_overStock_throws() {
+        // P1-7：合并已有行时累加后超过可售库存 → 库存不足
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(cartMapper.selectList(any())).thenReturn(Collections.singletonList(cartRow(1L, 10L, null, 45)));
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(10);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
+        assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
+        verify(cartMapper, never()).update(isNull(), any());
+        verify(cartMapper, never()).insert(any(Cart.class));
+    }
+
+    @Test
+    void add_multiSpecProduct_missingSkuId_throws() {
+        // P1-7：多规格商品未选择规格 → 明确提示，不得按商品库存直接加购
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(skuMapper.selectCount(any())).thenReturn(2L);
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(1);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("请先选择商品规格"));
+        verify(cartMapper, never()).insert(any(Cart.class));
+        verify(cartMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void add_singleSpecProduct_missingSkuId_passes() {
+        // P1-7：单规格商品（无 SKU）仍可正常加购
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(skuMapper.selectCount(any())).thenReturn(0L);
+        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.insert(any(Cart.class))).thenReturn(1);
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(1);
+
+        assertDoesNotThrow(() -> service.add(req));
+        verify(cartMapper).insert(any(Cart.class));
     }
 
     @Test
@@ -223,6 +308,7 @@ class CartServiceTest {
         sku.setProductId(10L);
         sku.setStock(10);
         when(skuMapper.selectById(5L)).thenReturn(sku);
+        when(cartMapper.selectList(any())).thenReturn(Collections.singletonList(cartRow(1L, 10L, 5L, 1)));
         when(cartMapper.update(isNull(), any())).thenReturn(1);
 
         Cart req = new Cart();
@@ -305,6 +391,64 @@ class CartServiceTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.update(1L, data));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    void update_productDeleted_throws() {
+        // P1-6：商品已软删/不存在时禁止修改购物车行（原实现 product==null 时跳过校验）
+        Cart exist = new Cart();
+        exist.setId(1L);
+        exist.setUserId(100L);
+        exist.setProductId(10L);
+        when(cartMapper.selectById(1L)).thenReturn(exist);
+        when(productMapper.selectById(10L)).thenReturn(null);
+
+        Cart data = new Cart();
+        data.setQuantity(2);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(1L, data));
+        assertEquals(ErrorCode.PRODUCT_NOT_FOUND.getCode(), ex.getCode());
+        verify(cartMapper, never()).updateById(any(Cart.class));
+    }
+
+    @Test
+    void update_productSoftDeleted_throws() {
+        // P1-6：商品已软删（is_deleted=1）同样禁止修改
+        Cart exist = new Cart();
+        exist.setId(1L);
+        exist.setUserId(100L);
+        exist.setProductId(10L);
+        when(cartMapper.selectById(1L)).thenReturn(exist);
+        Product deleted = onlineProduct(10L, 100);
+        deleted.setIsDeleted(1);
+        when(productMapper.selectById(10L)).thenReturn(deleted);
+
+        Cart data = new Cart();
+        data.setQuantity(2);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(1L, data));
+        assertEquals(ErrorCode.PRODUCT_NOT_FOUND.getCode(), ex.getCode());
+        verify(cartMapper, never()).updateById(any(Cart.class));
+    }
+
+    @Test
+    void update_productOffline_throws() {
+        // P1-6：下架商品禁止修改购物车数量
+        Cart exist = new Cart();
+        exist.setId(1L);
+        exist.setUserId(100L);
+        exist.setProductId(10L);
+        when(cartMapper.selectById(1L)).thenReturn(exist);
+        Product offline = onlineProduct(10L, 100);
+        offline.setStatus(0);
+        when(productMapper.selectById(10L)).thenReturn(offline);
+
+        Cart data = new Cart();
+        data.setQuantity(2);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(1L, data));
+        assertEquals(ErrorCode.PRODUCT_OFFLINE_ORDER.getCode(), ex.getCode());
+        verify(cartMapper, never()).updateById(any(Cart.class));
     }
 
     // ==================== delete ====================
@@ -434,6 +578,17 @@ class CartServiceTest {
         p.setStock(stock);
         p.setIsDeleted(0);
         return p;
+    }
+
+    private static Cart cartRow(Long id, Long productId, Long skuId, int quantity) {
+        Cart c = new Cart();
+        c.setId(id);
+        c.setUserId(100L);
+        c.setProductId(productId);
+        c.setSkuId(skuId);
+        c.setQuantity(quantity);
+        c.setSelected(1);
+        return c;
     }
 
     private static void inject(Object target, String fieldName, Object value) {

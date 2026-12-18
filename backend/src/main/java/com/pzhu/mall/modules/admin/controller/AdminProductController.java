@@ -111,6 +111,9 @@ public class AdminProductController {
     public static class AuditDTO {
         @javax.validation.constraints.NotNull(message = "approved 不能为空")
         private Boolean approved;
+        // 审计修复（P1-9）：审核原因会拼进操作日志 target（VARCHAR(100)），
+        // 限制长度避免超长输入撑爆日志列并回滚审核事务
+        @javax.validation.constraints.Size(max = 200, message = "审核原因最长200字符")
         private String reason;
         public Boolean getApproved() { return approved; }
         public void setApproved(Boolean approved) { this.approved = approved; }

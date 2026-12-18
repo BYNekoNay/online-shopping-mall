@@ -63,6 +63,40 @@ class OperationLogServiceTest {
         verify(operationLogMapper).insert(argThat(l -> l.getOperatorRole() == 3));
     }
 
+    @Test
+    void record_overlongFields_truncatedTo100() {
+        // 第 3 批 P1-9：operation/target 均为 VARCHAR(100)，超长会导致审核事务整体回滚
+        String longOperation = "操".repeat(150);
+        String longTarget = "标".repeat(150);
+
+        service.record(100L, 3, longOperation, longTarget);
+
+        org.mockito.ArgumentCaptor<OperationLog> captor =
+                org.mockito.ArgumentCaptor.forClass(OperationLog.class);
+        verify(operationLogMapper).insert(captor.capture());
+        OperationLog log = captor.getValue();
+        assertEquals(100, log.getOperation().length());
+        assertEquals(100, log.getTarget().length());
+        assertTrue(longOperation.startsWith(log.getOperation()), "截断应保留前缀内容");
+    }
+
+    @Test
+    void record_exactLength_notTruncated() {
+        // P1-9：恰好 100 字符不截断
+        String exact = "a".repeat(100);
+        service.record(100L, 3, exact, exact);
+        verify(operationLogMapper).insert(argThat(l ->
+                exact.equals(l.getOperation()) && exact.equals(l.getTarget())));
+    }
+
+    @Test
+    void record_nullFields_stayNull() {
+        // P1-9：null 不做截断处理
+        service.record(100L, 3, null, null);
+        verify(operationLogMapper).insert(argThat(l ->
+                l.getOperation() == null && l.getTarget() == null));
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

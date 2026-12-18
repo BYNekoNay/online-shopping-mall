@@ -40,6 +40,13 @@ public class RecommendService {
     private static final String HOT_PRODUCTS_KEY = RedisKeyPrefix.RECOMMEND + ":hot:products";
     private static final int DEFAULT_RECOMMEND_NUM = 10;
 
+    /**
+     * 审计修复（P1-1）：用户推荐 ZSet 的位次分基线。
+     * <p>写入时 score = SORT_BASE - sortOrder，读取端 reverseRange 即按 sortOrder 升序，
+     * 完整保留类目打散结果（基线须远大于候选池条数）。</p>
+     */
+    private static final double SORT_BASE = 100_000d;
+
     @Resource
     private RecommendResultMapper recommendResultMapper;
 
@@ -85,6 +92,9 @@ public class RecommendService {
             recommendResultMapper.selectPage(page,
                     new LambdaQueryWrapper<RecommendResult>()
                             .eq(RecommendResult::getUserId, userId)
+                            // 审计修复（P1-1）：必须按类目打散后的位次读取，
+                            // 仅按 score DESC 会把打散结果还原成原始分数序
+                            .orderByAsc(RecommendResult::getSortOrder)
                             .orderByDesc(RecommendResult::getScore)
             );
         } else {
@@ -92,6 +102,7 @@ public class RecommendService {
             recommendResultMapper.selectPage(page,
                     new LambdaQueryWrapper<RecommendResult>()
                             .isNull(RecommendResult::getUserId)
+                            .orderByAsc(RecommendResult::getSortOrder)
                             .orderByDesc(RecommendResult::getScore)
             );
         }
@@ -103,16 +114,22 @@ public class RecommendService {
                     .collect(Collectors.toList());
             List<Product> products = productMapper.selectBatchIds(productIds);
             List<RecommendVO> vos = toRecommendVOList(products, dbResults);
-            // 回写 Redis：写完整候选池（不是本次请求的 limit 条）
-            if (userId != null) {
-                writeToRedis(userId, dbResults);
+            // 审计修复（P1-4）：候选池经可见性过滤后为空时不得回写 Redis（否则把脏数据写进缓存，
+            // 后续请求持续命中空/脏结果），直接继续走热门兜底
+            if (!vos.isEmpty()) {
+                // 回写 Redis：写完整候选池（不是本次请求的 limit 条）
+                if (userId != null) {
+                    writeToRedis(userId, dbResults);
+                }
+                // 对外按 limit 截取返回（limit<=0 时返回空列表，避免 subList 越界）
+                List<RecommendVO> limited = limit <= 0
+                        ? List.of()
+                        : (vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos);
+                log.info("[推荐-猜你喜欢] 用户={} 命中数据库，候选池{}条，返回{}条", userId, dbResults.size(), limited.size());
+                return fillRating(limited);
             }
-            // 对外按 limit 截取返回（limit<=0 时返回空列表，避免 subList 越界）
-            List<RecommendVO> limited = limit <= 0
-                    ? List.of()
-                    : (vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos);
-            log.info("[推荐-猜你喜欢] 用户={} 命中数据库，候选池{}条，返回{}条", userId, dbResults.size(), limited.size());
-            return fillRating(limited);
+            log.info("[推荐-猜你喜欢] 用户={} 数据库候选池{}条经可见性过滤后为空，不回写缓存，走热门兜底",
+                    userId, dbResults.size());
         }
 
         // 3. 数据库无结果：优先读取热门商品 Redis 缓存（cacheHotProducts 写入），未命中再查库兜底
@@ -156,8 +173,11 @@ public class RecommendService {
         }
 
         // 2. ItemCF 实时计算相似商品
-        Map<Long, Double> similarScores = recommendCalculateService.computeSimilarProducts(productId, limit);
-        if (!similarScores.isEmpty()) {
+        // 审计修复（P1-4）：按 max(limit, ITEMCF_M) 计算候选池，避免小 num 请求把缓存写成"只有几条"；
+        // 先按可见性过滤再回写 Redis，最后才按 limit 截取返回
+        int poolSize = Math.max(limit, RecommendCalculateService.ITEMCF_M);
+        Map<Long, Double> similarScores = recommendCalculateService.computeSimilarProducts(productId, poolSize);
+        if (similarScores != null && !similarScores.isEmpty()) {
             List<Long> productIds = new ArrayList<>(similarScores.keySet());
             List<Product> products = productMapper.selectBatchIds(productIds);
             // 过滤下架/软删商品（审计修复：统一口径 isVisible），并按相似度得分构建 VO
@@ -165,16 +185,22 @@ public class RecommendService {
                     .filter(RecommendService::isVisible)
                     .collect(Collectors.toMap(Product::getId, p -> p));
             List<RecommendVO> vos = new ArrayList<>();
+            Map<Long, Double> visibleScores = new java.util.LinkedHashMap<>();
             for (Map.Entry<Long, Double> e : similarScores.entrySet()) {
                 Product p = productMap.get(e.getKey());
                 if (p != null) {
                     vos.add(RecommendVO.from(p, e.getValue(), 2));
+                    visibleScores.put(e.getKey(), e.getValue());
                 }
             }
             if (!vos.isEmpty()) {
-                writeSimilarToRedis(productId, similarScores);
-                log.info("[推荐-相似商品] 商品={} ItemCF计算返回{}条", productId, vos.size());
-                return fillRating(vos);
+                // 只回写可见商品，避免已下架/已软删商品进入缓存
+                writeSimilarToRedis(productId, visibleScores);
+                List<RecommendVO> limited = limit <= 0
+                        ? List.of()
+                        : (vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos);
+                log.info("[推荐-相似商品] 商品={} ItemCF计算候选池{}条，返回{}条", productId, vos.size(), limited.size());
+                return fillRating(limited);
             }
         }
 
@@ -273,17 +299,29 @@ public class RecommendService {
             return List.of();
         }
 
-        // 2. 对每个种子商品计算 ItemCF 相似，按"平均相似分"聚合排序
+        // 2. 对每个种子商品取 ItemCF 相似，按"平均相似分"聚合排序
+        // 审计修复（P1-3）：优先批量读 Redis recommend:similar:{pid} 缓存；
+        // 仅对未命中的种子商品一次性调用 computeSimilarProductsBatch（单次加载行为矩阵、统一启用 IUF），
+        // 避免原实现单次请求最多触发 10 次 user_behavior 全表扫描
         Map<Long, Double> scoreAgg = new HashMap<>();
         Map<Long, Integer> countAgg = new HashMap<>();
+        Set<Long> cacheMiss = new LinkedHashSet<>();
         for (Long pid : viewedIds) {
-            Map<Long, Double> sim = recommendCalculateService.computeSimilarProducts(pid, 5);
-            for (Map.Entry<Long, Double> e : sim.entrySet()) {
-                if (viewedIds.contains(e.getKey())) {
-                    continue; // 排除种子商品自身
+            Map<Long, Double> cached = readSimilarScoresFromRedis(pid);
+            if (cached.isEmpty()) {
+                cacheMiss.add(pid);
+                continue;
+            }
+            aggregateSimilarScores(cached, viewedIds, scoreAgg, countAgg);
+        }
+        if (!cacheMiss.isEmpty()) {
+            Map<Long, Map<Long, Double>> batch =
+                    recommendCalculateService.computeSimilarProductsBatch(cacheMiss, 5);
+            if (batch != null) {
+                for (Long pid : cacheMiss) {
+                    Map<Long, Double> sim = batch.getOrDefault(pid, Map.of());
+                    aggregateSimilarScores(sim, viewedIds, scoreAgg, countAgg);
                 }
-                scoreAgg.merge(e.getKey(), e.getValue(), Double::sum);
-                countAgg.merge(e.getKey(), 1, Integer::sum);
             }
         }
         if (scoreAgg.isEmpty()) {
@@ -318,13 +356,16 @@ public class RecommendService {
 
     /**
      * 从 Redis Sorted Set 读取推荐结果。
+     *
+     * <p>审计修复（P1-4）：先读完整候选池（{@code 0, -1}）→ 按可见性过滤 → 最后才按 limit 截取，
+     * 避免"先截断再过滤"导致返回条数不足。</p>
      */
     private List<RecommendVO> readFromRedis(Long userId, int limit) {
         String key = RECOMMEND_ZSET_KEY_PREFIX + userId;
-        // R-06 修复：ZSet 已存真实推荐分，用 reverseRangeWithScores 读取真实 score，
+        // R-06 修复：ZSet 顺序即推荐顺序，用 reverseRangeWithScores 读取，
         // 替代原"member 顺序 + 位置构造 score"（伪造分数且算法类型写死 3）
         Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
-                stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, limit - 1);
+                stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, -1);
         if (tuples == null || tuples.isEmpty()) {
             return List.of();
         }
@@ -333,19 +374,26 @@ public class RecommendService {
         Map<Long, Integer> algoMap = new HashMap<>();
         for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
             try {
-                // member 格式："productId:algorithmType"（兼容旧格式纯 productId）
+                // member 格式："productId:algorithmType:rawScore"
+                // （审计修复 P1-1：ZSet score 存位次分，真实推荐分编码在 member 里；
+                //   兼容旧格式 "productId:algorithmType" 与纯 productId）
                 String member = t.getValue();
                 Long pid;
                 int algoType = 3;
-                int sep = member.indexOf(':');
-                if (sep > 0) {
-                    pid = Long.parseLong(member.substring(0, sep));
-                    algoType = Integer.parseInt(member.substring(sep + 1));
+                double rawScore = t.getScore() != null ? t.getScore() : 0.0;
+                String[] parts = member.split(":");
+                if (parts.length >= 3) {
+                    pid = Long.parseLong(parts[0]);
+                    algoType = Integer.parseInt(parts[1]);
+                    rawScore = Double.parseDouble(parts[2]);
+                } else if (parts.length == 2) {
+                    pid = Long.parseLong(parts[0]);
+                    algoType = Integer.parseInt(parts[1]);
                 } else {
                     pid = Long.parseLong(member);
                 }
                 productIds.add(pid);
-                scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
+                scoreMap.put(pid, rawScore);
                 algoMap.put(pid, algoType);
             } catch (NumberFormatException e) {
                 log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, t.getValue());
@@ -365,17 +413,76 @@ public class RecommendService {
                 vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), algoMap.getOrDefault(pid, 3)));
             }
         }
-        return vos;
+        // 过滤完成后再按 limit 截取（先截断再过滤会因下架商品占位而返回不足 limit 条）
+        return truncate(vos, limit);
+    }
+
+    /**
+     * 按 limit 截取（limit<=0 返回空列表，避免 subList 越界）。
+     */
+    private static List<RecommendVO> truncate(List<RecommendVO> vos, int limit) {
+        if (vos == null || vos.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        return vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos;
+    }
+
+    /**
+     * 读 recommend:similar:{productId} 缓存为原始相似度映射（行为推荐聚合用）。
+     * 未命中/Redis 异常返回空 Map（调用方据此判定为缓存未命中）。
+     */
+    private Map<Long, Double> readSimilarScoresFromRedis(Long productId) {
+        try {
+            Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
+                    stringRedisTemplate.opsForZSet().reverseRangeWithScores(SIMILAR_ZSET_KEY_PREFIX + productId, 0, -1);
+            if (tuples == null || tuples.isEmpty()) {
+                return Map.of();
+            }
+            Map<Long, Double> scores = new java.util.LinkedHashMap<>();
+            for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
+                try {
+                    scores.put(Long.parseLong(t.getValue()), t.getScore() != null ? t.getScore() : 0.0);
+                } catch (NumberFormatException ignored) {
+                    // 跳过脏 member
+                }
+            }
+            return scores;
+        } catch (Exception e) {
+            log.debug("[推荐-相似商品] 读取相似缓存失败 productId={}（回退实时批量计算）", productId, e);
+            return Map.of();
+        }
+    }
+
+    /**
+     * 把单个种子商品的相似结果累加进聚合器（排除种子商品自身）。
+     */
+    private void aggregateSimilarScores(Map<Long, Double> sim,
+                                        Set<Long> seedIds,
+                                        Map<Long, Double> scoreAgg,
+                                        Map<Long, Integer> countAgg) {
+        if (sim == null || sim.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, Double> e : sim.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null) {
+                continue;
+            }
+            if (seedIds.contains(e.getKey())) {
+                continue; // 排除种子商品自身
+            }
+            scoreAgg.merge(e.getKey(), e.getValue(), Double::sum);
+            countAgg.merge(e.getKey(), 1, Integer::sum);
+        }
     }
 
     /**
      * 从 Redis 读取热门商品缓存（cacheHotProducts 写入的 ZSet，score 为热度排名分）。
-     * 过滤非上架/已删除商品，保持 ZSet 倒序。
+     * <p>审计修复（P1-4）：先读完整候选池再过滤非上架/已删除商品，最后按 limit 截取，保持 ZSet 倒序。</p>
      */
     private List<RecommendVO> readHotFromRedis(int limit) {
         try {
             Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
-                    stringRedisTemplate.opsForZSet().reverseRangeWithScores(HOT_PRODUCTS_KEY, 0, limit - 1);
+                    stringRedisTemplate.opsForZSet().reverseRangeWithScores(HOT_PRODUCTS_KEY, 0, -1);
             if (tuples == null || tuples.isEmpty()) {
                 return List.of();
             }
@@ -403,7 +510,7 @@ public class RecommendService {
                     vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 4));
                 }
             }
-            return vos;
+            return truncate(vos, limit);
         } catch (Exception e) {
             log.warn("[推荐-热门缓存] 读取失败，降级查库", e);
             return List.of();
@@ -426,6 +533,10 @@ public class RecommendService {
      * 将推荐结果写入 Redis Sorted Set。
      * <p>审计修复：调用方统一传入完整候选池（{@code Math.max(limit, RECOMMEND_NUM)}），
      * 避免小 num 请求把缓存写成"只有几条"，导致后续大 num 请求缺数据。</p>
+     *
+     * <p>审计修复（P1-1）：ZSet score 改为"位次分"（{@code SORT_BASE - sortOrder}），
+     * 保证读取端 reverseRange 拿到的顺序就是类目打散后的顺序；真实推荐分编码进 member
+     * （{@code productId:algorithmType:rawScore}）供读取端还原显示分。</p>
      */
     private void writeToRedis(Long userId, List<RecommendResult> results) {
         if (userId == null || results.isEmpty()) {
@@ -434,13 +545,16 @@ public class RecommendService {
         String key = RECOMMEND_ZSET_KEY_PREFIX + userId;
         // 先清空旧数据
         stringRedisTemplate.delete(key);
-        // 写入 Sorted Set（score 为推荐分数，member 为 "productId:algorithmType"）
-        for (RecommendResult r : results) {
+        for (int i = 0; i < results.size(); i++) {
+            RecommendResult r = results.get(i);
             if (r.getScore() != null) {
                 int algoType = r.getAlgorithmType() != null ? r.getAlgorithmType() : 3;
+                int order = (r.getSortOrder() != null && r.getSortOrder() > 0) ? r.getSortOrder() : (i + 1);
                 // E2E 实测修复：member 追加 algorithmType，避免缓存命中时丢失推荐来源
+                // 审计修复（P1-1）：member 再追加 rawScore，ZSet score 存位次分保序
                 stringRedisTemplate.opsForZSet().add(key,
-                        r.getProductId() + ":" + algoType, r.getScore().doubleValue());
+                        r.getProductId() + ":" + algoType + ":" + r.getScore().doubleValue(),
+                        SORT_BASE - order);
             }
         }
         // 设置过期时间（24 小时，与定时任务周期匹配）
@@ -450,11 +564,12 @@ public class RecommendService {
 
     /**
      * 从 Redis Sorted Set 读取相似商品缓存。
+     * <p>审计修复（P1-4）：先读完整候选池 → 过滤可见性 → 最后按 limit 截取。</p>
      */
     private List<RecommendVO> readSimilarFromRedis(Long productId, int limit) {
         String key = SIMILAR_ZSET_KEY_PREFIX + productId;
         Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
-                stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, limit - 1);
+                stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, -1);
         if (tuples == null || tuples.isEmpty()) {
             return List.of();
         }
@@ -482,7 +597,7 @@ public class RecommendService {
                 vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 2));
             }
         }
-        return vos;
+        return truncate(vos, limit);
     }
 
     /**

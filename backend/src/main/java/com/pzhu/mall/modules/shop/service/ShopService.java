@@ -74,7 +74,13 @@ public class ShopService {
         shop.setStatus(0);
         shop.setLevel(1);
         shop.setIsDeleted(0);
-        shopMapper.insert(shop);
+        try {
+            shopMapper.insert(shop);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 审计修复（P1-13）：uk_merchant_user_id 唯一键冲突（并发重复提交入驻申请）
+            // 原实现直接抛 DuplicateKeyException → 500；转为可读业务错误
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请勿重复提交入驻申请");
+        }
         return toStatusVO(shop);
     }
 

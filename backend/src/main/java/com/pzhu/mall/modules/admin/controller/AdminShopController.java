@@ -58,6 +58,8 @@ public class AdminShopController {
                     vo.setId(s.getId());
                     vo.setMerchantUserId(s.getMerchantUserId());
                     vo.setName(s.getName());
+                    // 审计修复（P1-8）：补齐等级回填，原实现漏掉导致管理端商家列表恒显示 0 星
+                    vo.setLevel(s.getLevel());
                     vo.setStatus(s.getStatus());
                     vo.setContactName(s.getContactName());
                     vo.setContactPhone(s.getContactPhone());

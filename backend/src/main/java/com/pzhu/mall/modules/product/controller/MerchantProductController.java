@@ -47,6 +47,9 @@ public class MerchantProductController {
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON_MAPPER =
             new com.fasterxml.jackson.databind.ObjectMapper();
 
+    /** 审计修复（P1-6）：单次批量操作上限，防止大事务长时间锁表 */
+    private static final int MAX_BATCH_SIZE = 100;
+
     /**
      * 审计修复（P0-8）：{@code product.images} 是 MySQL JSON 列。
      * <p>前端误传空串或逗号分隔 URL（如 {@code "a.jpg,b.jpg"}）时，MySQL 无法解析 → 必报 500。
@@ -257,6 +260,16 @@ public class MerchantProductController {
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);
 
+        // 审计修复（P1-6）：非法 action 原实现不匹配任何分支，却仍执行 updateById 并计入成功
+        String action = dto.getAction();
+        if (!"on".equals(action) && !"off".equals(action) && !"delete".equals(action)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "不支持的操作类型：" + action);
+        }
+        // 审计修复（P1-6）：限制单次批量规模，避免大事务长时间锁表
+        if (dto.getProductIds() == null || dto.getProductIds().size() > MAX_BATCH_SIZE) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "单次批量操作最多支持 " + MAX_BATCH_SIZE + " 个商品");
+        }
+
         List<String> failed = new ArrayList<>();
         int successCount = 0;
         for (Long productId : dto.getProductIds()) {
@@ -266,7 +279,7 @@ public class MerchantProductController {
                 continue;
             }
             try {
-                if ("on".equals(dto.getAction())) {
+                if ("on".equals(action)) {
                     // H-02 修复：商家不得直接将商品置为 ONLINE（会绕过管理员审核）。
                     // "上架"仅表示提交审核：OFFLINE/REJECTED -> PENDING，最终上架由管理员审核完成。
                     ProductStatus st = ProductStatus.of(product.getStatus());
@@ -279,16 +292,39 @@ public class MerchantProductController {
                         continue;
                     }
                     product.setStatus(ProductStatus.PENDING.getCode());
-                } else if ("off".equals(dto.getAction())) {
+                } else if ("off".equals(action)) {
                     product.setStatus(ProductStatus.OFFLINE.getCode());
-                } else if ("delete".equals(dto.getAction())) {
+                } else if ("delete".equals(action)) {
                     product.setIsDeleted(1);
                 }
                 productService.getProductMapper().updateById(product);
+
+                if ("delete".equals(action)) {
+                    // 审计修复（P1-6）：删除商品必须级联软删其全部 SKU，
+                    // 否则 SKU 仍可被加购/下单；并在事务提交后失效商品与各 SKU 的库存缓存
+                    List<Sku> skus = productService.getSkuMapper().selectList(
+                            new LambdaQueryWrapper<Sku>()
+                                    .eq(Sku::getProductId, productId)
+                                    .eq(Sku::getIsDeleted, 0));
+                    if (skus != null) {
+                        for (Sku sku : skus) {
+                            sku.setIsDeleted(1);
+                            productService.getSkuMapper().updateById(sku);
+                            Long evictSkuId = sku.getId();
+                            com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                                    () -> evictStockRedisKey(evictSkuId, null),
+                                    "商品删除后失效 SKU 库存 key skuId=" + evictSkuId);
+                        }
+                    }
+                    Long evictProductId = productId;
+                    com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                            () -> evictStockRedisKey(null, evictProductId),
+                            "商品删除后失效商品库存 key productId=" + evictProductId);
+                }
                 successCount++;
             } catch (Exception e) {
                 // P-05 修复：记录异常栈，避免批量操作失败根因不可查
-                log.error("[商品] 批量操作失败 productId={} action={}", productId, dto.getAction(), e);
+                log.error("[商品] 批量操作失败 productId={} action={}", productId, action, e);
                 failed.add("商品 " + productId + " 操作失败");
             }
         }
@@ -305,6 +341,8 @@ public class MerchantProductController {
     public static class SkuDTO {
         /** 可选：编辑已有 SKU 时传其 ID，服务端原地更新以保留主键（未传则视作新增 SKU） */
         private Long id;
+        // 审计修复（P1-13）：sku.spec_json 为 VARCHAR(500) NOT NULL，补 @NotBlank 并与列宽对齐
+        @javax.validation.constraints.NotBlank(message = "SKU规格描述不能为空")
         @javax.validation.constraints.Size(max = 500, message = "SKU规格描述最长500字符")
         private String specJson;
         // P-04 修复：SKU 价格/库存非负校验（此前可 null/负值入库）
@@ -314,7 +352,8 @@ public class MerchantProductController {
         @javax.validation.constraints.NotNull(message = "SKU库存不能为空")
         @javax.validation.constraints.Min(value = 0, message = "SKU库存不能为负")
         private Integer stock;
-        @javax.validation.constraints.Size(max = 500, message = "SKU图片URL最长500字符")
+        // 审计修复（P1-13）：sku.image 为 VARCHAR(255)，原 500 会触发 Data too long
+        @javax.validation.constraints.Size(max = 255, message = "SKU图片URL最长255字符")
         private String image;
 
         public Long getId() { return id; }
@@ -335,7 +374,8 @@ public class MerchantProductController {
         @NotBlank
         @Size(max = 200, message = "商品名称最长200字符")
         private String name;
-        @Size(max = 500, message = "主图URL最长500字符")
+        // 审计修复（P1-13）：product.main_image 为 VARCHAR(255)，原 500 会触发 Data too long
+        @Size(max = 255, message = "主图URL最长255字符")
         private String mainImage;
         @Size(max = 4000, message = "商品图集JSON最长4000字符")
         private String images;
@@ -349,6 +389,8 @@ public class MerchantProductController {
         @NotNull
         @javax.validation.constraints.Min(value = 0, message = "库存不能为负")
         private Integer stock;
+        // 审计修复（P1-5）：补 @Valid，使嵌套 SKU 的约束（价格/库存/规格）真正生效
+        @javax.validation.Valid
         private List<SkuDTO> skus;
 
         public Long getCategoryId() { return categoryId; }

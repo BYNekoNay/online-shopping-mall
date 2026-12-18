@@ -19,7 +19,10 @@ public class RefundApplyDTO {
     @Min(value = 1, message = "退款类型不合法")
     @Max(value = 2, message = "退款类型不合法")
     private Integer type;
-    @Size(max = 500, message = "退款原因最长500字符")
+    // 审计修复（P1-13）：refund.reason 为 VARCHAR(255) NOT NULL，
+    // 原实现仅 @Size(max=500)：既允许空值（DB 报错 500），又允许超长（Data too long）
+    @javax.validation.constraints.NotBlank(message = "退款原因不能为空")
+    @javax.validation.constraints.Size(max = 255, message = "退款原因最长255字符")
     private String reason;
     @NotNull(message = "退款金额不能为空")
     @DecimalMin(value = "0.01", message = "退款金额必须大于0")

@@ -106,18 +106,19 @@ public class UserController {
     @Operation(summary = "新增收货地址")
     @RequireRole(1)
     @PostMapping("/user/addresses")
-    public Result<Long> addAddress(@Validated @RequestBody Address address) {
+    public Result<Long> addAddress(@Validated @RequestBody com.pzhu.mall.modules.user.dto.AddressDTO dto) {
         Long userId = LoginUserContext.getCurrentUserId();
-        Long id = addressService.add(userId, address);
+        Long id = addressService.add(userId, dto);
         return Result.success(id);
     }
 
     @Operation(summary = "更新收货地址")
     @RequireRole(1)
     @PutMapping("/user/addresses/{id}")
-    public Result<Void> updateAddress(@PathVariable Long id, @Validated @RequestBody Address address) {
+    public Result<Void> updateAddress(@PathVariable Long id,
+                                      @Validated @RequestBody com.pzhu.mall.modules.user.dto.AddressDTO dto) {
         Long userId = LoginUserContext.getCurrentUserId();
-        addressService.update(userId, id, address);
+        addressService.update(userId, id, dto);
         return Result.success();
     }
 

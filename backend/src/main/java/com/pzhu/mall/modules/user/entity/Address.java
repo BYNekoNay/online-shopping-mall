@@ -33,6 +33,13 @@ public class Address {
     private String detail;
 
     private Integer isDefault;
+    /**
+     * 审计修复（P1-11）：补回逻辑删除字段。
+     * <p>全局已配置 {@code logic-delete-field: isDeleted}，实体缺该字段时
+     * MyBatis-Plus 无法感知 {@code address.is_deleted}：查询不过滤已删地址、
+     * {@code deleteById} 变成物理删除，历史地址会被永久抹掉。</p>
+     */
+    private Integer isDeleted;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 
@@ -54,6 +61,8 @@ public class Address {
     public void setDetail(String detail) { this.detail = detail; }
     public Integer getIsDefault() { return isDefault; }
     public void setIsDefault(Integer isDefault) { this.isDefault = isDefault; }
+    public Integer getIsDeleted() { return isDeleted; }
+    public void setIsDeleted(Integer isDeleted) { this.isDeleted = isDeleted; }
     public LocalDateTime getCreateTime() { return createTime; }
     public void setCreateTime(LocalDateTime createTime) { this.createTime = createTime; }
     public LocalDateTime getUpdateTime() { return updateTime; }

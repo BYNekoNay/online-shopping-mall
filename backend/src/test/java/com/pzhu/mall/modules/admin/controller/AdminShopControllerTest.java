@@ -95,6 +95,30 @@ class AdminShopControllerTest {
         assertThrows(BusinessException.class, () -> controller.updateLevel(1L, dto));
     }
 
+    @Test
+    void list_fillsLevel() {
+        // 第 3 批 P1-8：管理端商家列表必须回填 level（否则前端恒显示 0 星）
+        Shop shop = new Shop();
+        shop.setId(1L);
+        shop.setMerchantUserId(10L);
+        shop.setName("测试店铺");
+        shop.setLevel(3);
+        shop.setStatus(1);
+        when(shopMapper.selectPage(any(Page.class), any()))
+                .thenAnswer(inv -> {
+                    Page<Shop> p = inv.getArgument(0);
+                    p.setRecords(Collections.singletonList(shop));
+                    p.setTotal(1);
+                    return p;
+                });
+
+        var result = controller.list(1, 10, null);
+
+        assertEquals(1, result.getData().getRecords().size());
+        assertEquals(3, result.getData().getRecords().get(0).getLevel(),
+                "商家等级必须从实体回填到 VO");
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

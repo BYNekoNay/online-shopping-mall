@@ -41,8 +41,8 @@ public class RecommendCalculateService {
     /** UserCF 近邻数 K */
     private static final int USERCF_K = 20;
 
-    /** ItemCF 相似商品数 M */
-    private static final int ITEMCF_M = 10;
+    /** ItemCF 相似商品数 M（审计修复 P1-4：similar() 需按 max(limit, M) 计算，避免小 num 污染缓存） */
+    public static final int ITEMCF_M = 10;
 
     /** 活跃用户阈值（高行为数） */
     private static final int T_HIGH = 20;
@@ -263,12 +263,16 @@ public class RecommendCalculateService {
      * 时间衰减函数。
      *
      * <p>decay(t) = exp(-λ × days)，λ=0.05 对应约14天衰减至50%。
+     *
+     * <p>审计修复（P1-4）：{@code create_time} 晚于当前时间（时钟漂移/脏数据）时
+     * {@code Duration.between} 返回负值，exp(-λ×负数) 会放大成 >1 的分数并污染归一化；
+     * 此处钳制 days ≥ 0，未来时间一律按"刚刚"处理。</p>
      */
     private double computeDecay(LocalDateTime createTime) {
         if (createTime == null) {
             return 1.0;
         }
-        double days = java.time.Duration.between(createTime, LocalDateTime.now()).toHours() / 24.0;
+        double days = Math.max(0.0, java.time.Duration.between(createTime, LocalDateTime.now()).toHours() / 24.0);
         return Math.exp(-DECAY_LAMBDA * days);
     }
 
@@ -534,6 +538,31 @@ public class RecommendCalculateService {
     }
 
     /**
+     * 审计修复（P1-1）：按最终列表顺序写入 sort_order（1 起）。
+     *
+     * <p>类目打散的结果必须靠显式位次落库，否则读取端按 score DESC 排序会把打散顺序还原。</p>
+     */
+    private void applySortOrder(List<RecommendResult> results) {
+        if (results == null) {
+            return;
+        }
+        for (int i = 0; i < results.size(); i++) {
+            results.get(i).setSortOrder(i + 1);
+        }
+    }
+
+    /**
+     * 安全构造推荐分：非有限值（NaN/Infinity）一律降级为 0，避免 BigDecimal 抛
+     * {@code NumberFormatException} 直接打挂整批计算。
+     */
+    private BigDecimal safeScore(double score) {
+        if (!Double.isFinite(score)) {
+            return BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
+        }
+        return BigDecimal.valueOf(score).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    /**
      * UserCF 推荐分计算。
      */
     private Map<Long, Double> computeUserCFScore(Long targetUserId,
@@ -643,6 +672,8 @@ public class RecommendCalculateService {
         log.debug("[推荐-冷启动] 用户={} ItemCF={}条 + 热门补位={}条 总计={}条",
                 userId, itemcfScores.size(), Math.max(0, RECOMMEND_NUM - results.size()), results.size());
 
+        // 热门补位会追加在 ItemCF 结果之后，必须整体重排 sort_order 才能保住最终展示顺序
+        applySortOrder(results);
         return results;
     }
 
@@ -669,7 +700,7 @@ public class RecommendCalculateService {
             r.setUserId(userId);
             r.setProductId(p.getId());
             r.setAlgorithmType(algorithmType);
-            r.setScore(BigDecimal.valueOf(entry.getValue()).setScale(4, RoundingMode.HALF_UP));
+            r.setScore(safeScore(entry.getValue()));
             results.add(r);
             count++;
         }
@@ -743,7 +774,7 @@ public class RecommendCalculateService {
         // 2. 类目打散重排
         List<Map.Entry<Long, Double>> selected = diversifyByCategory(candidates, productMap, RECOMMEND_NUM);
 
-        // 3. 构建推荐结果
+        // 3. 构建推荐结果（按打散后的顺序写入 sort_order = 1,2,...）
         List<RecommendResult> results = new ArrayList<>(selected.size());
         for (Map.Entry<Long, Double> e : selected) {
             Product p = productMap.get(e.getKey());
@@ -751,9 +782,10 @@ public class RecommendCalculateService {
             r.setUserId(userId);
             r.setProductId(p.getId());
             r.setAlgorithmType(algorithmType);
-            r.setScore(BigDecimal.valueOf(e.getValue()).setScale(4, RoundingMode.HALF_UP));
+            r.setScore(safeScore(e.getValue()));
             results.add(r);
         }
+        applySortOrder(results);
         return results;
     }
 
@@ -875,9 +907,12 @@ public class RecommendCalculateService {
     /**
      * 为指定用户增量计算推荐结果（替换该用户旧记录）。
      *
-     * <p>用于"用户购买后准实时刷新"场景（12-核心算法设计文档.md §9.2）。
+     * <p>用于"用户购买后准实时刷新"场景（12-核心算法设计文档.md §9.2）。</p>
+     *
+     * <p>审计修复（P1-2）：移除方法级 {@code @Transactional}。本方法要加载全量行为并构建
+     * UserCF/ItemCF 两张相似度矩阵（纯内存计算），包在事务里只会长时间占用数据库连接与行锁；
+     * "清旧 + 写新"收敛到 {@link RecommendResultService#replaceForUser(Long, List)} 的短事务。</p>
      */
-    @Transactional(rollbackFor = Exception.class)
     public void calculateForUser(Long userId) {
         long start = System.currentTimeMillis();
         log.info("[推荐-单用户计算] 用户={} 开始", userId);
@@ -918,30 +953,118 @@ public class RecommendCalculateService {
         Map<Long, Map<Long, Double>> itemSim = computeItemSimilarity(fullMatrix, true);
 
         // 3. 根据行为数选择策略
-        List<RecommendResult> results;
-        if (userRatings.size() < T_LOW) {
-            List<Map.Entry<Long, Double>> hotRank = computeHotRank(allProducts, fullMatrix);
-            results = buildColdStartResults(userId, userRatings, itemSim, hotRank, productMap);
-        } else {
-            results = buildHybridResults(userId, userRatings, fullMatrix, userSim, itemSim, productMap);
-        }
+        List<RecommendResult> results = buildUserResults(
+                userId, userRatings, fullMatrix, userSim, itemSim, allProducts, productMap, null);
 
-        // 4. 写入数据库（先删旧数据再批量插入）
-        if (!results.isEmpty()) {
-            recommendResultService.remove(
-                    new LambdaQueryWrapper<RecommendResult>().eq(RecommendResult::getUserId, userId)
-            );
-            for (RecommendResult r : results) {
-                r.setGenerateTime(LocalDateTime.now());
-            }
-            recommendResultService.saveBatch(results);
-            // 缓存清理统一由 RecommendService.evictUserRecommendCache 负责（由调用方在重算后触发），
-            // 此处不再重复实现，避免两处逻辑漂移与循环依赖。
-            log.info("[推荐-单用户计算] 用户={} 生成{}条推荐，耗时={}ms",
-                    userId, results.size(), System.currentTimeMillis() - start);
-        } else {
-            log.info("[推荐-单用户计算] 用户={} 无推荐结果", userId);
+        // 4. 短事务落库（先删旧数据再批量插入）
+        // 缓存清理统一由 RecommendService.evictUserRecommendCache 负责（由调用方在重算后触发），
+        // 此处不再重复实现，避免两处逻辑漂移与循环依赖。
+        persistForUser(userId, results, start);
+    }
+
+    /**
+     * 审计修复（P1-2）：批量增量重算。
+     *
+     * <p>原增量任务对每个活跃用户各调一次 {@link #calculateForUser(Long)}，
+     * N 个用户要重复 N 次全表扫描 user_behavior 并重建相似度矩阵（O(N²)）；
+     * 本方法只加载一次行为数据、只构建一次全局相似度矩阵，然后逐用户生成并各自短事务落库。</p>
+     *
+     * <p>单用户失败不阻断整批（次日全量任务兜底）。</p>
+     *
+     * @param activeUserIds 需要重算的活跃用户
+     */
+    public void calculateForUsers(Set<Long> activeUserIds) {
+        if (activeUserIds == null || activeUserIds.isEmpty()) {
+            log.info("[推荐-批量增量] 无活跃用户，跳过");
+            return;
         }
+        long start = System.currentTimeMillis();
+        log.info("[推荐-批量增量] 活跃用户={} 开始", activeUserIds.size());
+
+        // 1. 单次加载全量行为 + 构建评分矩阵
+        List<UserBehavior> allBehaviors = userBehaviorMapper.selectList(
+                new LambdaQueryWrapper<UserBehavior>()
+                        .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
+        );
+        if (allBehaviors.size() > 100_000) {
+            log.warn("[推荐-批量增量] 全量行为数据 {} 条，建议优先使用全量重算定时任务", allBehaviors.size());
+        }
+        Map<Long, Map<Long, Double>> fullMatrix = buildRatingMatrix(allBehaviors);
+
+        // 2. 单次加载上架商品 + 构建全局相似度矩阵（UserCF/ItemCF 各一次）
+        List<Product> allProducts = productMapper.selectList(
+                new LambdaQueryWrapper<Product>()
+                        .eq(Product::getStatus, 1)
+                        .eq(Product::getIsDeleted, 0)
+        );
+        Map<Long, Product> productMap = allProducts.stream()
+                .collect(Collectors.toMap(Product::getId, p -> p));
+        Map<Long, Map<Long, Double>> userSim = computeUserSimilarity(fullMatrix, true);
+        Map<Long, Map<Long, Double>> itemSim = computeItemSimilarity(fullMatrix, true);
+        List<Map.Entry<Long, Double>> hotRank = computeHotRank(allProducts, fullMatrix);
+
+        // 3. 逐用户生成 + 短事务落库
+        int success = 0;
+        int skipped = 0;
+        int failed = 0;
+        for (Long userId : activeUserIds) {
+            if (userId == null) {
+                continue;
+            }
+            Map<Long, Double> userRatings = fullMatrix.get(userId);
+            if (userRatings == null || userRatings.isEmpty()) {
+                skipped++;
+                continue;
+            }
+            try {
+                List<RecommendResult> results = buildUserResults(
+                        userId, userRatings, fullMatrix, userSim, itemSim, allProducts, productMap, hotRank);
+                persistForUser(userId, results, System.currentTimeMillis());
+                success++;
+            } catch (Exception e) {
+                failed++;
+                log.warn("[推荐-批量增量] 用户={} 计算失败（全量任务次日兜底）", userId, e);
+            }
+        }
+        log.info("[推荐-批量增量] 完成：成功={} 跳过={} 失败={} 总耗时={}ms",
+                success, skipped, failed, System.currentTimeMillis() - start);
+    }
+
+    /**
+     * 按行为数选择策略生成单个用户的推荐结果（混合推荐 / 冷启动）。
+     *
+     * @param hotRank 预计算好的热门排序；为 null 时按需计算（单用户场景）
+     */
+    private List<RecommendResult> buildUserResults(Long userId,
+                                                    Map<Long, Double> userRatings,
+                                                    Map<Long, Map<Long, Double>> ratingMatrix,
+                                                    Map<Long, Map<Long, Double>> userSim,
+                                                    Map<Long, Map<Long, Double>> itemSim,
+                                                    List<Product> allProducts,
+                                                    Map<Long, Product> productMap,
+                                                    List<Map.Entry<Long, Double>> hotRank) {
+        if (userRatings.size() < T_LOW) {
+            List<Map.Entry<Long, Double>> hot = hotRank != null ? hotRank : computeHotRank(allProducts, ratingMatrix);
+            return buildColdStartResults(userId, userRatings, itemSim, hot, productMap);
+        }
+        return buildHybridResults(userId, userRatings, ratingMatrix, userSim, itemSim, productMap);
+    }
+
+    /**
+     * 审计修复（P1-2）：单用户"清旧 + 写新"落库，委托给 RecommendResultService 的短事务方法。
+     */
+    private void persistForUser(Long userId, List<RecommendResult> results, long start) {
+        if (results == null || results.isEmpty()) {
+            log.info("[推荐-单用户计算] 用户={} 无推荐结果", userId);
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (RecommendResult r : results) {
+            r.setGenerateTime(now);
+        }
+        recommendResultService.replaceForUser(userId, results);
+        log.info("[推荐-单用户计算] 用户={} 生成{}条推荐，耗时={}ms",
+                userId, results.size(), System.currentTimeMillis() - start);
     }
 
     /**
@@ -1012,5 +1135,60 @@ public class RecommendCalculateService {
                 .forEach(e -> topResults.put(e.getKey(), e.getValue()));
         log.info("[推荐-相似商品] 商品={} 计算出{}个相似商品", productId, topResults.size());
         return topResults;
+    }
+
+    /**
+     * 审计修复（P1-3）：批量计算多个种子商品的 Top-N 相似商品。
+     *
+     * <p>原 {@code RecommendService.behaviorBased()} 对每个种子商品各调一次
+     * {@link #computeSimilarProducts(Long, int)}，单次请求最多触发 10 次 user_behavior 全表扫描；
+     * 本方法只加载一次行为数据、只构建一次 ItemCF 相似度矩阵（统一启用 IUF 活跃用户惩罚，
+     * 与离线回写 {@code recommend:similar:{pid}} 的口径一致），再按种子商品取 Top-N。</p>
+     *
+     * @param productIds 种子商品集合
+     * @param topN       每个种子商品返回的相似商品数上限
+     * @return 种子商品 ID → （相似商品 ID → 相似度，按相似度降序）；无相似结果的种子返回空映射
+     */
+    public Map<Long, Map<Long, Double>> computeSimilarProductsBatch(Set<Long> productIds, int topN) {
+        Map<Long, Map<Long, Double>> result = new LinkedHashMap<>();
+        if (productIds == null || productIds.isEmpty()) {
+            return result;
+        }
+        List<UserBehavior> allBehaviors = userBehaviorMapper.selectList(
+                new LambdaQueryWrapper<UserBehavior>()
+                        .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
+        );
+        if (allBehaviors == null || allBehaviors.isEmpty()) {
+            for (Long pid : productIds) {
+                if (pid != null) {
+                    result.put(pid, Collections.emptyMap());
+                }
+            }
+            return result;
+        }
+
+        Map<Long, Map<Long, Double>> ratingMatrix = buildRatingMatrix(allBehaviors);
+        Map<Long, Map<Long, Double>> itemSimilarity = computeItemSimilarity(ratingMatrix, true);
+
+        for (Long pid : productIds) {
+            if (pid == null) {
+                continue;
+            }
+            Map<Long, Double> sims = itemSimilarity.get(pid);
+            if (sims == null || sims.isEmpty()) {
+                result.put(pid, Collections.emptyMap());
+                continue;
+            }
+            Map<Long, Double> top = new LinkedHashMap<>();
+            sims.entrySet().stream()
+                    // 排除种子商品自身（C-02 回归口径）
+                    .filter(e -> e.getValue() != null && e.getValue() > 0 && !pid.equals(e.getKey()))
+                    .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
+                    .limit(Math.max(topN, 0))
+                    .forEach(e -> top.put(e.getKey(), e.getValue()));
+            result.put(pid, top);
+        }
+        log.info("[推荐-相似商品] 批量计算 {} 个种子商品完成", result.size());
+        return result;
     }
 }

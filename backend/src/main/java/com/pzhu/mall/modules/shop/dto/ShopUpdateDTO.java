@@ -7,9 +7,10 @@ public class ShopUpdateDTO {
 
     @javax.validation.constraints.Size(max = 100, message = "店铺名称最长100字符")
     private String name;
-    @javax.validation.constraints.Size(max = 500, message = "Logo URL最长500字符")
+    // 审计修复（P1-13）：shop.logo 为 VARCHAR(255)、description 为 VARCHAR(500)，与列宽对齐
+    @javax.validation.constraints.Size(max = 255, message = "Logo URL最长255字符")
     private String logo;
-    @javax.validation.constraints.Size(max = 1000, message = "店铺描述最长1000字符")
+    @javax.validation.constraints.Size(max = 500, message = "店铺描述最长500字符")
     private String description;
     @javax.validation.constraints.Size(max = 20000, message = "装修配置过长")
     private String decorationConfig;

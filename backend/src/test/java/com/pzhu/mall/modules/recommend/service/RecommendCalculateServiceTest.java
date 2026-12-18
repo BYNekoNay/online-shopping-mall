@@ -2,7 +2,9 @@ package com.pzhu.mall.modules.recommend.service;
 
 import com.pzhu.mall.modules.behavior.entity.UserBehavior;
 import com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper;
+import com.pzhu.mall.modules.product.entity.Product;
 import com.pzhu.mall.modules.product.mapper.ProductMapper;
+import com.pzhu.mall.modules.recommend.entity.RecommendResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -14,9 +16,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /**
  * 6.3 RecommendCalculateService 单元测试。
@@ -214,7 +215,200 @@ class RecommendCalculateServiceTest {
         assertEquals(2, result.size());
     }
 
+    // ==================== 第 3 批 P1 审计修复回归 ====================
+
+    @Test
+    void buildResults_writesSortOrderByDiversifiedOrder() throws Exception {
+        // P1-1：类目打散后的顺序必须写入 sort_order（1 起），
+        // 否则读取端按 score DESC 会把打散结果还原成原始分数序
+        // 候选（按分数降序）：p1/p2/p3 同属分类 A，p4 属分类 B
+        Map<Long, Double> scores = new HashMap<>();
+        scores.put(1L, 0.9);
+        scores.put(2L, 0.8);
+        scores.put(3L, 0.7);
+        scores.put(4L, 0.6);
+
+        Map<Long, Product> productMap = new HashMap<>();
+        productMap.put(1L, onlineProduct(1L, 10L));
+        productMap.put(2L, onlineProduct(2L, 10L));
+        productMap.put(3L, onlineProduct(3L, 10L));
+        productMap.put(4L, onlineProduct(4L, 20L));
+
+        Method m = RecommendCalculateService.class.getDeclaredMethod(
+                "buildResults", Long.class, Map.class, Map.class, int.class);
+        m.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<RecommendResult> results = (List<RecommendResult>) m.invoke(service, 1L, scores, productMap, 3);
+
+        // 打散后顺序：p1、p2、p4（异类目）、p3 —— 不等于分数降序 p1、p2、p3、p4
+        List<Long> order = results.stream().map(RecommendResult::getProductId).toList();
+        assertEquals(List.of(1L, 2L, 4L, 3L), order);
+        for (int i = 0; i < results.size(); i++) {
+            assertEquals(i + 1, results.get(i).getSortOrder(), "sort_order 必须按打散后顺序从 1 连续递增");
+        }
+    }
+
+    @Test
+    void buildResults_nonFiniteScore_degradesToZero() throws Exception {
+        // P1-4：Infinity/NaN 分数不得让 BigDecimal 抛 NumberFormatException 打挂整批计算
+        Map<Long, Double> scores = new HashMap<>();
+        scores.put(1L, Double.POSITIVE_INFINITY);
+
+        Map<Long, Product> productMap = new HashMap<>();
+        productMap.put(1L, onlineProduct(1L, 10L));
+
+        Method m = RecommendCalculateService.class.getDeclaredMethod(
+                "buildResults", Long.class, Map.class, Map.class, int.class);
+        m.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<RecommendResult> results = (List<RecommendResult>) m.invoke(service, 1L, scores, productMap, 3);
+
+        assertEquals(1, results.size());
+        assertEquals(0, results.get(0).getScore().compareTo(java.math.BigDecimal.ZERO));
+    }
+
+    @Test
+    void computeDecay_futureCreateTime_clampedToZero() throws Exception {
+        // P1-4：create_time 晚于当前时间（时钟漂移/脏数据）时不得放大分数
+        LocalDateTime now = LocalDateTime.now();
+        List<UserBehavior> behaviors = new ArrayList<>();
+        behaviors.add(behavior(1L, 101L, 1, now));
+        behaviors.add(behavior(1L, 102L, 1, now.plusDays(30))); // 未来时间
+
+        Map<Long, Map<Long, Double>> matrix = invokeBuildRatingMatrix(behaviors);
+
+        Map<Long, Double> u1 = matrix.get(1L);
+        // 未来行为按"刚刚"处理，与当前时间行为权重一致（归一化后同为 1.0）
+        assertEquals(1.0, u1.get(101L), 1e-9);
+        assertEquals(1.0, u1.get(102L), 1e-9);
+        assertTrue(u1.get(102L) <= 1.0 + 1e-9, "负天数不得把分数放大到 >1");
+    }
+
+    @Test
+    void calculateForUser_noLongTransaction_writesViaShortTx() throws Exception {
+        // P1-2：calculateForUser 不得再带方法级 @Transactional（长事务全表扫描），
+        // "清旧 + 写新"必须收敛到 RecommendResultService.replaceForUser 短事务
+        Method m = RecommendCalculateService.class.getMethod("calculateForUser", Long.class);
+        assertNull(m.getAnnotation(org.springframework.transaction.annotation.Transactional.class),
+                "calculateForUser 不应再有方法级 @Transactional（长事务）");
+
+        ProductMapper productMapper = mock(ProductMapper.class);
+        RecommendResultService resultService = mock(RecommendResultService.class);
+        inject(service, "productMapper", productMapper);
+        inject(service, "recommendResultService", resultService);
+
+        LocalDateTime now = LocalDateTime.now();
+        List<UserBehavior> behaviors = new ArrayList<>();
+        for (long pid = 101; pid <= 106; pid++) {
+            behaviors.add(behavior(1L, pid, 1, now)); // 6 个行为 ≥ T_LOW(5) → 混合推荐
+            behaviors.add(behavior(2L, pid, 1, now));
+        }
+        // 用户 3 共同浏览 101 并带来新商品 107/108 → ItemCF 可为用户 1/2 召回候选
+        behaviors.add(behavior(3L, 101L, 1, now));
+        behaviors.add(behavior(3L, 107L, 1, now));
+        behaviors.add(behavior(3L, 108L, 1, now));
+        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+        when(productMapper.selectList(any())).thenReturn(onlineProducts(101L, 108L));
+
+        service.calculateForUser(1L);
+
+        verify(resultService).replaceForUser(eq(1L), anyList());
+        verify(resultService, never()).remove(any());
+        verify(resultService, never()).saveBatch(any());
+    }
+
+    @Test
+    void calculateForUsers_loadsBehaviorsOnce_andPersistsPerUser() {
+        // P1-2：批量增量重算只加载一次行为数据、只构建一次相似度矩阵，逐用户短事务落库
+        ProductMapper productMapper = mock(ProductMapper.class);
+        RecommendResultService resultService = mock(RecommendResultService.class);
+        inject(service, "productMapper", productMapper);
+        inject(service, "recommendResultService", resultService);
+
+        LocalDateTime now = LocalDateTime.now();
+        List<UserBehavior> behaviors = new ArrayList<>();
+        for (long pid = 101; pid <= 106; pid++) {
+            behaviors.add(behavior(1L, pid, 1, now));
+            behaviors.add(behavior(2L, pid, 1, now));
+        }
+        behaviors.add(behavior(3L, 101L, 1, now));
+        behaviors.add(behavior(3L, 107L, 1, now));
+        behaviors.add(behavior(3L, 108L, 1, now));
+        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+        when(productMapper.selectList(any())).thenReturn(onlineProducts(101L, 108L));
+
+        service.calculateForUsers(new java.util.LinkedHashSet<>(List.of(1L, 2L)));
+
+        // 单次加载行为（不再 N 次全表扫描）
+        verify(userBehaviorMapper, times(1)).selectList(any());
+        // 逐用户短事务落库
+        verify(resultService).replaceForUser(eq(1L), anyList());
+        verify(resultService).replaceForUser(eq(2L), anyList());
+        // 每个用户的 sort_order 从 1 连续递增
+        org.mockito.ArgumentCaptor<List<RecommendResult>> captor =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(resultService, times(2)).replaceForUser(anyLong(), captor.capture());
+        for (List<RecommendResult> results : captor.getAllValues()) {
+            assertFalse(results.isEmpty());
+            for (int i = 0; i < results.size(); i++) {
+                assertEquals(i + 1, results.get(i).getSortOrder());
+            }
+        }
+    }
+
+    @Test
+    void computeSimilarProductsBatch_singleLoad_excludesSelfAndRespectsTopN() {
+        // P1-3：批量相似计算只加载一次行为矩阵，排除种子商品自身并遵守 topN
+        List<UserBehavior> behaviors = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
+        behaviors.add(behavior(1L, 101L, 1, now));
+        behaviors.add(behavior(1L, 102L, 1, now));
+        behaviors.add(behavior(2L, 101L, 1, now));
+        behaviors.add(behavior(2L, 102L, 1, now));
+        behaviors.add(behavior(2L, 103L, 1, now));
+        behaviors.add(behavior(3L, 101L, 1, now));
+        behaviors.add(behavior(3L, 104L, 1, now));
+        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+
+        Map<Long, Map<Long, Double>> result =
+                service.computeSimilarProductsBatch(new java.util.LinkedHashSet<>(List.of(101L, 102L)), 2);
+
+        verify(userBehaviorMapper, times(1)).selectList(any());
+        assertEquals(2, result.size());
+        for (Map.Entry<Long, Map<Long, Double>> e : result.entrySet()) {
+            assertFalse(e.getValue().containsKey(e.getKey()), "相似结果不得包含种子商品自身");
+            assertTrue(e.getValue().size() <= 2, "必须遵守 topN");
+            for (Double v : e.getValue().values()) {
+                assertTrue(v <= 1.0 + 1e-9, "余弦相似度不应超过 1");
+            }
+        }
+        assertFalse(result.get(101L).isEmpty());
+    }
+
+    @Test
+    void computeSimilarProductsBatch_emptySeeds_returnsEmpty() {
+        assertTrue(service.computeSimilarProductsBatch(java.util.Collections.emptySet(), 5).isEmpty());
+        verify(userBehaviorMapper, never()).selectList(any());
+    }
+
     // ==================== helpers ====================
+
+    private static Product onlineProduct(Long id, Long categoryId) {
+        Product p = new Product();
+        p.setId(id);
+        p.setCategoryId(categoryId);
+        p.setStatus(1);
+        p.setIsDeleted(0);
+        return p;
+    }
+
+    private static List<Product> onlineProducts(long from, long to) {
+        List<Product> list = new ArrayList<>();
+        for (long id = from; id <= to; id++) {
+            list.add(onlineProduct(id, 10L));
+        }
+        return list;
+    }
 
     private static UserBehavior behavior(Long userId, Long productId, int type, LocalDateTime time) {
         UserBehavior b = new UserBehavior();

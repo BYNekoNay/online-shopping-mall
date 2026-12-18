@@ -134,14 +134,15 @@ public class RecommendRefreshTask {
                 log.info("[推荐-增量任务] 无活跃用户，跳过");
                 return;
             }
+            // 审计修复（P1-2）：单次加载行为 + 一次构建全局相似度矩阵，逐用户短事务落库
+            // （原实现逐用户调用 calculateForUser，N 个用户要重复 N 次全表扫描并重建矩阵，O(N²)）
+            recommendCalculateService.calculateForUsers(userIds);
+            // 重算后清理用户推荐缓存（统一走 RecommendService，避免重复实现）
             for (Long uid : userIds) {
                 try {
-                    recommendCalculateService.calculateForUser(uid);
-                    // 重算后清理该用户推荐缓存（统一走 RecommendService，避免重复实现）
                     recommendService.evictUserRecommendCache(uid);
                 } catch (Exception e) {
-                    // R-7 预案：单用户失败不阻断批量，全量任务次日兜底
-                    log.warn("[推荐-增量任务] 用户={} 增量计算失败（全量任务兜底）", uid, e);
+                    log.warn("[推荐-增量任务] 用户={} 缓存清理失败（24h 自动过期兜底）", uid, e);
                 }
             }
             log.info("[推荐-增量任务] 增量重算完成，共 {} 个活跃用户", userIds.size());

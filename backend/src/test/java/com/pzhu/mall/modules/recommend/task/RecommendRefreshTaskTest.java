@@ -26,6 +26,19 @@ class RecommendRefreshTaskTest {
     private org.redisson.api.RLock lock;
     private RecommendRefreshTask task;
 
+    @org.junit.jupiter.api.BeforeAll
+    static void initTableInfo() {
+        // collectActiveUserIds 使用 LambdaQueryWrapper(UserBehavior::getId...)，需要 TableInfo 缓存；
+        // 单独运行本类时没有其他测试类预先初始化，会导致查询构造抛异常（表现为任务提前返回）
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfos().stream()
+                .noneMatch(t -> t.getEntityType() == com.pzhu.mall.modules.behavior.entity.UserBehavior.class)) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                    com.pzhu.mall.modules.behavior.entity.UserBehavior.class);
+        }
+    }
+
     @BeforeEach
     void setUp() throws InterruptedException {
         recommendCalculateService = mock(RecommendCalculateService.class);
@@ -118,14 +131,20 @@ class RecommendRefreshTaskTest {
 
     @Test
     void refreshIncremental_activeUsers_recalculated() {
-        // RI-01：24h 内活跃用户 → 逐个增量重算（去重）
+        // RI-01：24h 内活跃用户 → 一次性批量重算（去重），不再逐用户调用 calculateForUser
         when(userBehaviorMapper.selectList(any()))
                 .thenReturn(List.of(behavior(1L), behavior(1L), behavior(2L)));
 
         task.refreshIncremental();
 
-        verify(recommendCalculateService).calculateForUser(1L);
-        verify(recommendCalculateService).calculateForUser(2L);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<Set<Long>> captor = org.mockito.ArgumentCaptor.forClass(Set.class);
+        verify(recommendCalculateService).calculateForUsers(captor.capture());
+        assertEquals(Set.of(1L, 2L), captor.getValue());
+        // 审计修复（P1-2）：不再逐用户重复全表扫描
+        verify(recommendCalculateService, never()).calculateForUser(anyLong());
+        verify(recommendService).evictUserRecommendCache(1L);
+        verify(recommendService).evictUserRecommendCache(2L);
     }
 
     @Test
@@ -135,18 +154,31 @@ class RecommendRefreshTaskTest {
 
         task.refreshIncremental();
 
+        verify(recommendCalculateService, never()).calculateForUsers(anySet());
         verify(recommendCalculateService, never()).calculateForUser(anyLong());
     }
 
     @Test
-    void refreshIncremental_userError_continuesBatch() {
-        // RI-03：单用户失败不阻断批量（R-7 全量兜底）
+    void refreshIncremental_batchError_swallowed() {
+        // RI-03：批量重算整体异常 → 吞掉不抛（定时任务不中断，全量任务次日兜底）
         when(userBehaviorMapper.selectList(any()))
                 .thenReturn(List.of(behavior(1L), behavior(2L)));
-        doThrow(new RuntimeException("calc boom")).when(recommendCalculateService).calculateForUser(1L);
+        doThrow(new RuntimeException("calc boom")).when(recommendCalculateService).calculateForUsers(anySet());
 
-        task.refreshIncremental();
+        assertDoesNotThrow(() -> task.refreshIncremental());
 
-        verify(recommendCalculateService).calculateForUser(2L); // 后续用户仍计算
+        verify(recommendService, never()).evictUserRecommendCache(anyLong());
+    }
+
+    @Test
+    void refreshIncremental_evictError_continuesOtherUsers() {
+        // RI-04：单个用户缓存清理失败不阻断其他用户
+        when(userBehaviorMapper.selectList(any()))
+                .thenReturn(List.of(behavior(1L), behavior(2L)));
+        doThrow(new RuntimeException("evict boom")).when(recommendService).evictUserRecommendCache(1L);
+
+        assertDoesNotThrow(() -> task.refreshIncremental());
+
+        verify(recommendService).evictUserRecommendCache(2L);
     }
 }

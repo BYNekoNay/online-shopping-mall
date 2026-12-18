@@ -172,18 +172,74 @@ public class CartService {
             throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
         }
 
-        // M-05 修复：原子 upsert，替代"先查后写"的 check-then-act，防止并发加购产生重复行。
-        // 先尝试对已有行原子累加；无匹配行则 INSERT；若并发下唯一键冲突，回退为再次累加。
-        int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), cart.getQuantity());
-        if (updated == 0) {
-            cart.setSelected(1);
-            cart.setCreateTime(LocalDateTime.now());
-            try {
-                cartMapper.insert(cart);
-            } catch (DuplicateKeyException e) {
-                incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), cart.getQuantity());
+        // 审计修复（P1-7）：多规格商品必须先选择规格。
+        // 原实现允许 skuId=null 直接按商品库存加购，多规格商品会绕过 SKU 库存与价格，
+        // 下单时按 SKU 扣减失败或价格被篡改。
+        if (cart.getSkuId() == null) {
+            Long skuCount = skuMapper.selectCount(new LambdaQueryWrapper<Sku>()
+                    .eq(Sku::getProductId, cart.getProductId())
+                    .eq(Sku::getIsDeleted, 0));
+            if (skuCount != null && skuCount > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "请先选择商品规格");
             }
         }
+
+        // 审计修复（P1-7）：合并已有行前显式校验累加后的数量。
+        // 原实现直接 incrementQuantity()，超限（>99 或 >库存）时 UPDATE 影响 0 行，
+        // 会跌入 insert 分支：SKU 商品撞唯一键后被 catch 静默吞掉（加购"成功"但数量没变），
+        // 非 SKU 商品则可能插入出重复行。
+        List<Cart> existingRows = cartMapper.selectList(existingRowQuery(userId, cart.getProductId(), cart.getSkuId()));
+        if (existingRows != null && !existingRows.isEmpty()) {
+            if (existingRows.size() > 1) {
+                log.warn("[购物车] 用户={} 商品={} SKU={} 存在 {} 条重复行，按第一条合并",
+                        userId, cart.getProductId(), cart.getSkuId(), existingRows.size());
+            }
+            Cart exist = existingRows.get(0);
+            int existingQty = exist.getQuantity() != null ? exist.getQuantity() : 0;
+            int addedQty = cart.getQuantity();
+            if (existingQty + addedQty > MAX_CART_QUANTITY) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY + "（已有 " + existingQty + " 件）");
+            }
+            if (existingQty + addedQty > stock) {
+                throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
+            }
+            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), addedQty);
+            if (updated == 0) {
+                // 并发累加后超限：显式报错，不再跌入 insert 产生重复行
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY);
+            }
+            return;
+        }
+
+        // 无已有行：新增（并发下唯一键冲突则回退为原子累加）
+        cart.setSelected(1);
+        cart.setCreateTime(LocalDateTime.now());
+        try {
+            cartMapper.insert(cart);
+        } catch (DuplicateKeyException e) {
+            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), cart.getQuantity());
+            if (updated == 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY);
+            }
+        }
+    }
+
+    /**
+     * 构造"用户 + 商品 + SKU"的已有行查询条件（skuId 为空时用 IS NULL 匹配）。
+     */
+    private LambdaQueryWrapper<Cart> existingRowQuery(Long userId, Long productId, Long skuId) {
+        LambdaQueryWrapper<Cart> qw = new LambdaQueryWrapper<Cart>()
+                .eq(Cart::getUserId, userId)
+                .eq(Cart::getProductId, productId);
+        if (skuId == null) {
+            qw.isNull(Cart::getSkuId);
+        } else {
+            qw.eq(Cart::getSkuId, skuId);
+        }
+        return qw;
     }
 
     /**
@@ -227,22 +283,24 @@ public class CartService {
             if (data.getQuantity() > MAX_CART_QUANTITY) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "单件商品数量不能超过 " + MAX_CART_QUANTITY);
             }
+            // 审计修复（P1-6）：商品不存在/已软删/已下架一律禁止修改（原实现 product==null 时跳过校验）
+            Product product = productMapper.selectById(exist.getProductId());
+            if (product == null || Integer.valueOf(1).equals(product.getIsDeleted())) {
+                throw new BusinessException(ErrorCode.PRODUCT_NOT_FOUND);
+            }
+            if (product.getStatus() == null || ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
+                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+            }
             // 库存校验：SKU 商品查 sku，无 SKU 商品查 product
             int stock;
             if (exist.getSkuId() != null) {
                 Sku sku = skuMapper.selectById(exist.getSkuId());
                 stock = sku != null && sku.getStock() != null ? sku.getStock() : 0;
             } else {
-                Product product = productMapper.selectById(exist.getProductId());
-                stock = product != null && product.getStock() != null ? product.getStock() : 0;
+                stock = product.getStock() != null ? product.getStock() : 0;
             }
             if (data.getQuantity() > stock) {
                 throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
-            }
-            // 商品 ONLINE 校验（下架商品不允许改数量继续加购）
-            Product product = productMapper.selectById(exist.getProductId());
-            if (product != null && ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
-                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
             }
         }
         // M-03 修复：仅允许更新 quantity/selected，禁止覆写 userId/productId/skuId（Mass Assignment）。

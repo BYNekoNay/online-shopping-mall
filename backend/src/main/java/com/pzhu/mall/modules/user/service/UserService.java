@@ -137,6 +137,12 @@ public class UserService {
      */
     @Transactional
     public void updateProfile(Long userId, String nickname, String avatar, String phone, String email) {
+        // 审计修复（P1-10）：四个字段全为 null 时直接早退。
+        // 原实现会生成 "UPDATE user SET WHERE id = ? AND is_deleted = 0" 的空 SET 语句，
+        // MySQL 直接报语法错误 → 500。
+        if (nickname == null && avatar == null && phone == null && email == null) {
+            return;
+        }
         if (phone != null && !phone.isBlank()) {
             LambdaQueryWrapper<User> pw = new LambdaQueryWrapper<>();
             pw.eq(User::getPhone, phone).eq(User::getIsDeleted, 0).ne(User::getId, userId);

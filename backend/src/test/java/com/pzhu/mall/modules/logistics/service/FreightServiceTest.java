@@ -220,6 +220,64 @@ class FreightServiceTest {
         assertNotNull(service.getById(1L));
     }
 
+    // ==================== 第 3 批 P1-12：save 兜底 ====================
+
+    @Test
+    void save_blankRegionRuleJson_defaultsToEmptyArray() {
+        // P1-12：region_rule_json 为 JSON NOT NULL，前端不传/传空串时必须兜底为合法空数组
+        FreightTemplate t = new FreightTemplate();
+        t.setShopId(1L);
+        t.setName("默认模板");
+        t.setDefaultFee(new BigDecimal("10"));
+        t.setRegionRuleJson("   ");
+
+        service.save(t);
+
+        assertEquals("[]", t.getRegionRuleJson());
+        verify(freightTemplateMapper).insert(t);
+    }
+
+    @Test
+    void save_nullRegionRuleJson_defaultsToEmptyArray() {
+        FreightTemplate t = new FreightTemplate();
+        t.setShopId(1L);
+        t.setName("默认模板");
+        t.setDefaultFee(new BigDecimal("10"));
+        t.setRegionRuleJson(null);
+
+        service.save(t);
+
+        assertEquals("[]", t.getRegionRuleJson());
+    }
+
+    @Test
+    void save_validRegionRuleJson_kept() {
+        FreightTemplate t = new FreightTemplate();
+        t.setShopId(1L);
+        t.setName("默认模板");
+        t.setDefaultFee(new BigDecimal("10"));
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8}]");
+
+        service.save(t);
+
+        assertEquals("[{\"region\":\"华南\",\"fee\":8}]", t.getRegionRuleJson());
+        verify(freightTemplateMapper).insert(t);
+    }
+
+    @Test
+    void save_existingId_updatesInsteadOfInsert() {
+        FreightTemplate t = new FreightTemplate();
+        t.setId(9L);
+        t.setShopId(1L);
+        t.setName("已存在模板");
+        t.setDefaultFee(new BigDecimal("10"));
+
+        service.save(t);
+
+        verify(freightTemplateMapper).updateById(t);
+        verify(freightTemplateMapper, never()).insert(any());
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

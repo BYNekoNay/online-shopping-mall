@@ -157,6 +157,92 @@ class AddressServiceTest {
         verify(addressMapper).updateById(data);
     }
 
+    // ==================== 第 3 批 P1-11：默认地址不变式 ====================
+
+    @Test
+    void update_defaultToNonDefault_promotesAnother() {
+        // P1-11：原地址是默认且请求改为非默认 → 顺延最近创建的其他地址为默认
+        Address exist = new Address();
+        exist.setId(1L);
+        exist.setUserId(100L);
+        exist.setIsDefault(1);
+        when(addressMapper.selectById(1L)).thenReturn(exist);
+
+        Address other = new Address();
+        other.setId(2L);
+        other.setUserId(100L);
+        other.setIsDefault(0);
+        when(addressMapper.selectList(any())).thenReturn(Collections.singletonList(other));
+
+        Address data = new Address();
+        data.setIsDefault(0);
+        data.setDetail("新地址");
+
+        service.update(100L, 1L, data);
+
+        assertEquals(Integer.valueOf(1), other.getIsDefault(), "其他地址应顺延为默认");
+        verify(addressMapper).updateById(other);
+        verify(addressMapper).updateById(data);
+    }
+
+    @Test
+    void update_defaultToNonDefault_onlyOne_keepsDefault() {
+        // P1-11：仅此一条地址时取消默认 → 保持默认（避免用户落入"无默认地址"状态）
+        Address exist = new Address();
+        exist.setId(1L);
+        exist.setUserId(100L);
+        exist.setIsDefault(1);
+        when(addressMapper.selectById(1L)).thenReturn(exist);
+        when(addressMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        Address data = new Address();
+        data.setIsDefault(0);
+
+        service.update(100L, 1L, data);
+
+        assertEquals(Integer.valueOf(1), data.getIsDefault(), "仅此一条地址时必须保持默认");
+        verify(addressMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void add_setsIsDeletedZero() {
+        // P1-11：补回逻辑删除字段后，新增地址显式置 is_deleted=0
+        Address a = new Address();
+        a.setIsDefault(0);
+        when(addressMapper.selectCount(any())).thenReturn(0L);
+        when(addressMapper.insert(any())).thenReturn(1);
+
+        service.add(100L, a);
+
+        assertEquals(Integer.valueOf(0), a.getIsDeleted());
+    }
+
+    @Test
+    void add_dtoOnlyCopiesWhitelistedFields() {
+        // P1-11：DTO 入口只开放业务字段，id/userId/isDeleted 一律由服务端赋值
+        var dto = new com.pzhu.mall.modules.user.dto.AddressDTO();
+        dto.setReceiver("张三");
+        dto.setPhone("13800000000");
+        dto.setProvince("四川省");
+        dto.setCity("成都市");
+        dto.setDistrict("双流区");
+        dto.setDetail("某某路 1 号");
+        dto.setIsDefault(0);
+        when(addressMapper.selectCount(any())).thenReturn(0L);
+        when(addressMapper.insert(any())).thenReturn(1);
+
+        service.add(100L, dto);
+
+        org.mockito.ArgumentCaptor<Address> captor = org.mockito.ArgumentCaptor.forClass(Address.class);
+        verify(addressMapper).insert(captor.capture());
+        Address saved = captor.getValue();
+        assertEquals("张三", saved.getReceiver());
+        assertEquals("双流区", saved.getDistrict());
+        assertEquals(100L, saved.getUserId());
+        assertNull(saved.getId());
+        assertEquals(Integer.valueOf(0), saved.getIsDeleted());
+    }
+
     // ==================== delete ====================
 
     @Test
