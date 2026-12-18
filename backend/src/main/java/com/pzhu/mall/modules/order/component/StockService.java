@@ -76,6 +76,17 @@ public class StockService {
         Long.class
     );
 
+    /**
+     * 审计修复（P0-2）：归还库存的 Lua 脚本——仅在 key 已存在时 INCRBY。
+     * <p>原实现直接 {@code INCRBY}：当 key 不存在（预扣 key 未懒加载 / 已被
+     * {@code evictStockRedisKey} 失效 / Redis 重启）时，key 会被初始化为 qty，
+     * 等于把可售库存永久锁死为 qty（DB 实际库存远大于此），后续扣减全部报"库存不足"。</p>
+     */
+    private static final DefaultRedisScript<Long> RESTORE_IF_EXISTS_SCRIPT = new DefaultRedisScript<>(
+        "if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('INCRBY', KEYS[1], ARGV[1]) else return 0 end",
+        Long.class
+    );
+
     private String stockKey(Long skuId) {
         return RedisKeyPrefix.STOCK + ":" + skuId;
     }
@@ -185,14 +196,16 @@ public class StockService {
     }
 
     /**
-     * 通用归还：分布式锁 + INCR（SKU 与商品维度共用）。
+     * 通用归还：分布式锁 + Lua（仅在 key 已存在时 INCRBY，SKU 与商品维度共用）。
      */
     private void rollbackWithLock(String stockKey, String lockKey, int quantity) {
         if (quantity <= 0) return;
         RLock lock = redissonClient.getLock(lockKey);
         lock.lock();
         try {
-            stringRedisTemplate.opsForValue().increment(stockKey, quantity);
+            // 审计修复（P0-2）：key 不存在时不初始化，避免可售库存被永久锁死为 qty
+            stringRedisTemplate.execute(RESTORE_IF_EXISTS_SCRIPT,
+                    Collections.singletonList(stockKey), String.valueOf(quantity));
         } finally {
             if (lock.isHeldByCurrentThread()) {
                 lock.unlock();

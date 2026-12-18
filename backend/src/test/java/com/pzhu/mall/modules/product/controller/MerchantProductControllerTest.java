@@ -2,6 +2,8 @@ package com.pzhu.mall.modules.product.controller;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.pzhu.mall.common.enums.ErrorCode;
+import com.pzhu.mall.common.exception.BusinessException;
 import com.pzhu.mall.common.result.Result;
 import com.pzhu.mall.modules.product.entity.Product;
 import com.pzhu.mall.modules.product.service.ProductService;
@@ -118,6 +120,89 @@ class MerchantProductControllerTest {
 
         assertNotNull(result.getData());
         verify(productService).listPage(any());
+    }
+
+    // ==================== 审计修复（P0-8）：images JSON 校验 ====================
+
+    @Test
+    void create_blankImages_normalizedToNull() {
+        // 空白串归一为 null（MySQL JSON 列不接受空串，原实现必报 500）
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        dto.setImages("   ");
+
+        Product created = new Product();
+        created.setId(3L);
+        when(productService.createWithSkus(any(), any())).thenReturn(created);
+        when(productService.toVO(any())).thenReturn(new ProductVO());
+
+        controller.create(dto);
+
+        verify(productService).createWithSkus(argThat(p -> p.getImages() == null), any());
+    }
+
+    @Test
+    void create_validJsonArrayImages_kept() {
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        dto.setImages("[\"a.jpg\",\"b.jpg\"]");
+
+        Product created = new Product();
+        created.setId(4L);
+        when(productService.createWithSkus(any(), any())).thenReturn(created);
+        when(productService.toVO(any())).thenReturn(new ProductVO());
+
+        controller.create(dto);
+
+        verify(productService).createWithSkus(
+                argThat(p -> "[\"a.jpg\",\"b.jpg\"]".equals(p.getImages())), any());
+    }
+
+    @Test
+    void create_commaSeparatedImages_throwsParamError() {
+        // 逗号分隔 URL 不是合法 JSON 数组 → 可读业务异常（不再写库报 500）
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        dto.setImages("a.jpg,b.jpg");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.create(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(productService, never()).createWithSkus(any(), any());
+    }
+
+    @Test
+    void create_jsonObjectImages_throwsParamError() {
+        // 合法 JSON 但不是数组 → 同样拒绝
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        dto.setImages("{\"url\":\"a.jpg\"}");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.create(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(productService, never()).createWithSkus(any(), any());
+    }
+
+    @Test
+    void update_invalidImages_throwsParamError() {
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        Product existing = new Product();
+        existing.setId(9L);
+        existing.setShopId(1L);
+        existing.setStatus(1);
+        when(productMapper.selectById(9L)).thenReturn(existing);
+
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        dto.setImages("a.jpg,b.jpg");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.update(9L, dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(productMapper, never()).updateById(any());
+    }
+
+    private static MerchantProductController.CreateProductDTO baseDto() {
+        MerchantProductController.CreateProductDTO dto = new MerchantProductController.CreateProductDTO();
+        dto.setCategoryId(1L);
+        dto.setName("测试商品");
+        dto.setPrice(new BigDecimal("99"));
+        dto.setStock(10);
+        return dto;
     }
 
     private static void inject(Object target, String fieldName, Object value) {

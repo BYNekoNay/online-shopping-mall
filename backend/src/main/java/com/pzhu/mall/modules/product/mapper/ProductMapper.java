@@ -27,4 +27,13 @@ public interface ProductMapper extends BaseMapper<Product> {
      * 与 deductStock 的区别：不做 stock >= ? 条件判断（sku 已原子扣减，product.stock 为汇总冗余）。
      */
     int deductStockUnchecked(@Param("productId") Long productId, @Param("quantity") int quantity);
+
+    /**
+     * 审计修复（P0-3）：原子累加商品销量（支付成功后对非赠品行调用）。
+     * <p>原实现全链路从未累加 {@code product.sales}，销量恒为 0，
+     * 导致"按销量排序"与热销推荐失真。SQL 原子自增，避免读-改-写并发丢失。</p>
+     *
+     * @return 受影响行数
+     */
+    int incrementSales(@Param("productId") Long productId, @Param("quantity") int quantity);
 }

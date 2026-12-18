@@ -117,6 +117,11 @@ public class AdminUserController {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "角色仅支持 1=消费者/2=商家/3=管理员");
         }
         Long operatorId = LoginUserContext.getCurrentUserId();
+        // 审计修复（P0-9）：禁止修改其他管理员的角色。
+        // 原实现只防"自降级"，管理员 A 可把管理员 B 降级为消费者，从而绕过 H-03"禁止禁用其他管理员账号"的保护。
+        if (Integer.valueOf(3).equals(user.getRole()) && !id.equals(operatorId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "不能修改其他管理员的角色");
+        }
         // 防自降级：管理员不能把自己的角色从 3 改走（保持管理员账户稳定性）
         if (id.equals(operatorId) && role != 3) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "不能修改自己的管理员角色");

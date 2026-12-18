@@ -85,7 +85,13 @@ public class CouponService {
         uc.setCouponId(couponId);
         uc.setStatus(0);
         uc.setCreateTime(LocalDateTime.now());
-        userCouponMapper.insert(uc);
+        try {
+            userCouponMapper.insert(uc);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 审计修复（P0-10）：上方"先查后插"是 TOCTOU，并发请求可同时通过校验超领。
+            // 唯一索引 uk_user_coupon(user_id, coupon_id) 兜底；抛出业务异常使事务回滚 received_count。
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "每人限领 1 张，请勿重复领取");
+        }
         log.info("[优惠券] 用户={} 领取优惠券={} 成功 userCouponId={}", userId, couponId, uc.getId());
         return uc.getId();
     }

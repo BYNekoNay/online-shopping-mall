@@ -330,6 +330,25 @@ class CouponServiceTest {
         verify(couponMapper, never()).update(any(), any());
     }
 
+    @Test
+    void receive_concurrentDuplicateKey_throws() {
+        // 审计修复（P0-10）：TOCTOU 并发超领——两个请求同时通过"已领校验"，
+        // 由唯一索引 uk_user_coupon(user_id, coupon_id) 兜底，捕获 DuplicateKeyException 转业务异常，
+        // 事务随之回滚 received_count
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setStock(10);
+        c.setReceivedCount(0);
+        when(couponMapper.selectById(1L)).thenReturn(c);
+        when(userCouponMapper.selectCount(any())).thenReturn(0L);
+        when(couponMapper.update(isNull(), any())).thenReturn(1);
+        when(userCouponMapper.insert(any(UserCoupon.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_user_coupon"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.receive(100L, 1L));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("限领"));
+    }
+
     // ==================== helpers ====================
 
     private static Coupon coupon(String rule) {

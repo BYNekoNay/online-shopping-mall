@@ -15,12 +15,20 @@ import java.util.Map;
 public interface OrderMapper extends BaseMapper<Order> {
 
     /**
-     * 查询指定时间之前未支付的订单列表（供定时取消任务使用）。
-     * 利用 idx_status_create_time 复合索引避免全表扫描。
-     * <p>H-9 修复：阈值由调用方计算一次后直接传入；原实现 Java 侧 minusMinutes
-     * 与 SQL 侧 DATE_SUB 各减一次，导致实际超时时间被双重减半。</p>
+     * 游标分页查询超时未支付订单（供定时取消任务使用）。
+     *
+     * <p>审计修复（P0-1）：原实现 {@code selectTimeoutUnpaidOrders} 固定 {@code LIMIT 100} 且无游标，
+     * 任务循环用同一条 SQL 反复拉取"前 100 条"——当整批订单因 Redis 取消锁被跳过（其他实例处理中）
+     * 或取消异常时，批次不推进且查询结果不变，形成死循环。改为 {@code id > lastId ORDER BY id ASC}
+     * 主键游标分页，调用方每批推进 lastId，保证不漏行、不重复、无死循环。</p>
+     *
+     * @param threshold 超时阈值（create_time &lt;= threshold，由调用方计算一次）
+     * @param lastId    上一批最大主键（首批传 0）
+     * @param limit     每批条数
      */
-    List<Order> selectTimeoutUnpaidOrders(@Param("threshold") LocalDateTime threshold);
+    List<Order> selectTimeoutUnpaidOrdersAfterId(@Param("threshold") LocalDateTime threshold,
+                                                 @Param("lastId") Long lastId,
+                                                 @Param("limit") int limit);
 
     /**
      * 统计平台累计实付金额（GMV）。

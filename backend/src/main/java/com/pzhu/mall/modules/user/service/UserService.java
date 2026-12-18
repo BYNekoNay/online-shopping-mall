@@ -64,7 +64,8 @@ public class UserService {
         User user = new User();
         user.setUsername(username);
         user.setPassword(ENCODER.encode(rawPassword));
-        user.setNickname(nickname != null ? nickname : username);
+        // 审计修复（P0-16）：昵称可选——null/空白时回退为用户名（原实现仅 null 回退，空串会入库）
+        user.setNickname(nickname != null && !nickname.isBlank() ? nickname.trim() : username);
         user.setPhone(phone);
         user.setEmail(email);
         user.setRole(1); // 消费者

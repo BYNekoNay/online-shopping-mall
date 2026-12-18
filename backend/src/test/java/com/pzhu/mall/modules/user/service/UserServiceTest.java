@@ -106,6 +106,32 @@ class UserServiceTest {
     }
 
     @Test
+    void register_nullNickname_fallsBackToUsername() {
+        // 审计修复（P0-16）：注册页提示"昵称（可选）"，null 时回退为用户名
+        when(userMapper.selectCount(any())).thenReturn(0L);
+        when(userMapper.insert(any())).thenReturn(1);
+
+        service.register("user1", "12345678", null, null, null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.pzhu.mall.modules.user.entity.User.class);
+        verify(userMapper).insert(captor.capture());
+        assertEquals("user1", captor.getValue().getNickname());
+    }
+
+    @Test
+    void register_blankNickname_fallsBackToUsername() {
+        // 空白昵称同样回退为用户名（原实现只判 null，空串会直接入库）
+        when(userMapper.selectCount(any())).thenReturn(0L);
+        when(userMapper.insert(any())).thenReturn(1);
+
+        service.register("user1", "12345678", "   ", null, null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.pzhu.mall.modules.user.entity.User.class);
+        verify(userMapper).insert(captor.capture());
+        assertEquals("user1", captor.getValue().getNickname());
+    }
+
+    @Test
     void register_duplicateKeyException_mapsToExists() {
         // 预查与唯一索引双保险：并发插入撞唯一键 → 按异常消息归类，不抛 500
         when(userMapper.selectCount(any())).thenReturn(0L);

@@ -184,6 +184,21 @@ class AdminUserControllerTest {
     }
 
     @Test
+    void updateRole_modifyOtherAdmin_throws() {
+        // 审计修复（P0-9）：管理员 A 不能修改管理员 B 的角色，
+        // 否则可把其他管理员降级为消费者，绕过 H-03"禁止禁用其他管理员账号"
+        LoginUserContext.set(100L, 3);
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "admin2", 3, 1));
+
+        AdminUserController.RoleDTO dto = new AdminUserController.RoleDTO();
+        dto.setRole(1);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.updateRole(2L, dto));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        verify(userMapper, never()).updateById(any());
+    }
+
+    @Test
     void updateRole_userNotFound_throws() {
         LoginUserContext.set(100L, 3);
         when(userMapper.selectById(999L)).thenReturn(null);

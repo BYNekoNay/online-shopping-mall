@@ -4,8 +4,6 @@ import com.pzhu.mall.common.config.RedisKeyPrefix;
 import com.pzhu.mall.modules.order.entity.Order;
 import com.pzhu.mall.modules.order.mapper.OrderMapper;
 import com.pzhu.mall.modules.order.service.OrderService;
-import org.redisson.api.RLock;
-import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,14 +27,17 @@ public class OrderTimeoutTask {
     /** 防止重复取消的锁过期时间（秒），超过此时间锁自动释放，允许重试 */
     private static final long CANCEL_LOCK_TTL_SECONDS = 120;
 
+    /** 单批扫描条数（与 SQL LIMIT 对应） */
+    private static final int BATCH_SIZE = 100;
+
+    /** 单次任务最大批次数：最多扫描 MAX_BATCHES * BATCH_SIZE 条，剩余订单留给下一分钟任务 */
+    private static final int MAX_BATCHES = 50;
+
     @Resource
     private OrderMapper orderMapper;
 
     @Resource
     private com.pzhu.mall.modules.order.service.OrderService orderService;
-
-    @Resource
-    private RedissonClient redissonClient;
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
@@ -49,15 +50,23 @@ public class OrderTimeoutTask {
         // H-9 修复：阈值仅在此处计算一次（原实现 Java 与 SQL 各减一次 timeoutMinutes，
         // 订单在配置超时时间的一半即被取消）
         LocalDateTime threshold = LocalDateTime.now().minusMinutes(timeoutMinutes);
-        // O-13 修复：selectTimeoutUnpaidOrders 单批 LIMIT 100，循环取批直到取空，
-        // 避免订单积压 >100/分钟时延后处理（此前只处理第一批 100 条）
-        while (true) {
-            List<Order> timeoutOrders = orderMapper.selectTimeoutUnpaidOrders(threshold);
+        // 审计修复（P0-1）：主键游标分页（id > lastId ORDER BY id ASC），
+        // 原实现用同一条"前 100 条"SQL 循环取批：整批订单被 Redis 取消锁跳过（其他实例处理中）
+        // 或取消异常时批次不推进、查询结果不变 → 死循环。
+        long lastId = 0L;
+        int batches = 0;
+        while (batches < MAX_BATCHES) {
+            batches++;
+            List<Order> timeoutOrders = orderMapper.selectTimeoutUnpaidOrdersAfterId(threshold, lastId, BATCH_SIZE);
             if (timeoutOrders == null || timeoutOrders.isEmpty()) {
                 break;
             }
             for (Order order : timeoutOrders) {
                 Long orderId = order.getId();
+                if (orderId != null && orderId > lastId) {
+                    // 游标推进：无论本单被锁跳过还是取消失败，都不再重复扫描
+                    lastId = orderId;
+                }
                 // 使用 Redis SET NX 作幂等标记，避免同一订单被多个实例重复取消
                 String cancelKey = RedisKeyPrefix.ORDER + ":cancel:lock:" + orderId;
                 Boolean alreadyCancelling = stringRedisTemplate.opsForValue()
@@ -74,10 +83,14 @@ public class OrderTimeoutTask {
                 }
                 // 不主动删除 cancelKey (TTL 到期自动释放，防止任务异常中断后锁永久持有)
             }
-            // 本批不足一批说明已处理完
-            if (timeoutOrders.size() < 100) {
+            // 本批不足一批说明已扫描完
+            if (timeoutOrders.size() < BATCH_SIZE) {
                 break;
             }
+        }
+        if (batches >= MAX_BATCHES) {
+            log.warn("[订单超时] 已达最大批次数上限 {}（每批 {} 条），剩余订单由下一分钟任务继续处理",
+                    MAX_BATCHES, BATCH_SIZE);
         }
     }
 }

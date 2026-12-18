@@ -1,11 +1,19 @@
 #!/bin/bash
-# Maven wrapper for Git Bash (bypass broken mvn script on this machine)
-export JAVA_HOME="D:/java"
-MVN_HOME="D:/bianyiheji/apache-maven-3.9.4"
-MVN_CW="$(pwd)"
-exec java \
-  -Dclassworlds.conf="$MVN_HOME/bin/m2.conf" \
-  -Dmaven.home="$MVN_HOME" \
-  -Dmaven.multiModuleProjectDirectory="$MVN_CW" \
-  -cp "$MVN_HOME/boot/plexus-classworlds-2.7.0.jar" \
-  org.codehaus.plexus.classworlds.launcher.Launcher "$@"
+# =============================================================================
+# Maven 包装脚本（审计修复 P0-17）
+# 原实现硬编码个人 Windows 盘符路径（JAVA_HOME=D:/java、
+# MVN_HOME=D:/bianyiheji/apache-maven-3.9.4）且无执行权限，换机必败。
+# 现改为委托系统 PATH 中的 mvn，保证任意环境可移植。
+# =============================================================================
+set -e
+
+if command -v mvn >/dev/null 2>&1; then
+  exec mvn "$@"
+fi
+
+if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
+  echo "[mvnw] 未找到系统 mvn，请先安装 Maven 3.8+ 并加入 PATH（JAVA_HOME=$JAVA_HOME）" >&2
+else
+  echo "[mvnw] 未找到系统 mvn，请先安装 Maven 3.8+ 与 JDK17 并加入 PATH" >&2
+fi
+exit 1

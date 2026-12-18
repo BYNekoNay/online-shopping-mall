@@ -269,7 +269,9 @@ async function estimateOrder() {
     // FRONT-06/07 修复：估价结果回填分组（运费/金额以后端为准，显示金额=实付金额）
     mergeEstimateToGroups(estimateResult.value)
   } catch {
+    // 审计修复（P0-12）：原实现静默吞错，实付金额显示 ¥0.00 且无任何提示
     estimateResult.value = []
+    ElMessage.error('订单金额估算失败，请重试或重新选择收货地址')
   }
 }
 

@@ -61,6 +61,25 @@ public class RefundService {
     private static final long REFUND_IDEMPOTENT_TTL_HOURS = 72;
 
     /**
+     * 审计修复（P0-2）：Redis 库存归还仅在 key 已存在时 INCRBY。
+     * <p>原实现直接 {@code INCRBY}：key 不存在（Redis 预扣 key 未懒加载/已被失效）时会被
+     * 初始化为 qty，等于把可售库存永久锁死为 qty（DB 实际库存远大于此），后续扣减全部报"库存不足"。
+     * 改为 Lua 判 EXISTS，不存在则不动，留给下次扣减时由 DB 懒加载重建。</p>
+     */
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> STOCK_RESTORE_IF_EXISTS_SCRIPT =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('INCRBY', KEYS[1], ARGV[1]) else return 0 end",
+                    Long.class);
+
+    /**
+     * 归还 Redis 库存预扣 key（仅当 key 已存在时累加，key 不存在时不初始化）。
+     */
+    private void restoreRedisStockIfPresent(String key, int quantity) {
+        stringRedisTemplate.execute(STOCK_RESTORE_IF_EXISTS_SCRIPT,
+                java.util.Collections.singletonList(key), String.valueOf(quantity));
+    }
+
+    /**
      * 申请退款（幂等：同一订单 + 同一 orderItemId 不允许重复提交）。
      * <p>
      * 校验规则：
@@ -132,13 +151,18 @@ public class RefundService {
             if (item.getIsGift() != null && item.getIsGift() == 1) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "赠品不允许单独退款");
             }
-            // 安全修复（FRONT-11 升级）：行级退款金额必须精确等于该行实付金额（price × quantity），
-            // 审核通过时也只会恢复该行库存，杜绝"小额退一行、套走整单库存"的套利
-            if (item.getPrice() != null && item.getQuantity() != null) {
-                BigDecimal lineAmount = item.getPrice().multiply(new BigDecimal(item.getQuantity()));
-                if (dto.getAmount().compareTo(lineAmount) != 0) {
-                    throw new BusinessException(ErrorCode.PARAM_ERROR, "行级退款金额必须等于该商品实付金额");
-                }
+            // 审计修复（P0-4）：行级退款上限 = min(该行商品金额, 订单实付金额)。
+            // 原实现强制 amount == lineAmount，而全局校验又要求 amount <= payAmount，
+            // 优惠/积分抵扣订单的 lineAmount > payAmount，两者互斥 → 行级退款 100% 失败。
+            // 现改为 0 < amount <= maxAllowed，审核通过时仍只恢复该行库存。
+            BigDecimal lineAmount = (item.getPrice() != null && item.getQuantity() != null)
+                    ? item.getPrice().multiply(new BigDecimal(item.getQuantity()))
+                    : BigDecimal.ZERO;
+            BigDecimal payAmount = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
+            BigDecimal maxAllowed = lineAmount.min(payAmount);
+            if (dto.getAmount().compareTo(maxAllowed) > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "行级退款金额不能超过该商品可退上限 " + maxAllowed.toPlainString() + " 元");
             }
         }
 
@@ -260,6 +284,10 @@ public class RefundService {
             if (item.getSkuId() != null) {
                 skuMapper.restoreStock(item.getSkuId(), item.getQuantity());
                 skuRestores.add(new Object[]{item.getSkuId(), item.getQuantity()});
+                // 审计修复（P0-2）：支付时 SKU 项同步扣减了商品主表库存（deductStockUnchecked），
+                // 退款必须与支付口径一致地"双还"，否则商品主表库存永久少算
+                productMapper.restoreStock(item.getProductId(), item.getQuantity());
+                productRestores.add(new Object[]{item.getProductId(), item.getQuantity()});
             } else {
                 productMapper.restoreStock(item.getProductId(), item.getQuantity());
                 productRestores.add(new Object[]{item.getProductId(), item.getQuantity()});
@@ -273,7 +301,7 @@ public class RefundService {
                 public void afterCommit() {
                     for (Object[] r : skuRestores) {
                         try {
-                            stringRedisTemplate.opsForValue().increment(RedisKeyPrefix.STOCK + ":" + r[0], (Integer) r[1]);
+                            restoreRedisStockIfPresent(RedisKeyPrefix.STOCK + ":" + r[0], (Integer) r[1]);
                         } catch (Exception e) {
                             // DB 已归还，Redis key 下次扣减时由懒加载兜底覆盖
                             if (log.isDebugEnabled()) {
@@ -283,7 +311,7 @@ public class RefundService {
                     }
                     for (Object[] r : productRestores) {
                         try {
-                            stringRedisTemplate.opsForValue().increment(RedisKeyPrefix.STOCK + ":product:" + r[0], (Integer) r[1]);
+                            restoreRedisStockIfPresent(RedisKeyPrefix.STOCK + ":product:" + r[0], (Integer) r[1]);
                         } catch (Exception e) {
                             if (log.isDebugEnabled()) {
                                 log.debug("[退款] Redis 商品库存归还失败 productId={}（DB 已归还）", r[0], e);
@@ -293,12 +321,12 @@ public class RefundService {
                 }
             });
         } else {
-            // 无活动事务（防御分支）：直接归还
+            // 无活动事务（防御分支）：直接归还（同样仅在 key 已存在时累加，防污染库存上限）
             for (Object[] r : skuRestores) {
-                stringRedisTemplate.opsForValue().increment(RedisKeyPrefix.STOCK + ":" + r[0], (Integer) r[1]);
+                restoreRedisStockIfPresent(RedisKeyPrefix.STOCK + ":" + r[0], (Integer) r[1]);
             }
             for (Object[] r : productRestores) {
-                stringRedisTemplate.opsForValue().increment(RedisKeyPrefix.STOCK + ":product:" + r[0], (Integer) r[1]);
+                restoreRedisStockIfPresent(RedisKeyPrefix.STOCK + ":product:" + r[0], (Integer) r[1]);
             }
         }
     }

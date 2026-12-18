@@ -53,8 +53,9 @@ export function getLogisticsCompanies() {
   return request.get('/merchant/logistics-companies')
 }
 
-export function getRefunds() {
-  return request.get('/merchant/refunds')
+// 审计修复（P0-13）：原实现不接收参数、不透传分页参数，售后页只能拉全量
+export function getRefunds(params) {
+  return request.get('/merchant/refunds', { params })
 }
 
 export function auditRefund(id, data) {

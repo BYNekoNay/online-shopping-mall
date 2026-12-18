@@ -30,5 +30,13 @@
     WHERE id = #{productId}
       AND is_deleted = 0
   </update>
+  <!-- 审计修复（P0-3）：原子累加销量（支付成功后调用，非赠品行） -->
+  <update id="incrementSales">
+    UPDATE product
+    SET sales = sales + #{quantity},
+        update_time = NOW()
+    WHERE id = #{productId}
+      AND is_deleted = 0
+  </update>
 
 </mapper>

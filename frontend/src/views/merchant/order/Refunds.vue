@@ -27,6 +27,19 @@
         </el-table-column>
       </el-table>
 
+      <!-- 审计修复（P0-13）：后端返回 PageResult，原实现把分页对象当数组消费导致整页崩溃 -->
+      <div class="pagination-wrap">
+        <el-pagination
+          v-model:current-page="pageNum"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="loadRefunds"
+          @size-change="handleSizeChange"
+        />
+      </div>
+
       <!-- 审核对话框 -->
       <el-dialog v-model="auditDialogVisible" :title="auditForm.approved ? '通过退款' : '拒绝退款'" width="500px">
         <el-form :model="auditForm" label-width="100px">
@@ -55,12 +68,35 @@ const currentRefundId = ref(null)
 const auditForm = ref({ approved: true, handleRemark: '' })
 const statusMap = { 0: '待审核', 1: '已通过', 2: '已拒绝', 3: '已退款' }
 
+// 审计修复（P0-13）：分页状态（后端返回 PageResult）
+const pageNum = ref(1)
+const pageSize = ref(10)
+const total = ref(0)
+
 const hasPending = computed(() => refunds.value.some((r) => r.status === 0))
 
-onMounted(async () => {
+async function loadRefunds() {
   try {
-    refunds.value = await request.getRefunds()
+    const data = await request.getRefunds({ pageNum: pageNum.value, pageSize: pageSize.value })
+    // 兼容分页对象（PageResult）与历史数组响应
+    if (Array.isArray(data)) {
+      refunds.value = data
+      total.value = data.length
+    } else {
+      refunds.value = data?.records || []
+      total.value = Number(data?.total || 0)
+    }
   } catch {}
+}
+
+function handleSizeChange(size) {
+  pageSize.value = size
+  pageNum.value = 1
+  loadRefunds()
+}
+
+onMounted(() => {
+  loadRefunds()
 })
 
 function openAuditDialog(refund, approved) {
@@ -90,3 +126,11 @@ async function confirmAudit() {
   }
 }
 </script>
+
+<style scoped>
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+</style>

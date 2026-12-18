@@ -130,8 +130,24 @@ public class BehaviorService {
 
     /**
      * L2-01 修复：异步触发单用户推荐刷新（Redis 节流：同用户 10 分钟窗口）。
+     * <p>审计修复（P0-5）：若当前存在活跃事务（如下单流程），异步刷新延迟到事务提交后触发，
+     * 否则异步线程读不到刚写入的购买记录，推荐结果基于旧数据。</p>
      */
     private void triggerAsyncRecommendRefresh(Long userId) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            doTriggerAsyncRecommendRefresh(userId);
+                        }
+                    });
+            return;
+        }
+        doTriggerAsyncRecommendRefresh(userId);
+    }
+
+    private void doTriggerAsyncRecommendRefresh(Long userId) {
         try {
             // 节流：SET NX + TTL 10 分钟，成功才提交异步任务
             String throttleKey = RedisKeyPrefix.RECOMMEND + ":refresh:" + userId;

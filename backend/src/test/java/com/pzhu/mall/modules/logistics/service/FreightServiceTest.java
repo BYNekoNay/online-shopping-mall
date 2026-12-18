@@ -143,6 +143,66 @@ class FreightServiceTest {
         assertTrue(captor.getValue().getSqlSegment().toLowerCase().contains("order by"));
     }
 
+    // ==================== 审计修复（P0-6）：行政后缀剥离 + null 判空 ====================
+
+    @Test
+    void calculate_provinceWithCitySuffix_matchesRegionRule() {
+        // "广东省"/"北京市" 需剥离后缀后命中大区映射（原实现带后缀永不命中 → 区域运费 100% 失效）
+        FreightTemplate t = new FreightTemplate();
+        t.setId(1L);
+        t.setShopId(1L);
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8},{\"region\":\"华北\",\"fee\":6}]");
+        t.setDefaultFee(new BigDecimal("15"));
+        when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
+
+        assertEquals(new BigDecimal("8"), service.calculate(1L, "广东省", new BigDecimal("50")));
+        assertEquals(new BigDecimal("6"), service.calculate(1L, "北京市", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8"), service.calculate(1L, " 广东 ", new BigDecimal("50")));
+    }
+
+    @Test
+    void calculate_autonomousRegionSuffix_matchesRegionRule() {
+        // 自治区/特别行政区后缀（含"壮族/回族/维吾尔"前缀）必须按长后缀优先剥离
+        FreightTemplate t = new FreightTemplate();
+        t.setId(1L);
+        t.setShopId(1L);
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8},{\"region\":\"西北\",\"fee\":12},{\"region\":\"华北\",\"fee\":6}]");
+        t.setDefaultFee(new BigDecimal("15"));
+        when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
+
+        assertEquals(new BigDecimal("8"), service.calculate(1L, "广西壮族自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("12"), service.calculate(1L, "新疆维吾尔自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("12"), service.calculate(1L, "宁夏回族自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("6"), service.calculate(1L, "内蒙古自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8"), service.calculate(1L, "香港特别行政区", new BigDecimal("50")));
+    }
+
+    @Test
+    void calculate_nullProvince_usesDefaultFeeWithoutNpe() {
+        // 原实现 PROVINCE_REGION.getOrDefault(null, ...) 直接 NPE
+        FreightTemplate t = new FreightTemplate();
+        t.setId(1L);
+        t.setShopId(1L);
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8}]");
+        t.setDefaultFee(new BigDecimal("15"));
+        when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
+
+        assertDoesNotThrow(() -> service.calculate(1L, null, new BigDecimal("50")));
+        assertEquals(new BigDecimal("15"), service.calculate(1L, null, new BigDecimal("50")));
+    }
+
+    @Test
+    void calculate_blankProvince_usesDefaultFee() {
+        FreightTemplate t = new FreightTemplate();
+        t.setId(1L);
+        t.setShopId(1L);
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8}]");
+        t.setDefaultFee(new BigDecimal("15"));
+        when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
+
+        assertEquals(new BigDecimal("15"), service.calculate(1L, "   ", new BigDecimal("50")));
+    }
+
     @Test
     void listByShop_returnsTemplates() {
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.emptyList());

@@ -2,15 +2,18 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.pzhu.mall.modules.order.mapper.OrderMapper">
 
-    <select id="selectTimeoutUnpaidOrders" resultType="com.pzhu.mall.modules.order.entity.Order">
+    <!-- 审计修复（P0-1）：主键游标分页，替换原固定 LIMIT 100 的 selectTimeoutUnpaidOrders。
+         原 SQL 无游标，整批被 Redis 取消锁跳过 / 取消异常时任务循环会反复拉取同一批 → 死循环。 -->
+    <select id="selectTimeoutUnpaidOrdersAfterId" resultType="com.pzhu.mall.modules.order.entity.Order">
         SELECT * FROM orders
         WHERE status = 0
           <!-- H-9 修复：threshold 已由调用方按 timeout-minutes 计算完成，
                此处不再 DATE_SUB，避免与 Java 侧重复相减导致超时时间减半 -->
           AND create_time &lt;= #{threshold}
           AND is_deleted = 0
-        ORDER BY create_time ASC
-        LIMIT 100
+          AND id &gt; #{lastId}
+        ORDER BY id ASC
+        LIMIT #{limit}
     </select>
 
     <select id="selectAllTotalPayAmount" resultType="java.math.BigDecimal">

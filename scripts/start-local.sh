@@ -45,11 +45,24 @@ fi
 JAR_FILE="$ROOT_DIR/backend/target/mall-1.0.0.jar"
 if [[ ! -f "$JAR_FILE" ]]; then
   echo "[start-local] 打包后端..."
-  (cd "$ROOT_DIR/backend" && ./mvnw package -q -DskipTests)
+  # 审计修复（P0-17）：优先使用系统 mvn，找不到再回退到仓库内的 mvnw（其内部同样委托系统 mvn）
+  if command -v mvn >/dev/null 2>&1; then
+    (cd "$ROOT_DIR/backend" && mvn package -q -DskipTests)
+  else
+    (cd "$ROOT_DIR/backend" && ./mvnw package -q -DskipTests)
+  fi
 fi
 
 # 2. 启动后端（dev profile，固定端口）
-JAVA_BIN="$(command -v java || echo /d/java/bin/java)"
+# 审计修复（P0-17）：去除硬编码 /d/java/bin/java，优先系统 java，其次 JAVA_HOME
+if command -v java >/dev/null 2>&1; then
+  JAVA_BIN="$(command -v java)"
+elif [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
+  JAVA_BIN="$JAVA_HOME/bin/java"
+else
+  echo "[start-local] 未找到 java，请安装 JDK17 并加入 PATH（或设置 JAVA_HOME）" >&2
+  exit 1
+fi
 echo "[start-local] 启动后端 :$BACKEND_PORT ..."
 DB_PASSWORD="$DB_PASSWORD" "$JAVA_BIN" -jar "$JAR_FILE" \
   --spring.profiles.active=dev --server.port="$BACKEND_PORT" \

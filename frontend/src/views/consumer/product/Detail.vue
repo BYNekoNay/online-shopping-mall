@@ -72,7 +72,7 @@
                 {{ canAddToCartText }}
               </el-button>
               <!-- FRONT-10 修复：收藏/取消收藏入口（此前收藏功能无任何 UI 入口，功能不可达） -->
-              <el-button v-if="isLogin" size="large" :type="isFavorited ? 'warning' : 'default'" plain @click="toggleFavorite">
+              <el-button v-if="isConsumer" size="large" :type="isFavorited ? 'warning' : 'default'" plain @click="toggleFavorite">
                 {{ isFavorited ? '已收藏 ♥' : '收藏' }}
               </el-button>
             </div>
@@ -142,8 +142,9 @@ const product = ref({})
 const selectedSkuId = ref(null)
 const reviews = ref([])
 const rating = ref(null)
-// FRONT-10 修复：收藏状态（登录用户进入详情时从收藏列表判断）
-const isLogin = computed(() => !!userStore.token)
+// 审计修复（P0-14）：收藏接口为消费者接口，商家/管理员打开商品详情页调用它会被路由守卫踢到 /403。
+// 仅消费者（role === 1）才加载收藏状态并展示收藏按钮。
+const isConsumer = computed(() => !!userStore.token && Number(userStore.role) === 1)
 const isFavorited = ref(false)
 
 // C-3：商品详情经 DOMPurify 白名单过滤后再 v-html 渲染（防 XSS）
@@ -274,7 +275,8 @@ async function addToCart() {
 
 // FRONT-10 修复：加载收藏状态（登录用户从收藏列表判断当前商品是否已收藏）
 async function loadFavoriteState() {
-  if (!isLogin.value || !productId.value) return
+  // 审计修复（P0-14）：仅消费者调用（商家/管理员调用收藏接口会被踢到 /403）
+  if (!isConsumer.value || !productId.value) return
   try {
     const favorites = (await getFavorites()) || []
     isFavorited.value = favorites.some((f) => String(f.productId ?? f.id ?? '') === productId.value)
@@ -319,8 +321,10 @@ async function loadProduct() {
     ])
     reviews.value = reviewsRes?.records || []
     rating.value = ratingRes || null
-    // FRONT-10 修复：加载收藏状态（登录用户）
-    loadFavoriteState()
+    // FRONT-10 修复：加载收藏状态（仅消费者）
+    if (isConsumer.value) {
+      loadFavoriteState()
+    }
   } catch {
     ElMessage.error('加载商品信息失败')
   } finally {

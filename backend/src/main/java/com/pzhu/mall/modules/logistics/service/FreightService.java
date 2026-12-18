@@ -42,6 +42,34 @@ public class FreightService {
     );
 
     /**
+     * 审计修复（P0-6）：行政后缀（长的在前，避免"广西壮族自治区"被误剥成"广西壮族"）。
+     * 映射表 PROVINCE_REGION 使用短省名（"广东"/"广西"/"新疆"），收货地址里的全称
+     * （"广东省"/"广西壮族自治区"/"新疆维吾尔自治区"/"香港特别行政区"）原实现永远命中不了 → 区域运费 100% 失效。
+     */
+    private static final String[] PROVINCE_SUFFIXES = {
+        "壮族自治区", "回族自治区", "维吾尔自治区", "自治区", "特别行政区", "省", "市"
+    };
+
+    /**
+     * 归一化省份名称并查大区：剥离行政后缀后查 PROVINCE_REGION。
+     *
+     * @return 命中返回大区；未命中返回 "default"
+     */
+    private String resolveRegion(String province) {
+        if (province == null || province.isBlank()) {
+            return "default";
+        }
+        String normalized = province.trim();
+        for (String suffix : PROVINCE_SUFFIXES) {
+            if (normalized.length() > suffix.length() && normalized.endsWith(suffix)) {
+                normalized = normalized.substring(0, normalized.length() - suffix.length());
+                break;
+            }
+        }
+        return PROVINCE_REGION.getOrDefault(normalized, "default");
+    }
+
+    /**
      * 计算运费。
      * <p>LG-01 修复：多模板时按 id 升序取最先创建的模板（原 LIMIT 1 无排序结果不确定）。</p>
      */
@@ -67,7 +95,13 @@ public class FreightService {
             return BigDecimal.ZERO;
         }
 
-        String region = PROVINCE_REGION.getOrDefault(province, "default");
+        // 审计修复（P0-6）：province 为 null/空白时直接走默认运费
+        // （原实现 PROVINCE_REGION.getOrDefault(province, ...) 在 province=null 时抛 NPE）
+        if (province == null || province.isBlank()) {
+            return template.getDefaultFee() != null ? template.getDefaultFee() : BigDecimal.ZERO;
+        }
+
+        String region = resolveRegion(province);
 
         // 解析 region_rule_json
         if (template.getRegionRuleJson() != null && !template.getRegionRuleJson().isEmpty()) {

@@ -410,6 +410,41 @@ class OrderServiceTest {
     }
 
     @Test
+    void pay_incrementsSalesForNonGiftItems() {
+        // 审计修复（P0-3）：支付成功后原子累加商品销量（原实现全链路从未累加 sales）
+        Order order = pendingOrder(1L, 100L);
+        order.setPayAmount(new BigDecimal("199.00"));
+        when(orderMapper.selectById(1L)).thenReturn(order);
+        when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(item(1L, 10L, 2L, 3)));
+        when(skuMapper.deductStock(2L, 3)).thenReturn(true);
+        when(productMapper.deductStockUnchecked(10L, 3)).thenReturn(1);
+
+        service.pay(1L, 1);
+
+        verify(productMapper).incrementSales(10L, 3);
+    }
+
+    @Test
+    void pay_skipsSalesForGiftItems() {
+        // 赠品行（is_gift=1）不计销量
+        Order order = pendingOrder(1L, 100L);
+        order.setPayAmount(new BigDecimal("59.00"));
+        when(orderMapper.selectById(1L)).thenReturn(order);
+        when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        OrderItem gift = item(1L, 11L, null, 2);
+        gift.setIsGift(1);
+        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(gift));
+        when(productMapper.deductStock(11L, 2)).thenReturn(true);
+
+        service.pay(1L, 1);
+
+        verify(productMapper, never()).incrementSales(anyLong(), anyInt());
+    }
+
+    @Test
     void pay_orderBelongsToOtherUser_throwsNotFound() {
         // M-15 修复验证：登录用户 100L 不能支付他人（999L）的订单
         when(orderMapper.selectById(1L)).thenReturn(pendingOrder(1L, 999L));

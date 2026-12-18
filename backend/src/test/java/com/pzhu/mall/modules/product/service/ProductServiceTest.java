@@ -248,6 +248,72 @@ class ProductServiceTest {
         verify(productMapper).selectPage(any(Page.class), any(LambdaQueryWrapper.class));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void listPage_topLevelCategory_expandsChildCategories() {
+        // 审计修复（P0-7）：商城一级分类点击恒返回 0 商品——商品挂在二级分类下，
+        // 必须展开 parent_id = categoryId 的子分类并与自身合并为 IN 查询
+        ProductQueryDTO query = new ProductQueryDTO();
+        query.setPageNum(1);
+        query.setPageSize(10);
+        query.setCategoryId(1L); // 一级分类
+
+        Category c1 = new Category();
+        c1.setId(11L);
+        Category c2 = new Category();
+        c2.setId(12L);
+        when(categoryMapper.selectList(any())).thenReturn(Arrays.asList(c1, c2));
+
+        Page<Product> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        page.setTotal(0);
+        when(productMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listPage(query);
+
+        // 查询子分类（parent_id = 1）
+        verify(categoryMapper).selectList(any());
+        // 商品查询改为 category_id IN (1, 11, 12)
+        org.mockito.ArgumentCaptor<LambdaQueryWrapper<Product>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(productMapper).selectPage(any(Page.class), captor.capture());
+        LambdaQueryWrapper<Product> qw = captor.getValue();
+        assertTrue(qw.getSqlSegment().toLowerCase().contains("category_id in"),
+                "应展开为 IN 查询，实际: " + qw.getSqlSegment());
+        var params = qw.getParamNameValuePairs().values();
+        assertTrue(params.contains(1L), "应包含一级分类自身: " + params);
+        assertTrue(params.contains(11L), "应包含子分类 11: " + params);
+        assertTrue(params.contains(12L), "应包含子分类 12: " + params);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listPage_leafCategory_noChildren_stillQueriesSelf() {
+        // 边界：二级分类（无子分类）仍按自身查询
+        ProductQueryDTO query = new ProductQueryDTO();
+        query.setPageNum(1);
+        query.setPageSize(10);
+        query.setCategoryId(11L);
+        when(categoryMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        Page<Product> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        page.setTotal(0);
+        when(productMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listPage(query);
+
+        org.mockito.ArgumentCaptor<LambdaQueryWrapper<Product>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(productMapper).selectPage(any(Page.class), captor.capture());
+        LambdaQueryWrapper<Product> qw = captor.getValue();
+        // 先渲染 SQL 片段，MP 的 in 参数在渲染时才写入 paramNameValuePairs
+        String segment = qw.getSqlSegment();
+        assertTrue(segment.toLowerCase().contains("category_id in"), "实际: " + segment);
+        assertTrue(qw.getParamNameValuePairs().values().contains(11L),
+                "应按自身分类查询: " + qw.getParamNameValuePairs().values());
+    }
+
     // ==================== toVOList（AD-04 批量构建） ====================
 
     @Test

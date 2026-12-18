@@ -121,9 +121,23 @@ public class PointsService {
 
     /**
      * 退款时扣回积分（原子 UPDATE 防并发丢失）。
+     * <p>审计修复（P0-11）：新增 {@code related_order_id + type=3} 幂等守卫，并在扣回后把原
+     * {@code type=1} 获取记录标记 {@code expired=1}——否则积分到期任务会二次扣分；
+     * 同时由唯一索引 {@code uk_order_type(related_order_id, type)} + DuplicateKeyException
+     * 兜底并发双扣。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void clawback(Long orderId) {
+        // 幂等守卫：同一订单已存在 type=3 扣回流水时直接跳过（防重复审核 / 并发双扣）
+        Long clawed = pointsRecordMapper.selectCount(
+                new LambdaQueryWrapper<PointsRecord>()
+                        .eq(PointsRecord::getRelatedOrderId, orderId)
+                        .eq(PointsRecord::getType, 3)
+        );
+        if (clawed != null && clawed > 0) {
+            log.info("[积分] 订单={} 已扣回过积分，幂等跳过", orderId);
+            return;
+        }
         List<PointsRecord> records = pointsRecordMapper.selectList(
                 new LambdaQueryWrapper<PointsRecord>()
                         .eq(PointsRecord::getRelatedOrderId, orderId)
@@ -153,7 +167,18 @@ public class PointsService {
         clawback.setType(3); // 兑换/扣回
         clawback.setRelatedOrderId(orderId);
         clawback.setCreateTime(LocalDateTime.now());
-        pointsRecordMapper.insert(clawback);
+        try {
+            pointsRecordMapper.insert(clawback);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发下另一事务已写入 type=3 扣回流水：必须抛出以回滚本事务的积分扣减，避免双扣
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "该订单积分已扣回，请勿重复操作");
+        }
+        // 审计修复（P0-11）：原 type=1 获取记录标记 expired=1，避免到期任务二次扣分
+        pointsRecordMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
+                        .set(PointsRecord::getExpired, 1)
+                        .eq(PointsRecord::getId, record.getId())
+        );
         log.info("[积分] 订单={} 退款扣回积分={} 用户={}", orderId, clawbackAmount, record.getUserId());
     }
 
@@ -201,7 +226,13 @@ public class PointsService {
         refund.setType(4); // 取消/退款返还（H-5 修复新增类型）
         refund.setRelatedOrderId(orderId);
         refund.setCreateTime(LocalDateTime.now());
-        pointsRecordMapper.insert(refund);
+        try {
+            pointsRecordMapper.insert(refund);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 审计修复（P0-11）：唯一索引 uk_order_type(related_order_id, type) 兜底并发双倍返还；
+            // 抛出以回滚本事务已执行的积分返还，避免重复加分
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "该订单抵扣积分已返还，请勿重复操作");
+        }
         log.info("[积分] 订单={} 取消/退款返还抵扣积分={} 用户={}", orderId, amount, record.getUserId());
     }
 

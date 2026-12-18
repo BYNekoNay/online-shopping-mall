@@ -272,7 +272,10 @@ CREATE TABLE `user_coupon` (
   `related_order_id` BIGINT UNSIGNED DEFAULT NULL,
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_user_id_status` (`user_id`,`status`)
+  KEY `idx_user_id_status` (`user_id`,`status`),
+  -- 审计修复（P0-10）：每人限领 1 张——receive() 的"先查后插"存在 TOCTOU，并发可超领，
+  -- 由唯一索引兜底（配合 CouponService.receive 捕获 DuplicateKeyException）
+  UNIQUE KEY `uk_user_coupon` (`user_id`,`coupon_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户领取的优惠券表';
 
 CREATE TABLE `promotion` (
@@ -303,7 +306,10 @@ CREATE TABLE `points_record` (
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_user_id` (`user_id`),
-  KEY `idx_expire_time` (`expire_time`)
+  KEY `idx_expire_time` (`expire_time`),
+  -- 审计修复（P0-11）：订单维度幂等唯一索引，防止 clawback/refundDeduct 并发重复扣回或双倍返还。
+  -- related_order_id 为 NULL 的记录（如积分商城兑换 type=5）不受影响（MySQL 唯一索引允许多个 NULL）
+  UNIQUE KEY `uk_order_type` (`related_order_id`,`type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分记录表';
 
 CREATE TABLE `payment` (

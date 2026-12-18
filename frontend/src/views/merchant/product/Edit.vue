@@ -137,7 +137,7 @@ onMounted(async () => {
       form.value.originalPrice = p.originalPrice
       form.value.stock = p.stock
       form.value.mainImage = p.mainImage
-      form.value.images = p.images
+      form.value.images = parseImagesToText(p.images)
       form.value.detail = p.detail
       form.value.skus = (p.skuList || []).map((s) => ({
         specJson: s.specJson,
@@ -159,6 +159,43 @@ function removeSku(idx) {
   form.value.skus.splice(idx, 1)
 }
 
+// 审计修复（P0-8）：product.images 是 MySQL JSON 列。
+// 提交：空串 → null；逗号分隔 URL → JSON 数组字符串（后端另有 Jackson 校验兜底）
+function buildImagesJson(images) {
+  const text = (images || '').trim()
+  if (!text) return null
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text)
+      if (Array.isArray(parsed)) return JSON.stringify(parsed)
+    } catch {
+      // 非法 JSON 原样提交，由后端校验返回可读错误
+      return text
+    }
+    return text
+  }
+  const urls = text
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean)
+  return JSON.stringify(urls)
+}
+
+// 编辑回填：JSON 数组 → 逗号分隔字符串（历史逗号串原样回显）
+function parseImagesToText(images) {
+  if (!images) return ''
+  if (Array.isArray(images)) return images.join(',')
+  const text = String(images).trim()
+  if (!text) return ''
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) return parsed.join(',')
+  } catch {
+    // 非 JSON（历史逗号串）直接回显
+  }
+  return text
+}
+
 async function handleSubmit() {
   if (!form.value.name || !form.value.categoryId) {
     ElMessage.warning('请填写必填项')
@@ -173,7 +210,7 @@ async function handleSubmit() {
       originalPrice: form.value.originalPrice,
       stock: form.value.stock,
       mainImage: form.value.mainImage,
-      images: form.value.images,
+      images: buildImagesJson(form.value.images),
       detail: form.value.detail,
       skus: form.value.skus
     }

@@ -197,6 +197,79 @@ class PointsServiceTest {
         verify(userMapper, never()).update(any(), any());
     }
 
+    // ==================== 审计修复（P0-11）：clawback 幂等 + 失效原记录 ====================
+
+    @Test
+    void clawback_alreadyClawedBack_idempotentSkip() {
+        // 同订单已存在 type=3 扣回流水 → 幂等跳过，防重复审核/并发二次扣分
+        when(pointsRecordMapper.selectCount(any())).thenReturn(1L);
+
+        service.clawback(55L);
+
+        verify(pointsRecordMapper, never()).selectList(any());
+        verify(userMapper, never()).update(any(), any());
+        verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void clawback_marksOriginalEarnRecordExpired() {
+        // 扣回后原 type=1 获取记录必须标记 expired=1，否则积分到期任务会二次扣分
+        PointsRecord earn = new PointsRecord();
+        earn.setId(9L);
+        earn.setUserId(1L);
+        earn.setChangeAmount(100);
+        earn.setType(1);
+        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+
+        service.clawback(55L);
+
+        var captor = ArgumentCaptor.forClass(
+                com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(pointsRecordMapper).update(isNull(), captor.capture());
+        String sqlSet = captor.getValue().getSqlSet();
+        assertTrue(sqlSet.toLowerCase().contains("expired"),
+                "应将原 type=1 记录标记 expired=1，实际: " + sqlSet);
+    }
+
+    @Test
+    void clawback_concurrentDuplicateKey_throws() {
+        // 唯一索引 uk_order_type(related_order_id, type) 兜底并发双扣：
+        // 必须抛出业务异常以回滚本事务已执行的积分扣减
+        PointsRecord earn = new PointsRecord();
+        earn.setId(9L);
+        earn.setUserId(1L);
+        earn.setChangeAmount(100);
+        earn.setType(1);
+        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+        when(pointsRecordMapper.insert(any(PointsRecord.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_order_type"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.clawback(55L));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        // 事务回滚：原 type=1 记录不得被标记过期
+        verify(pointsRecordMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void refundDeduct_concurrentDuplicateKey_throws() {
+        // 唯一索引兜底并发双倍返还：抛出以回滚本事务已执行的积分返还
+        when(pointsRecordMapper.selectCount(any())).thenReturn(0L);
+        PointsRecord deduct = new PointsRecord();
+        deduct.setUserId(1L);
+        deduct.setChangeAmount(-500);
+        deduct.setType(2);
+        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(deduct));
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+        when(pointsRecordMapper.insert(any(PointsRecord.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_order_type"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.refundDeduct(55L));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+    }
+
     // ==================== refundDeduct（H-5） ====================
 
     @Test

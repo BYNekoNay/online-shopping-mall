@@ -698,6 +698,12 @@ public class OrderService {
                     throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH, "商品库存不足");
                 }
             }
+            // 审计修复（P0-3）：支付成功后原子累加商品销量（赠品行不计销量）。
+            // 原实现全链路从未累加 product.sales，"按销量排序"与热销推荐恒为 0。
+            if (!Integer.valueOf(1).equals(item.getIsGift()) && item.getProductId() != null
+                    && item.getQuantity() != null && item.getQuantity() > 0) {
+                productMapper.incrementSales(item.getProductId(), item.getQuantity());
+            }
         }
 
         // 积分正记录（按实付金额 1:1）

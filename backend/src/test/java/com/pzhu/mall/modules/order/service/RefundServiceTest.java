@@ -29,8 +29,10 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
@@ -278,8 +280,9 @@ class RefundServiceTest {
     }
 
     @Test
-    void audit_approve_restoresSkuStock() {
-        // O-01 修复验证：退款审核通过后按明细归还 SKU 库存（DB + Redis 双归还）
+    void audit_approve_restoresSkuAndProductStock() {
+        // 审计修复（P0-2）：SKU 项退款必须"双还"——SKU + 商品主表库存（与支付双扣口径一致），
+        // 原实现只还 SKU，商品主表库存永久少算
         Refund refund = refund(1L, 5L, 0);
         when(refundMapper.selectById(1L)).thenReturn(refund);
         when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
@@ -294,10 +297,13 @@ class RefundServiceTest {
 
         service.audit(1L, true, "同意退款", 8L);
 
-        // DB 层归还 SKU 库存
+        // DB 层：SKU + 商品主表双还
         verify(skuMapper).restoreStock(700L, 2);
-        // Redis 预扣 key 归还
-        verify(valueOperations).increment("mall:stock:700", 2L);
+        verify(productMapper).restoreStock(900L, 2);
+        // Redis：改用 Lua（仅 key 已存在时 INCRBY），不再直接 INCRBY（key 不存在时会污染库存上限）
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:700")), eq("2"));
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:product:900")), eq("2"));
+        verify(valueOperations, never()).increment(anyString(), anyLong());
     }
 
     @Test
@@ -318,7 +324,52 @@ class RefundServiceTest {
         service.audit(1L, true, "同意退款", 8L);
 
         verify(productMapper).restoreStock(900L, 3);
-        verify(valueOperations).increment("mall:stock:product:900", 3L);
+        verify(skuMapper, never()).restoreStock(anyLong(), anyInt());
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:product:900")), eq("3"));
+        verify(valueOperations, never()).increment(anyString(), anyLong());
+    }
+
+    // ==================== 审计修复（P0-4）：优惠抵扣订单行级退款 ====================
+
+    @Test
+    void apply_lineRefundWithDiscount_allowsUpToMinLineAndPay() {
+        // 回归原死锁：行金额 100 > 实付 80（券抵扣 20），原实现要求 amount == 100 且 amount <= 80，
+        // 互斥 → 行级退款 100% 失败。现上限 = min(100, 80) = 80
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("80.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        when(orderItemMapper.selectById(30L)).thenReturn(lineItem(30L, 5L, new BigDecimal("100.00"), 1));
+
+        assertDoesNotThrow(() -> service.apply(applyDto(5L, 30L, new BigDecimal("80.00"))));
+
+        verify(refundMapper).insert(any(Refund.class));
+    }
+
+    @Test
+    void apply_lineRefundExceedsLineCap_throws() {
+        // 上限 = min(行金额 100, 实付 200) = 100，申请 120 → 拒绝（实付上限校验不会先拦截）
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        when(orderItemMapper.selectById(30L)).thenReturn(lineItem(30L, 5L, new BigDecimal("100.00"), 1));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, 30L, new BigDecimal("120.00"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
+    @Test
+    void apply_lineRefundBelowLineAmount_allowed() {
+        // 0 < amount <= 上限 即可（不再强制等于行金额）
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        when(orderItemMapper.selectById(30L)).thenReturn(lineItem(30L, 5L, new BigDecimal("100.00"), 1));
+
+        assertDoesNotThrow(() -> service.apply(applyDto(5L, 30L, new BigDecimal("50.00"))));
+
+        verify(refundMapper).insert(any(Refund.class));
     }
 
     @Test
@@ -425,6 +476,16 @@ class RefundServiceTest {
         r.setStatus(status);
         r.setAmount(new BigDecimal("100.00"));
         return r;
+    }
+
+    private static OrderItem lineItem(Long id, Long orderId, BigDecimal price, int quantity) {
+        OrderItem item = new OrderItem();
+        item.setId(id);
+        item.setOrderId(orderId);
+        item.setIsGift(0);
+        item.setPrice(price);
+        item.setQuantity(quantity);
+        return item;
     }
 
     private static void inject(Object target, String fieldName, Object value) {

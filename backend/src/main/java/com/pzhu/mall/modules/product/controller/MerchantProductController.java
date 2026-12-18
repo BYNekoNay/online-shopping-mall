@@ -44,6 +44,33 @@ public class MerchantProductController {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MerchantProductController.class);
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * 审计修复（P0-8）：{@code product.images} 是 MySQL JSON 列。
+     * <p>前端误传空串或逗号分隔 URL（如 {@code "a.jpg,b.jpg"}）时，MySQL 无法解析 → 必报 500。
+     * 兜底策略：空白串归一为 null；非空必须是合法 JSON 数组，否则抛 PARAM_ERROR（400 级可读错误）。</p>
+     */
+    private String normalizeImagesJson(String images) {
+        if (images == null || images.isBlank()) {
+            return null;
+        }
+        String trimmed = images.trim();
+        try {
+            com.fasterxml.jackson.databind.JsonNode node = JSON_MAPPER.readTree(trimmed);
+            if (node == null || !node.isArray()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "商品图集 images 必须为 JSON 数组，例如 [\"url1\",\"url2\"]");
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图集 images 必须为合法 JSON 数组");
+        }
+        return trimmed;
+    }
+
     @Resource
     private ProductService productService;
 
@@ -106,7 +133,7 @@ public class MerchantProductController {
         product.setCategoryId(dto.getCategoryId());
         product.setName(dto.getName());
         product.setMainImage(dto.getMainImage());
-        product.setImages(dto.getImages());
+        product.setImages(normalizeImagesJson(dto.getImages()));
         product.setDetail(dto.getDetail());
         product.setPrice(dto.getPrice());
         product.setOriginalPrice(dto.getOriginalPrice());
@@ -151,7 +178,7 @@ public class MerchantProductController {
         product.setCategoryId(dto.getCategoryId());
         product.setName(dto.getName());
         product.setMainImage(dto.getMainImage());
-        product.setImages(dto.getImages());
+        product.setImages(normalizeImagesJson(dto.getImages()));
         product.setDetail(dto.getDetail());
         product.setPrice(dto.getPrice());
         product.setOriginalPrice(dto.getOriginalPrice());

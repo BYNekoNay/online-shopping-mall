@@ -90,7 +90,25 @@ public class ProductService {
         qw.eq(Product::getIsDeleted, 0);
 
         if (query.getCategoryId() != null) {
-            qw.eq(Product::getCategoryId, query.getCategoryId());
+            // 审计修复（P0-7）：商城一级分类点击恒返回 0 商品——商品实际挂在二级分类下，
+            // 原实现仅 category_id = 一级分类ID 精确匹配。改为展开子分类（parent_id = categoryId）
+            // 并与自身合并后用 IN 查询。
+            List<Long> categoryIds = new ArrayList<>();
+            categoryIds.add(query.getCategoryId());
+            List<Category> children = categoryMapper.selectList(
+                    new LambdaQueryWrapper<Category>()
+                            .select(Category::getId)
+                            .eq(Category::getParentId, query.getCategoryId())
+                            .eq(Category::getIsDeleted, 0)
+            );
+            if (children != null) {
+                for (Category child : children) {
+                    if (child != null && child.getId() != null) {
+                        categoryIds.add(child.getId());
+                    }
+                }
+            }
+            qw.in(Product::getCategoryId, categoryIds);
         }
         if (query.getShopId() != null) {
             qw.eq(Product::getShopId, query.getShopId());

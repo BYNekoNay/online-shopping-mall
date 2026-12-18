@@ -18,7 +18,9 @@ public class RegisterDTO {
     @Size(min = 8, max = 100, message = "Password must be at least 8 characters")
     private String password;
 
-    @NotBlank(message = "Nickname is required")
+    // 审计修复（P0-16）：注册页提示"昵称（可选）"，原 @NotBlank 与前端口径不一致导致注册被拦截。
+    // 改为可选（保留长度校验），空昵称由 UserService.register() 回退为用户名。
+    @Size(max = 50, message = "Nickname must be at most 50 characters")
     private String nickname;
 
     @Pattern(regexp = "^$|^1[3-9]\\d{9}$", message = "Phone format invalid")

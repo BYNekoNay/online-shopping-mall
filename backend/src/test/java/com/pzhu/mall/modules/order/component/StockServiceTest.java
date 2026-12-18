@@ -194,12 +194,12 @@ class StockServiceTest {
     // ==================== rollback / rollbackProduct ====================
 
     @Test
-    void rollback_incrementsRedis() {
-        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-
+    void rollback_usesLuaExecute_notIncrement() {
+        // 审计修复（P0-2）：归还改用 Lua（仅 key 已存在时 INCRBY），不得再直接 INCRBY
         service.rollback(1L, 5);
 
-        verify(valueOperations).increment("mall:stock:1", 5);
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:1")), eq("5"));
+        verify(stringRedisTemplate, never()).opsForValue();
         verify(lock).lock();
     }
 
@@ -212,12 +212,11 @@ class StockServiceTest {
     }
 
     @Test
-    void rollbackProduct_incrementsProductKey() {
-        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-
+    void rollbackProduct_usesLuaExecute() {
         service.rollbackProduct(10L, 3);
 
-        verify(valueOperations).increment("mall:stock:product:10", 3);
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:product:10")), eq("3"));
+        verify(stringRedisTemplate, never()).opsForValue();
     }
 
     @Test
@@ -225,6 +224,22 @@ class StockServiceTest {
         service.rollback(1L, -1);
 
         verify(stringRedisTemplate, never()).opsForValue();
+    }
+
+    @Test
+    void rollback_scriptGuardsMissingKey() throws Exception {
+        // 审计修复（P0-2）核心断言：归还脚本必须"先判 EXISTS 再 INCRBY"，
+        // 否则 key 不存在时被初始化为 qty，可售库存被永久锁死
+        var field = StockService.class.getDeclaredField("RESTORE_IF_EXISTS_SCRIPT");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var script = (org.springframework.data.redis.core.script.DefaultRedisScript<Long>) field.get(null);
+        String lua = script.getScriptAsString();
+
+        assertTrue(lua.contains("EXISTS"), "脚本必须判断 key 是否存在: " + lua);
+        assertTrue(lua.contains("INCRBY"), "脚本必须在 key 存在时累加: " + lua);
+        assertTrue(lua.indexOf("EXISTS") < lua.indexOf("INCRBY"), "必须先判存在再累加: " + lua);
+        assertTrue(lua.contains("else return 0"), "key 不存在时不得写入: " + lua);
     }
 
     // ==================== 锁释放 ====================

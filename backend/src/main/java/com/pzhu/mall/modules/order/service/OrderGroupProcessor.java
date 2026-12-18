@@ -269,15 +269,41 @@ public class OrderGroupProcessor {
         // 记录购买行为
         // M-06 修复：行为埋点为 best-effort，失败不应回滚订单事务
         // M-01 修复：排除赠品行（is_gift=1），避免赠品商品被记为"购买"污染推荐矩阵
-        try {
-            for (OrderItem oi : orderItems) {
-                if (oi.getIsGift() != null && oi.getIsGift() == 1) {
-                    continue;
-                }
-                behaviorService.record(userId, oi.getProductId(), 3);
+        // 审计修复（P0-5）：behaviorService.record 自身标注 @Transactional，会加入外层订单事务；
+        //   其内部异常把外层事务标记 rollbackOnly，此处 catch 吞掉后提交时仍抛 UnexpectedRollbackException。
+        //   改为注册 afterCommit 回调：埋点在订单事务提交后执行，异常绝不污染订单事务。
+        List<Long> purchaseProductIds = new ArrayList<>();
+        for (OrderItem oi : orderItems) {
+            if (oi.getIsGift() != null && oi.getIsGift() == 1) {
+                continue;
             }
-        } catch (Exception e) {
-            log.warn("[订单] 购买行为埋点失败（不影响订单）orderId={}", order.getId(), e);
+            if (oi.getProductId() != null) {
+                purchaseProductIds.add(oi.getProductId());
+            }
+        }
+        if (!purchaseProductIds.isEmpty()) {
+            final Long trackUserId = userId;
+            final Long trackOrderId = order.getId();
+            Runnable trackPurchase = () -> {
+                for (Long pid : purchaseProductIds) {
+                    try {
+                        behaviorService.record(trackUserId, pid, 3);
+                    } catch (Exception e) {
+                        log.warn("[订单] 购买行为埋点失败（不影响订单）orderId={} productId={}", trackOrderId, pid, e);
+                    }
+                }
+            };
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        trackPurchase.run();
+                    }
+                });
+            } else {
+                // 无活动事务（防御分支）：直接执行
+                trackPurchase.run();
+            }
         }
 
         // 在事务内删除已提交的购物车项
