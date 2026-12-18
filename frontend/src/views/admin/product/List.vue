@@ -2,7 +2,12 @@
   <div class="admin-products">
     <el-card>
       <h3>商品审核</h3>
-      <AppTable :columns="productColumns" :data="products">
+      <AppTable
+        :columns="productColumns"
+        :data="products"
+        :pagination="{ currentPage: pageNum, pageSize, total }"
+        @page-change="handlePageChange"
+      >
         <template #status="{ row }">
           <el-tag :type="statusType(row.status)">{{ statusMap[row.status] }}</el-tag>
         </template>
@@ -50,6 +55,10 @@ const auditDialogVisible = ref(false)
 const auditSubmitting = ref(false)
 const currentProductId = ref(null)
 const auditForm = ref({ approved: true, reason: '' })
+// 审计修复（P1-13）：补分页状态（原实现无分页，超出一页的待审商品无法审核）
+const pageNum = ref(1)
+const pageSize = ref(10)
+const total = ref(0)
 
 const productColumns = [
   { prop: 'id', label: 'ID', width: 80 },
@@ -59,11 +68,23 @@ const productColumns = [
   { label: '操作', slot: 'action', width: 220, fixed: 'right' }
 ]
 
-onMounted(async () => {
+onMounted(load)
+
+async function load() {
   try {
-    products.value = (await request.getProducts()).records || []
-  } catch {}
-})
+    const data = await request.getProducts({ pageNum: pageNum.value, pageSize: pageSize.value })
+    products.value = data?.records || []
+    total.value = Number(data?.total ?? products.value.length) || 0
+  } catch {
+    products.value = []
+    total.value = 0
+  }
+}
+
+function handlePageChange(page) {
+  pageNum.value = page
+  load()
+}
 
 function statusType(status) {
   return ProductStatusTagType[status] || 'info'

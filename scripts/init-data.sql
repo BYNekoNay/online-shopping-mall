@@ -26,22 +26,17 @@ VALUES
     ('upload_max_size', '10485760', '上传文件大小限制（字节），默认10MB')
 ON DUPLICATE KEY UPDATE `config_value` = VALUES(`config_value`);
 
--- 运费模板示例（全国默认运费，满99包邮）
-INSERT INTO `freight_template` (`shop_id`, `name`, `region_rule_json`, `free_shipping_threshold`, `default_fee`)
-VALUES
-    (1, '默认全国运费', '[]', 99.00, 10.00);
-
 -- 优惠券示例（discount_rule 格式与 CouponService 解析逻辑一致：{threshold, discount}）
 INSERT INTO `coupon` (`name`, `type`, `discount_rule`, `stock`, `received_count`, `valid_from`, `valid_to`, `create_time`)
 VALUES
     ('新人立减10元', 1, '{"threshold":0,"discount":10}', 1000, 0, NOW(), DATE_ADD(NOW(), INTERVAL 30 DAY), NOW()),
     ('满200减20', 2, '{"threshold":200,"discount":20}', 500, 0, NOW(), DATE_ADD(NOW(), INTERVAL 30 DAY), NOW());
 
--- 促销活动示例
-INSERT INTO `promotion` (`name`, `type`, `rule_json`, `scope`, `scope_id`, `start_time`, `end_time`, `status`, `create_time`)
-VALUES
-    ('限时8折', 1, '{"discountPercent":0.8}', 'SHOP', 1, NOW(), DATE_ADD(NOW(), INTERVAL 7 DAY), 1, NOW()),
-    ('满100减15', 2, '{"threshold":100,"reduce":15}', 'SHOP', 1, NOW(), DATE_ADD(NOW(), INTERVAL 7 DAY), 1, NOW());
+-- 注意（审计修复 P1-17）：本文件不创建店铺，因此不再插入 shop_id=1 的运费模板与促销活动。
+-- 原来那几条 INSERT 会写入指向不存在店铺的孤儿数据（运费模板/促销 归属店铺为空），
+-- 导致商家端运费模板页、首页活动展示出现脏数据。
+-- 需要含店铺/商品的完整演示数据，请改用 backend/scripts/seed-test-data.sql
+-- （scripts/reset-demo.sh 默认已切到该文件）。
 
 -- C-4 物流公司字典种子数据
 INSERT INTO `logistics_company` (`name`, `code`, `sort`, `status`) VALUES

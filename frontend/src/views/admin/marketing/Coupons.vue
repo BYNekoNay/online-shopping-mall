@@ -32,8 +32,16 @@
             <el-option label="店铺券" :value="4" />
           </el-select>
         </el-form-item>
-        <el-form-item label="店铺ID" v-if="form.type === 3 || form.type === 4">
-          <el-input-number v-model="form.shopId" :min="0" />
+        <!-- 审计修复（P1-5）：品类券（type=3）的适用范围是分类，不是店铺 -->
+        <el-form-item label="适用分类" v-if="form.type === 3" required>
+          <el-select v-model="form.categoryId" placeholder="请选择分类" style="width: 100%">
+            <el-option v-for="c in categories" :key="c.id" :label="categoryLabel(c)" :value="c.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="店铺" v-if="form.type === 4" required>
+          <el-select v-model="form.shopId" placeholder="请选择店铺" style="width: 100%">
+            <el-option v-for="s in shops" :key="s.id" :label="`${s.name}（ID: ${s.id}）`" :value="s.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="满减门槛">
           <el-input-number v-model="form.threshold" :min="0" :step="10" />
@@ -63,19 +71,27 @@ import AppDialog from '@/components/common/AppDialog.vue'
 import request from '@/api/admin'
 
 const list = ref([])
+const categories = ref([])
+const shops = ref([])
 const dialogVisible = ref(false)
 const editing = ref(false)
-const form = ref({
-  id: null,
-  name: '',
-  type: 1,
-  shopId: 0,
-  stock: 100,
-  threshold: 100,
-  discount: 10,
-  validFrom: '',
-  validTo: ''
-})
+
+function emptyForm() {
+  return {
+    id: null,
+    name: '',
+    type: 1,
+    shopId: null,
+    categoryId: null,
+    stock: 100,
+    threshold: 100,
+    discount: 10,
+    validFrom: '',
+    validTo: ''
+  }
+}
+
+const form = ref(emptyForm())
 
 const couponColumns = [
   { prop: 'id', label: 'ID', width: 80 },
@@ -107,37 +123,79 @@ async function load() {
 
 function showCreateDialog() {
   editing.value = false
-  form.value = {
-    id: null,
-    name: '',
-    type: 1,
-    shopId: 0,
-    stock: 100,
-    threshold: 100,
-    discount: 10,
-    validFrom: '',
-    validTo: ''
-  }
+  form.value = emptyForm()
   dialogVisible.value = true
+}
+
+// 分类下拉：扁平列表 + 父分类前缀，便于区分同名二级分类
+function categoryLabel(c) {
+  const parent = categories.value.find((x) => x.id === c.parentId)
+  return parent ? `${parent.name} / ${c.name}` : c.name
+}
+
+async function loadOptions() {
+  try {
+    categories.value = (await request.getCategories()) || []
+  } catch {
+    categories.value = []
+  }
+  try {
+    const data = await request.getShops({ pageNum: 1, pageSize: 200 })
+    shops.value = data?.records || data || []
+  } catch {
+    shops.value = []
+  }
 }
 
 function editRow(row) {
   editing.value = true
-  form.value = { ...row }
+  form.value = { ...emptyForm(), ...row }
   // 解析 discountRule 为表单字段
   try {
     const rule = JSON.parse(row.discountRule || '{}')
-    form.value.threshold = rule.threshold || 0
-    form.value.discount = rule.discount || 0
-  } catch {}
+    if (rule.threshold != null) form.value.threshold = rule.threshold
+    if (rule.discount != null) form.value.discount = rule.discount
+    // 审计修复（P1-5）：品类券的 categoryId 存在 discountRule 内
+    if (rule.categoryId != null) form.value.categoryId = Number(rule.categoryId)
+  } catch {
+    // discountRule 非 JSON：保留默认值
+  }
   dialogVisible.value = true
 }
 
 async function submit() {
-  const discountRule = JSON.stringify({ threshold: form.value.threshold, discount: form.value.discount })
-  const payload = { ...form.value, discountRule }
+  if (!form.value.name || !form.value.name.trim()) {
+    ElMessage.warning('请填写优惠券名称')
+    return
+  }
+  if (!form.value.validFrom || !form.value.validTo) {
+    ElMessage.warning('请选择有效期开始/结束时间')
+    return
+  }
+  if (form.value.type === 3 && !form.value.categoryId) {
+    ElMessage.warning('品类券请选择适用分类')
+    return
+  }
+  if (form.value.type === 4 && !form.value.shopId) {
+    ElMessage.warning('店铺券请选择适用店铺')
+    return
+  }
+  const rule = { threshold: form.value.threshold, discount: form.value.discount }
+  if (form.value.type === 3) {
+    // 品类券：categoryId 写入 discountRule，shopId 不在品类券语义内
+    rule.categoryId = form.value.categoryId
+  }
+  const payload = {
+    ...form.value,
+    name: form.value.name.trim(),
+    discountRule: JSON.stringify(rule)
+  }
   delete payload.threshold
   delete payload.discount
+  delete payload.categoryId
+  if (form.value.type !== 4) {
+    payload.shopId = null
+  }
   try {
     if (editing.value && form.value.id) {
       await request.updateCoupon(form.value.id, payload)
@@ -148,7 +206,9 @@ async function submit() {
     }
     dialogVisible.value = false
     load()
-  } catch {}
+  } catch {
+    // 错误提示由拦截器统一弹出
+  }
 }
 
 async function offlineRow(row) {
@@ -169,7 +229,10 @@ async function deleteRow(row) {
   } catch {}
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadOptions()
+})
 </script>
 
 <style scoped>

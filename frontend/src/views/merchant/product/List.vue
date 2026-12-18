@@ -8,13 +8,13 @@
             v-model="keyword"
             placeholder="搜索商品"
             style="width: 200px; margin-right: 10px"
-            @keyup.enter="loadProducts"
+            @keyup.enter="handleSearch"
           />
           <el-select
             v-model="statusFilter"
             placeholder="状态"
             style="width: 120px; margin-right: 10px"
-            @change="loadProducts"
+            @change="handleSearch"
           >
             <el-option label="全部" value="" />
             <el-option :label="ProductStatusLabel[ProductStatus.ONLINE]" :value="ProductStatus.ONLINE" />
@@ -68,6 +68,17 @@
           </template>
         </el-table-column>
       </el-table>
+      <!-- 审计修复（P1-13）：补分页，原实现无 pageNum/pageSize，后端默认只返回第 1 页 -->
+      <el-pagination
+        v-model:current-page="pageNum"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        :layout="'total, sizes, prev, pager, next'"
+        style="margin-top: 16px; justify-content: flex-end"
+        @current-change="loadProducts"
+        @size-change="handleSearch"
+      />
     </el-card>
   </div>
 </template>
@@ -82,6 +93,10 @@ const products = ref([])
 const selectedIds = ref([])
 const keyword = ref('')
 const statusFilter = ref('')
+// 审计修复（P1-13）：分页状态
+const pageNum = ref(1)
+const pageSize = ref(10)
+const total = ref(0)
 
 onMounted(async () => {
   loadProducts()
@@ -89,16 +104,24 @@ onMounted(async () => {
 
 async function loadProducts() {
   try {
-    const params = {}
+    const params = { pageNum: pageNum.value, pageSize: pageSize.value }
     if (keyword.value) params.keyword = keyword.value
     if (statusFilter.value !== '') params.status = statusFilter.value
     const data = await request.getMerchantProducts(params)
     // 缺陷 2 修复：data 可能是分页 {records,total,...} 或裸数组，统一兜底为数组
     const list = data?.records || data?.list || data || []
     products.value = Array.isArray(list) ? list : []
+    total.value = Number(data?.total ?? products.value.length) || 0
   } catch {
     products.value = []
+    total.value = 0
   }
+}
+
+// 审计修复（P1-13）：搜索/筛选变更时回到第 1 页，避免停留在越界页码看到空列表
+function handleSearch() {
+  pageNum.value = 1
+  loadProducts()
 }
 
 function handleSelectionChange(selection) {
@@ -106,13 +129,30 @@ function handleSelectionChange(selection) {
 }
 
 async function batchOperate(action) {
+  const actionName = { on: '上架', off: '下架', delete: '删除' }[action] || action
   try {
-    await request.batchOperateProducts({ productIds: selectedIds.value, action })
-    ElMessage.success('操作成功')
+    const res = await request.batchOperateProducts({ productIds: selectedIds.value, action })
+    // 审计修复（P1-13）：后端返回 { success, failedCount, failed }，
+    // 原实现一律提示"操作成功"，部分失败（如非本店商品）完全不可见
+    const failedCount = Number(res?.failedCount ?? res?.failed?.length ?? 0)
+    const successCount = Number(res?.success ?? 0)
+    if (failedCount > 0) {
+      const reasons = Array.isArray(res?.failed)
+        ? res.failed
+            .slice(0, 5)
+            .map((f) => (typeof f === 'string' ? f : `ID ${f?.id ?? f?.productId ?? '-'}：${f?.reason || '失败'}`))
+            .join('；')
+        : ''
+      ElMessage.warning(
+        `批量${actionName}完成：成功 ${successCount} 个，失败 ${failedCount} 个${reasons ? `（${reasons}）` : ''}`
+      )
+    } else {
+      ElMessage.success(`批量${actionName}成功${successCount ? `（${successCount} 个）` : ''}`)
+    }
     selectedIds.value = []
     loadProducts()
   } catch {
-    ElMessage.error('操作失败')
+    // 错误提示由拦截器统一弹出
   }
 }
 

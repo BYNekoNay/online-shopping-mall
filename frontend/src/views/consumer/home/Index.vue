@@ -40,7 +40,8 @@
         <div v-for="promo in promotions" :key="promo.id" class="promotion-card">
           <div class="promotion-tag">{{ typeMap[promo.type] }}</div>
           <div class="promotion-name">{{ promo.name }}</div>
-          <div class="promotion-desc">{{ promo.description }}</div>
+          <!-- 审计修复（P1-12）：后端 Promotion 无 description 字段，改为解析 ruleJson/起止时间展示真实规则 -->
+          <div class="promotion-desc">{{ promoDescription(promo) }}</div>
         </div>
       </div>
     </section>
@@ -113,6 +114,50 @@ const categories = ref([])
 const promotions = ref([])
 const typeMap = { 1: '折扣', 2: '满减', 3: '满赠', 4: '套餐' }
 
+/**
+ * 审计修复（P1-12）：促销卡片说明文案。
+ * 后端 Promotion 只有 ruleJson / startTime / endTime，没有 description 字段，
+ * 原实现 promo.description 恒为 undefined，卡片说明永远空白。
+ */
+function promoDescription(promo) {
+  let rule = {}
+  try {
+    rule = promo?.ruleJson ? JSON.parse(promo.ruleJson) : {}
+  } catch {
+    rule = {}
+  }
+  const parts = []
+  switch (Number(promo?.type)) {
+    case 1:
+      if (rule.discountPercent) parts.push(`${(Number(rule.discountPercent) * 10).toFixed(1)} 折`)
+      break
+    case 2:
+      if (rule.threshold) parts.push(`满 ${Number(rule.threshold)} 元`)
+      if (rule.reduce) parts.push(`减 ${Number(rule.reduce)} 元`)
+      break
+    case 3:
+      if (rule.threshold) parts.push(`满 ${Number(rule.threshold)} 元`)
+      parts.push(`赠 ${rule.giftQuantity ?? 1} 件`)
+      break
+    case 4:
+      if (rule.packagePrice) parts.push(`套餐价 ${Number(rule.packagePrice)} 元`)
+      break
+    default:
+      break
+  }
+  const timeText = formatPromoPeriod(promo?.startTime, promo?.endTime)
+  if (timeText) parts.push(timeText)
+  return parts.filter(Boolean).join(' · ') || '限时进行中'
+}
+
+function formatPromoPeriod(start, end) {
+  const fmt = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '')
+  const s = fmt(start)
+  const e = fmt(end)
+  if (!s && !e) return ''
+  return `${s || '即日'} 至 ${e || '长期'}`
+}
+
 // Banner：渐变背景 + 右侧商品卡片（全部使用 frontend/public/images 下的本地图片，无外网依赖）
 const banners = [
   {
@@ -160,7 +205,8 @@ onMounted(async () => {
     categories.value = []
   }
   try {
-    const res = await getActivePromotions({ scope: 'GLOBAL', scopeId: 0 })
+    // 审计修复（P1-12）：促销范围后端仅支持 SHOP，前端不再传不存在的 GLOBAL
+    const res = await getActivePromotions()
     promotions.value = res || []
   } catch {
     promotions.value = []

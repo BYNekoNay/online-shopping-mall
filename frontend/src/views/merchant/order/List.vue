@@ -12,11 +12,10 @@
             <el-tag>{{ row.statusText }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="openDetailDialog(row)">查看详情</el-button>
             <el-button v-if="row.status === 1" type="success" size="small" @click="openShipDialog(row)">发货</el-button>
-            <el-button size="small" @click="$router.push(`/merchant/orders/${row.orderId}`)">详情</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -52,51 +51,41 @@
           </el-descriptions>
 
           <h4 style="margin: 20px 0 10px">商品明细</h4>
+          <!-- 审计修复（P1-6）：按真实 OrderItemVO 字段渲染（productName/specText/price/quantity） -->
           <el-table :data="selectedOrderDetail.items || []" size="small" border>
             <el-table-column prop="productName" label="商品名称" />
-            <el-table-column prop="skuName" label="SKU" />
+            <el-table-column label="规格" width="160">
+              <template #default="{ row }">{{ row.specText || '-' }}</template>
+            </el-table-column>
             <el-table-column prop="quantity" label="数量" width="80" />
-            <el-table-column prop="price" label="单价" width="100">
-              <template #default="{ row }">¥{{ row.price }}</template>
+            <el-table-column label="单价" width="100">
+              <template #default="{ row }">¥{{ row.price ?? '0.00' }}</template>
             </el-table-column>
             <el-table-column label="小计" width="100">
-              <template #default="{ row }">¥{{ (row.price * row.quantity).toFixed(2) }}</template>
+              <template #default="{ row }">¥{{ lineSubtotal(row) }}</template>
             </el-table-column>
           </el-table>
 
+          <!-- 审计修复（P1-6）：金额字段对齐 OrderVO（totalAmount / freightAmount / discountAmount / payAmount） -->
           <el-descriptions :column="2" border style="margin-top: 20px">
-            <el-descriptions-item label="商品总额">¥{{ selectedOrderDetail.goodsAmount }}</el-descriptions-item>
-            <el-descriptions-item label="运费">¥{{ selectedOrderDetail.freightAmount || 0 }}</el-descriptions-item>
+            <el-descriptions-item label="商品总额">¥{{ selectedOrderDetail.totalAmount ?? '0.00' }}</el-descriptions-item>
+            <el-descriptions-item label="运费">¥{{ selectedOrderDetail.freightAmount ?? '0.00' }}</el-descriptions-item>
             <el-descriptions-item label="优惠抵扣"
-              >-¥{{ selectedOrderDetail.discountAmount || 0 }}</el-descriptions-item
+              >-¥{{ selectedOrderDetail.discountAmount ?? '0.00' }}</el-descriptions-item
             >
             <el-descriptions-item label="实付金额">
-              <span style="color: #f56c6c; font-weight: bold">¥{{ selectedOrderDetail.payAmount }}</span>
+              <span style="color: #f56c6c; font-weight: bold">¥{{ selectedOrderDetail.payAmount ?? '0.00' }}</span>
             </el-descriptions-item>
           </el-descriptions>
 
+          <!-- 审计修复（P1-6）：收货信息解析 addressSnapshot JSON，不再绑定不存在的 consignee/phone/address -->
           <el-descriptions :column="2" border style="margin-top: 20px">
-            <el-descriptions-item label="收货人">{{ selectedOrderDetail.consignee || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="联系电话">{{ selectedOrderDetail.phone || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="收货地址" span="2">{{
-              selectedOrderDetail.address || '-'
-            }}</el-descriptions-item>
-            <el-descriptions-item label="物流公司">{{
-              selectedOrderDetail.logisticsCompany || '-'
-            }}</el-descriptions-item>
-            <el-descriptions-item label="物流单号">{{ selectedOrderDetail.trackingNo || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="创建时间">{{
-              selectedOrderDetail.createTime?.replace('T', ' ') || '-'
-            }}</el-descriptions-item>
-            <el-descriptions-item label="支付时间">{{
-              selectedOrderDetail.payTime?.replace('T', ' ') || '-'
-            }}</el-descriptions-item>
-            <el-descriptions-item label="发货时间">{{
-              selectedOrderDetail.shipTime?.replace('T', ' ') || '-'
-            }}</el-descriptions-item>
-            <el-descriptions-item label="完成时间">{{
-              selectedOrderDetail.completeTime?.replace('T', ' ') || '-'
-            }}</el-descriptions-item>
+            <el-descriptions-item label="收货人">{{ shipping.receiver || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="联系电话">{{ shipping.phone || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="收货地址" span="2">{{ shipping.address || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="订单备注">{{ selectedOrderDetail.remark || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="创建时间">{{ formatTime(selectedOrderDetail.createTime) }}</el-descriptions-item>
+            <el-descriptions-item label="支付时间">{{ formatTime(selectedOrderDetail.payTime) }}</el-descriptions-item>
           </el-descriptions>
         </template>
         <template #footer>
@@ -108,7 +97,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
@@ -170,5 +159,33 @@ async function loadOrderDetail() {
   } catch {
     ElMessage.error('加载订单详情失败')
   }
+}
+
+// 审计修复（P1-6）：addressSnapshot 是 JSON（receiver/phone/province/city/district/detail），
+// 原实现绑定的是不存在的 consignee/phone/address 字段，收货信息恒为空
+const shipping = computed(() => {
+  const raw = selectedOrderDetail.value?.addressSnapshot
+  if (!raw) return {}
+  try {
+    const addr = JSON.parse(raw)
+    return {
+      receiver: addr.receiver,
+      phone: addr.phone,
+      address: [addr.province, addr.city, addr.district, addr.detail].filter(Boolean).join(' ')
+    }
+  } catch {
+    // 历史脏数据（非 JSON）直接原样展示
+    return { address: raw }
+  }
+})
+
+function lineSubtotal(row) {
+  const price = Number(row?.price ?? 0)
+  const qty = Number(row?.quantity ?? 0)
+  return (price * qty).toFixed(2)
+}
+
+function formatTime(value) {
+  return value ? String(value).replace('T', ' ') : '-'
 }
 </script>

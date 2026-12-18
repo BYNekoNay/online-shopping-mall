@@ -796,6 +796,23 @@ public class OrderService {
         itemQw.eq(com.pzhu.mall.modules.order.entity.OrderItem::getOrderId, order.getId());
         List<com.pzhu.mall.modules.order.entity.OrderItem> items = orderItemMapper.selectList(itemQw);
         if (items != null) {
+            // 审计修复（P1-6）：批量查 SKU 回填规格描述（单次 IN 查询），供商家/消费者详情页展示"规格"
+            java.util.Map<Long, String> skuSpecMap = java.util.Collections.emptyMap();
+            java.util.List<Long> skuIds = items.stream()
+                    .map(com.pzhu.mall.modules.order.entity.OrderItem::getSkuId)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .collect(java.util.stream.Collectors.toList());
+            if (!skuIds.isEmpty()) {
+                java.util.Map<Long, String> tmp = new java.util.HashMap<>(skuIds.size() * 2);
+                for (com.pzhu.mall.modules.product.entity.Sku sku : skuMapper.selectBatchIds(skuIds)) {
+                    if (sku != null && sku.getId() != null) {
+                        tmp.put(sku.getId(), sku.getSpecJson());
+                    }
+                }
+                skuSpecMap = tmp;
+            }
+            final java.util.Map<Long, String> specMap = skuSpecMap;
             // 审计修复：批量查 review 表回填"已评价"标识（单次 IN 查询），
             // 替代前端按 productId 逐个拉评价列表再匹配 orderItemId 的 N+1 + 分页截断探测
             java.util.Set<Long> reviewedItemIds = items.isEmpty()
@@ -815,6 +832,7 @@ public class OrderService {
                 iv.setPrice(item.getPrice());
                 iv.setQuantity(item.getQuantity());
                 iv.setIsGift(item.getIsGift());
+                iv.setSpecText(item.getSkuId() != null ? specMap.get(item.getSkuId()) : null);
                 iv.setReviewed(item.getId() != null && reviewedItemIds.contains(item.getId()));
                 return iv;
             }).collect(java.util.stream.Collectors.toList()));

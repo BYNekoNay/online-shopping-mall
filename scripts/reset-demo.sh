@@ -7,7 +7,8 @@
 #   ./scripts/reset-demo.sh --local    # 本地 MySQL（需 mysql 客户端）
 #
 # 功能：drop 重建 mall 库 → 导入 V1__init_schema.sql（30 表）→
-#       init-data.sql（三端演示账号/分类/商品/促销/积分商品/物流公司）→
+#       backend/scripts/seed-test-data.sql（三端演示账号/分类/店铺/商品/SKU/订单/
+#       促销/优惠券/积分商品/推荐结果等全量演示数据）→
 #       触发一次推荐预热（可选 --warmup，调用后端刷新接口）。
 # 幂等：可重复执行；演示前执行恢复到干净可演示状态。
 # =============================================================================
@@ -15,7 +16,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SQL_DIR="$ROOT_DIR/backend/src/main/resources/sql"
-DATA_SQL="$ROOT_DIR/scripts/init-data.sql"
+DATA_SQL="$ROOT_DIR/backend/scripts/seed-test-data.sql"
 SCHEMA_SQL="$SQL_DIR/V1__init_schema.sql"
 MODE="docker"
 WARMUP=""
@@ -67,7 +68,7 @@ SQL
 echo "[2/4] 导入表结构（V1__init_schema.sql，30 张表）..."
 run_mysql "$MYSQL_DATABASE" < "$SCHEMA_SQL"
 
-echo "[3/4] 导入初始化数据（init-data.sql）..."
+echo "[3/4] 导入初始化数据（backend/scripts/seed-test-data.sql）..."
 run_mysql "$MYSQL_DATABASE" < "$DATA_SQL"
 
 echo "[4/4] 校验表数量..."
@@ -85,6 +86,7 @@ fi
 echo ""
 echo "✅ 演示环境重置完成！"
 echo "  管理员: admin / Admin@2026（V1 建表时创建）"
-echo "  消费者: testuser / Mall@2026（init-data 创建）"
-echo "  商家：演示时由管理员在【用户管理】将 testuser 分配为商家角色 → 商家端入驻申请 → 管理员审核通过"
+echo "  消费者: testuser / Mall@2026（seed-test-data.sql 创建）"
+echo "  商家：merchant_digital / Mall@2026（已通过审核，可直接进商家端）"
+echo "  待审核商家：merchant_pending / Mall@2026（管理员审核演示用）"
 echo "  浏览器访问: http://localhost（或 docker-compose 配置的端口）"

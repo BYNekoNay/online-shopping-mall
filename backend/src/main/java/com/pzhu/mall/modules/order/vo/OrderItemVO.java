@@ -15,6 +15,12 @@ public class OrderItemVO {
     private BigDecimal price;
     private Integer quantity;
     private Integer isGift;
+    /**
+     * SKU 规格描述（由 order_item.sku_id 关联 sku.spec_json 回填）。
+     * 审计修复（P1-6）：订单明细此前无规格字段，前端只能绑定不存在的 skuName/specText，
+     * 商家与消费者详情页的"规格"列恒为 undefined。
+     */
+    private String specText;
     /** 该订单项是否已评价（订单详情由 OrderService 批量查 review 表回填，消除前端 N+1 探测） */
     private Boolean reviewed;
 
@@ -34,6 +40,8 @@ public class OrderItemVO {
     public void setQuantity(Integer quantity) { this.quantity = quantity; }
     public Integer getIsGift() { return isGift; }
     public void setIsGift(Integer isGift) { this.isGift = isGift; }
+    public String getSpecText() { return specText; }
+    public void setSpecText(String specText) { this.specText = specText; }
     public Boolean getReviewed() { return reviewed; }
     public void setReviewed(Boolean reviewed) { this.reviewed = reviewed; }
 }

@@ -64,7 +64,13 @@
               {{ reasonOf(item) }}
               <em v-if="matchText(item)" class="reason-match">{{ matchText(item) }}</em>
             </span>
-            <button type="button" class="card-add-btn" title="加入购物车" @click.stop="handleAddToCart(item)">
+            <button
+              v-if="showAddToCart"
+              type="button"
+              class="card-add-btn"
+              title="加入购物车"
+              @click.stop="handleAddToCart(item)"
+            >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="9" cy="21" r="1.4" />
                 <circle cx="19" cy="21" r="1.4" />
@@ -106,6 +112,7 @@ import {
 } from '@/api/recommend'
 import { recommendExposure, recommendClick } from '@/api/behavior'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { useUserStore } from '@/store/user'
 
 const props = defineProps({
   mode: { type: String, default: 'guess' },
@@ -113,6 +120,20 @@ const props = defineProps({
 })
 
 const router = useRouter()
+
+/**
+ * 审计修复（P1-9）：快捷加购是消费者功能，商家/管理员（role !== 1）不应看到该按钮
+ * （否则点了必然被 /api/cart 的消费者接口拒绝）。
+ * 惰性访问 store：单元测试/无 Pinia 环境下降级为隐藏按钮，不抛异常。
+ */
+const showAddToCart = computed(() => {
+  try {
+    const userStore = useUserStore()
+    return !!userStore.token && Number(userStore.role) === 1
+  } catch {
+    return false
+  }
+})
 
 /** 候选池大小（一次请求拿够，支撑"换一批"轮换；后端 num 上限 50） */
 const POOL_SIZE = 20
@@ -331,6 +352,12 @@ function formatSales(value) {
 /** 加购：动态 import 避免在埋点测试环境引入额外模块依赖。 */
 async function handleAddToCart(item) {
   if (!item?.productId) return
+  // 审计修复（P1-9）：多规格商品无法在卡片上选规格，后端会以"请先选择商品规格"拒绝，
+  // 此时直接跳详情页让用户选规格，而不是只弹一个看不懂的错误。
+  if (Array.isArray(item.skuList) && item.skuList.length > 0) {
+    router.push(`/product/${item.productId}`)
+    return
+  }
   const [{ addToCart: addToCartApi }, { useCartStore }, { ElMessage }] = await Promise.all([
     import('@/api/cart'),
     import('@/store/cart'),
@@ -340,8 +367,12 @@ async function handleAddToCart(item) {
     await addToCartApi({ productId: item.productId, skuId: null, quantity: 1 })
     ElMessage.success('已加入购物车')
     useCartStore().fetchList()
-  } catch {
-    // 未登录/参数错误由请求拦截器统一提示
+  } catch (err) {
+    // 审计修复（P1-9）：需要选规格时引导到详情页
+    const msg = String(err?.message || err?.response?.data?.message || '')
+    if (msg.includes('规格')) {
+      router.push(`/product/${item.productId}`)
+    }
   }
 }
 

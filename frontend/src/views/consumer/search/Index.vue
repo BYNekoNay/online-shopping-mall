@@ -39,10 +39,11 @@
     <div class="search-filters">
       <span class="filter-label">排序：</span>
       <el-radio-group v-model="sort" @change="handleSearch">
-        <el-radio-button label="sales">销量</el-radio-button>
-        <el-radio-button label="price_asc">价格升序</el-radio-button>
-        <el-radio-button label="price_desc">价格降序</el-radio-button>
-        <el-radio-button label="new">最新</el-radio-button>
+        <!-- 审计修复（P1-15）：Element Plus 2.6+ 已弃用 el-radio-button 的 label 作为值，改用 value -->
+        <el-radio-button value="sales">销量</el-radio-button>
+        <el-radio-button value="price_asc">价格升序</el-radio-button>
+        <el-radio-button value="price_desc">价格降序</el-radio-button>
+        <el-radio-button value="new">最新</el-radio-button>
       </el-radio-group>
       <!-- D-2 价格区间筛选 -->
       <span class="filter-label" style="margin-left: 20px">价格：</span>

@@ -14,10 +14,13 @@
               <el-option v-for="p in provinces" :key="p" :label="p" :value="p" />
             </el-select>
           </el-form-item>
-          <el-form-item label="城市"><el-input v-model="form.city" /></el-form-item>
-          <el-form-item label="区县"><el-input v-model="form.district" /></el-form-item>
+          <el-form-item label="城市" prop="city"><el-input v-model="form.city" /></el-form-item>
+          <el-form-item label="区县" prop="district"><el-input v-model="form.district" /></el-form-item>
           <el-form-item label="详细地址" prop="detail"><el-input v-model="form.detail" /></el-form-item>
-          <el-form-item label="设为默认"><el-switch v-model="form.isDefault" /></el-form-item>
+          <!-- 审计修复（P1-3）：布尔 true/false 会被后端 @Min(0)/@Max(1) 校验拦成 400，统一用 0/1 -->
+          <el-form-item label="设为默认">
+            <el-switch v-model="form.isDefault" :active-value="1" :inactive-value="0" />
+          </el-form-item>
         </el-form>
         <template #footer>
           <el-button @click="showForm = false">取消</el-button>
@@ -32,7 +35,7 @@
         <el-table-column prop="detail" label="详细地址" />
         <el-table-column prop="isDefault" label="默认">
           <template #default="{ row }">
-            <el-tag v-if="row.isDefault" type="success">是</el-tag>
+            <el-tag v-if="Number(row.isDefault) === 1" type="success">是</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作">
@@ -56,12 +59,19 @@ const addresses = ref([])
 const showForm = ref(false)
 const editingId = ref(null)
 const addressFormRef = ref(null)
-const form = ref({ receiver: '', phone: '', province: '', city: '', district: '', detail: '', isDefault: false })
+// 审计修复（P1-3）：isDefault 全链路统一用 0/1（后端 AddressDTO 限定 @Min(0)/@Max(1)）
+function emptyForm() {
+  return { receiver: '', phone: '', province: '', city: '', district: '', detail: '', isDefault: 0 }
+}
+
+const form = ref(emptyForm())
 // F-3：统一校验规则
 const rules = {
   receiver: [formRules.required('请输入收货人')],
   phone: [formRules.required('请输入手机号'), formRules.phone()],
   province: [formRules.requiredSelect('请选择省份')],
+  city: [formRules.required('请输入城市')],
+  district: [formRules.required('请输入区县')],
   detail: [formRules.required('请输入详细地址')]
 }
 
@@ -130,7 +140,16 @@ async function saveAddress() {
 
 function editAddress(row) {
   editingId.value = row.id
-  form.value = { ...row }
+  // 审计修复（P1-3）：回填时把 isDefault 归一为 0/1，避免 true/false 与 el-switch 值不匹配
+  form.value = {
+    receiver: row.receiver || '',
+    phone: row.phone || '',
+    province: row.province || '',
+    city: row.city || '',
+    district: row.district || '',
+    detail: row.detail || '',
+    isDefault: Number(row.isDefault) === 1 ? 1 : 0
+  }
   showForm.value = true
 }
 
@@ -138,7 +157,7 @@ function editAddress(row) {
 function openAdd() {
   showForm.value = true
   editingId.value = null
-  form.value = { receiver: '', phone: '', province: '', city: '', district: '', detail: '', isDefault: false }
+  form.value = emptyForm()
 }
 
 async function deleteAddress(id) {

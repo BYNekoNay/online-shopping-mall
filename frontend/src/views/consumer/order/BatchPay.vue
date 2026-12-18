@@ -11,6 +11,14 @@
         </template>
       </el-alert>
     </div>
+    <!-- 审计修复（P1-10）：补支付方式选择（原实现硬编码 payType=1，无法用模拟支付宝） -->
+    <div class="pay-method-bar">
+      <span class="pay-method-label">支付方式</span>
+      <el-radio-group v-model="payType" :disabled="payingId !== null">
+        <el-radio :value="1" border>余额支付</el-radio>
+        <el-radio :value="2" border>模拟支付宝</el-radio>
+      </el-radio-group>
+    </div>
     <div v-for="order in orders" :key="order.orderId" class="order-card">
       <div class="order-header">
         <span class="order-no">订单号：{{ order.orderNo }}</span>
@@ -36,7 +44,14 @@
         <span class="pay-amount"
           >实付：<strong>¥{{ order.payAmount }}</strong></span
         >
-        <el-button type="primary" :loading="payingId === order.orderId" @click="handlePay(order)"> 去支付 </el-button>
+        <el-button
+          type="primary"
+          :loading="payingId === order.orderId"
+          :disabled="payingId !== null && payingId !== order.orderId"
+          @click="handlePay(order)"
+        >
+          去支付
+        </el-button>
       </div>
     </div>
   </div>
@@ -52,6 +67,8 @@ import { resolveImg, buildFallbackUrl } from '@/utils/image'
 const router = useRouter()
 const orders = ref([])
 const payingId = ref(null)
+// 审计修复（P1-10）：支付方式可选（1=余额 / 2=模拟支付宝）
+const payType = ref(1)
 
 /** 商品图兜底。 */
 function resolvedItemImage(item) {
@@ -84,9 +101,11 @@ onMounted(() => {
 })
 
 async function handlePay(order) {
+  // 审计修复（P1-10）：并发互斥——已有订单在支付中时直接忽略，避免同一用户并发重复扣款
+  if (payingId.value !== null) return
   payingId.value = order.orderId
   try {
-    await request.payOrder(order.orderId, { payType: 1 })
+    await request.payOrder(order.orderId, { payType: payType.value })
     ElMessage.success('支付成功')
     // 移除已支付订单
     orders.value = orders.value.filter((o) => o.orderId !== order.orderId)
@@ -94,7 +113,7 @@ async function handlePay(order) {
       router.push('/orders')
     }
   } catch {
-    ElMessage.error('支付失败')
+    // 错误提示由拦截器统一弹出，避免重复提示
   } finally {
     payingId.value = null
   }
@@ -123,6 +142,21 @@ async function handlePay(order) {
 }
 .batch-tip {
   margin-bottom: 16px;
+}
+.pay-method-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 12px 18px;
+  background: #fff;
+  border: 1px solid #eef0f4;
+  border-radius: 12px;
+}
+.pay-method-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #334155;
 }
 .order-card {
   background: #fff;

@@ -3,7 +3,7 @@
     <el-card>
       <h3>运费模板</h3>
       <el-form :model="form" label-width="120px" style="max-width: 600px; margin-top: 20px">
-        <el-form-item label="模板名称"><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="模板名称" required><el-input v-model="form.name" placeholder="如：默认运费模板" /></el-form-item>
         <el-form-item label="默认运费">
           <el-input-number v-model="form.defaultFee" :min="0" :step="0.5" />
         </el-form-item>
@@ -11,7 +11,11 @@
           <el-input-number v-model="form.freeShippingThreshold" :min="0" :step="10" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="saveTemplate">保存</el-button>
+          <!-- 审计修复（P1-4）：已有模板时带上 id 走更新，避免每次保存都新建重复记录 -->
+          <el-button type="primary" :loading="saving" @click="saveTemplate">
+            {{ form.id ? '更新模板' : '保存' }}
+          </el-button>
+          <el-tag v-if="form.id" type="info" style="margin-left: 10px">已加载已有模板（ID: {{ form.id }}）</el-tag>
         </el-form-item>
       </el-form>
     </el-card>
@@ -46,14 +50,15 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
-const form = ref({ name: '', defaultFee: 10, freeShippingThreshold: 99, regionRules: [] })
-async function saveTemplate() {
-  try {
-    await request.saveFreightTemplate(form.value)
-    ElMessage.success('保存成功')
-  } catch {}
-}
-
+// 审计修复（P1-4）：字段名对齐后端 FreightTemplate（regionRuleJson），并携带 id 支持更新
+const form = ref({
+  id: null,
+  name: '默认运费模板',
+  defaultFee: 10,
+  freeShippingThreshold: 99,
+  regionRuleJson: '[]'
+})
+const saving = ref(false)
 // 运费试算
 const calcForm = ref({ province: '', goodsAmount: 0 })
 const calcLoading = ref(false)
@@ -61,6 +66,7 @@ const calcResult = ref(null)
 const shopInfo = ref({})
 
 onMounted(async () => {
+  await loadTemplate()
   try {
     shopInfo.value = await request.getShopInfo()
   } catch {
@@ -68,6 +74,48 @@ onMounted(async () => {
   }
 })
 
+// 审计修复（P1-4）：回显商家首条已有模板，保存时带 id 走更新
+async function loadTemplate() {
+  try {
+    const list = await request.getFreightTemplates()
+    const first = Array.isArray(list) ? list[0] : list?.records?.[0]
+    if (first) {
+      form.value.id = first.id ?? null
+      form.value.name = first.name || form.value.name
+      form.value.defaultFee = Number(first.defaultFee ?? form.value.defaultFee)
+      form.value.freeShippingThreshold = Number(first.freeShippingThreshold ?? form.value.freeShippingThreshold)
+      form.value.regionRuleJson = first.regionRuleJson || '[]'
+    }
+  } catch {
+    // 无模板或接口失败：保持默认值，允许商家首次创建
+  }
+}
+
+async function saveTemplate() {
+  if (!form.value.name || !form.value.name.trim()) {
+    ElMessage.warning('请填写模板名称')
+    return
+  }
+  saving.value = true
+  try {
+    await request.saveFreightTemplate({
+      id: form.value.id ?? undefined,
+      name: form.value.name.trim(),
+      defaultFee: form.value.defaultFee,
+      freeShippingThreshold: form.value.freeShippingThreshold,
+      regionRuleJson: form.value.regionRuleJson
+    })
+    ElMessage.success(form.value.id ? '更新成功' : '保存成功')
+    // 新建后重新加载，拿到服务端生成的 id，后续保存即走更新
+    await loadTemplate()
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    saving.value = false
+  }
+}
+
+// 运费试算
 async function doCalculateFreight() {
   if (!calcForm.value.province) {
     ElMessage.warning('请输入省份')
@@ -85,7 +133,7 @@ async function doCalculateFreight() {
       province: calcForm.value.province,
       goodsAmount: calcForm.value.goodsAmount
     })
-    calcResult.value = res.freight ?? res
+    calcResult.value = res?.freight ?? res
   } catch {
     ElMessage.error('试算运费失败')
   } finally {

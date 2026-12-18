@@ -81,7 +81,10 @@ function buildDateRange(g) {
   if (g === 'day') start.setDate(start.getDate() - 30)
   else if (g === 'week') start.setDate(start.getDate() - 90)
   else start.setMonth(start.getMonth() - 12)
-  const fmt = (d) => d.toISOString().slice(0, 10)
+  // 审计修复（P1-10）：toISOString() 走 UTC，东八区在 00:00~08:00 会退到前一天，
+  // 导致日期区间整体偏移一天（统计数据少一天）。改用本地年月日拼接。
+  const fmt = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return { start: fmt(start), end: fmt(end) }
 }
 

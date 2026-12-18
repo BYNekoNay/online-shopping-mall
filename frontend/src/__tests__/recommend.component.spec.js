@@ -27,9 +27,13 @@ const {
   recommendClickMock: vi.fn()
 }))
 
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: pushMock })
-}))
+// 只替换 useRouter（提供 push 断言），其余 vue-router 导出保持真实：
+// ProductCard → api/cart → utils/request → router/index.js 会调用 createRouter，
+// 若整模块 mock 掉会因缺少 createRouter 导致整个用例文件收集失败。
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, useRouter: () => ({ push: pushMock }) }
+})
 
 vi.mock('@/api/recommend', () => ({
   getRecommendations: getRecommendationsMock,

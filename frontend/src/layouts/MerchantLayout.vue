@@ -46,6 +46,8 @@ const shopStatus = computed(() => merchantStore.shopStatus)
 
 const titleMap = {
   '/merchant/shop/info': '店铺管理',
+  '/merchant/shop/decoration': '店铺装修',
+  '/merchant/shop/freight': '运费模板',
   '/merchant/products': '商品管理',
   '/merchant/orders': '订单管理',
   '/merchant/refunds': '售后处理',
@@ -55,11 +57,27 @@ const titleMap = {
 }
 const currentTitle = computed(() => titleMap[currentRoute.value] || '商家后台')
 
+// 审计修复（P1-14）：补齐 -1（未申请）/3（已禁用）分支，
+// 并给正常商家菜单补上此前无入口的「店铺装修」「运费模板」两个孤儿路由
 const menuItems = computed(() => {
   if (shopStatus.value === 0) return [{ index: '/merchant/apply-pending', icon: EditPen, title: '审核中' }]
   if (shopStatus.value === 2) return [{ index: '/merchant/apply', icon: EditPen, title: '重新入驻' }]
+  if (shopStatus.value === 3) {
+    return [
+      { index: '/merchant/apply-pending', icon: EditPen, title: '店铺已禁用' },
+      { index: '/merchant/apply', icon: EditPen, title: '重新入驻' }
+    ]
+  }
+  if (shopStatus.value === -1) {
+    return [
+      { index: '/merchant/apply', icon: EditPen, title: '商家入驻' },
+      { index: '/merchant/apply-pending', icon: EditPen, title: '审核进度' }
+    ]
+  }
   return [
     { index: '/merchant/shop/info', icon: Shop, title: '店铺管理' },
+    { index: '/merchant/shop/decoration', icon: EditPen, title: '店铺装修' },
+    { index: '/merchant/shop/freight', icon: Shop, title: '运费模板' },
     { index: '/merchant/products', icon: Goods, title: '商品管理' },
     { index: '/merchant/orders', icon: Document, title: '订单管理' },
     { index: '/merchant/refunds', icon: RefreshRight, title: '售后处理' },

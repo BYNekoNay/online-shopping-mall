@@ -9,7 +9,7 @@
         class="card-image"
       />
       <span v-if="tagText" class="card-tag">{{ tagText }}</span>
-      <button v-if="showAdd" type="button" class="card-add-btn" title="加入购物车" @click.stop="handleAddToCart">
+      <button v-if="showAdd && isConsumer" type="button" class="card-add-btn" title="加入购物车" @click.stop="handleAddToCart">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="9" cy="21" r="1.4" />
           <circle cx="19" cy="21" r="1.4" />
@@ -42,6 +42,7 @@ import { ElMessage } from 'element-plus'
 import { resolveImg } from '@/utils/image'
 import { addToCart as addToCartApi } from '@/api/cart'
 import { useCartStore } from '@/store/cart'
+import { useUserStore } from '@/store/user'
 
 /**
  * 现代电商风商品卡片（消费者端商品网格通用）。
@@ -111,14 +112,36 @@ function handleClick() {
   router.push(`/product/${productId.value}`)
 }
 
+/**
+ * 审计修复（P1-9）：快捷加购仅对消费者（role === 1 且已登录）展示；
+ * 惰性访问 store，无 Pinia 环境（单测）降级为隐藏，不抛异常。
+ */
+const isConsumer = computed(() => {
+  try {
+    const userStore = useUserStore()
+    return !!userStore.token && Number(userStore.role) === 1
+  } catch {
+    return false
+  }
+})
+
 async function handleAddToCart() {
   if (productId.value == null) return
+  // 多规格商品：卡片无法选规格，直接跳详情页
+  if (Array.isArray(props.item?.skuList) && props.item.skuList.length > 0) {
+    router.push(`/product/${productId.value}`)
+    return
+  }
   try {
     await addToCartApi({ productId: productId.value, skuId: null, quantity: 1 })
     ElMessage.success('已加入购物车')
     cartStore.fetchList()
-  } catch {
-    // 未登录/参数错误由请求拦截器统一提示
+  } catch (err) {
+    // 审计修复（P1-9）：后端提示需选规格时，跳转详情页完成选规格
+    const msg = String(err?.message || err?.response?.data?.message || '')
+    if (msg.includes('规格')) {
+      router.push(`/product/${productId.value}`)
+    }
   }
 }
 </script>

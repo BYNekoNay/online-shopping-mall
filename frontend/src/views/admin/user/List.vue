@@ -13,8 +13,9 @@
           <el-tag :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
         </template>
         <template #action="{ row }">
+          <!-- 审计修复（P1-7）：改单向绑定，避免 v-model 先把 row.role 改成新值，导致 changeRole 里 original===role 恒早退 -->
           <el-select
-            v-model="row.role"
+            :model-value="row.role"
             size="small"
             style="width: 100px; margin-right: 6px"
             @change="(val) => changeRole(row, val)"
@@ -137,6 +138,7 @@ async function load() {
 
 function handleSearch(values) {
   filters.value = { ...values }
+  pageNum.value = 1 // 审计修复（P1-7）：搜索后必须回到第 1 页，否则停留在越界页码会看到空列表
   load()
 }
 
@@ -163,15 +165,17 @@ async function toggleStatus(row) {
 
 async function changeRole(row, role) {
   const original = row.role
-  if (original === role) return
+  if (Number(original) === Number(role)) return
   try {
     await ElMessageBox.confirm(`确认将用户 ${row.username} 的角色改为「${roleMap[role]}」？`, '提示', {
       type: 'warning'
     })
     await request.updateUserRole(row.id, { role })
+    // 审计修复（P1-7）：接口成功后手动回写，单向绑定下不会自动更新
+    row.role = role
     ElMessage.success('角色修改成功，该用户需重新登录后生效')
   } catch {
-    row.role = original // 取消或失败时回滚下拉选择
+    // 取消/失败：下拉保持原值（单向绑定，无需回滚数据）
   }
 }
 

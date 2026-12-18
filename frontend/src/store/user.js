@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { useCartStore } from './cart'
+import { useMerchantStore } from './merchant'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
@@ -35,6 +37,18 @@ export const useUserStore = defineStore('user', () => {
     localStorage.removeItem('role')
     localStorage.removeItem('nickname')
     localStorage.removeItem('user')
+    // 审计修复（P1-11）：统一重置购物车与商家状态，
+    // 避免上一账号的购物车条目/店铺审核状态残留到下一个登录用户。
+    try {
+      useCartStore().clear()
+    } catch {
+      // Pinia 未初始化（极早期调用）时忽略
+    }
+    try {
+      useMerchantStore().reset()
+    } catch {
+      // 同上
+    }
   }
 
   return { token, userId, role, nickname, setUser, logout }

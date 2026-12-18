@@ -480,14 +480,41 @@ def verify_sql(sql, schema):
     return problems, checked
 
 
+def normalize_products():
+    """审计修复（P1-16③）：让 product 的标价/库存与 SKU 保持一致。
+
+    * 有 SKU 的商品：price = min(sku.price)，stock = sum(sku.stock)
+      （原来 14 个商品出现"商品库存 100 但两个 SKU 合计 140"的矛盾，
+       商品 130 更是标价高于最低规格价，详情页切换规格后价格倒挂）；
+    * 若标价仍不低于原价，自动抬高原价，保证"原价 > 现价"的展示语义。
+    """
+    normalized = []
+    for p in PRODUCTS:
+        specs = list(p[10])
+        if p[0] in EXTRA_SKUS:
+            specs.append(EXTRA_SKUS[p[0]])
+        price = p[4]
+        original = p[5]
+        stock = p[6]
+        if specs:
+            stock = sum(int(s[2]) for s in specs)
+            price = min(s[1] for s in specs)
+            if original is None or float(original) <= float(price):
+                original = round(float(price) * 1.2, 2)
+        normalized.append((p[0], p[1], p[2], p[3], price, original, stock,
+                           p[7], p[8], p[9], p[10]))
+    return normalized
+
+
 def build():
     lines = []
     w = lines.append
+    products = normalize_products()
 
     # ---------------- 索引准备 ----------------
-    product_by_id = {p[0]: p for p in PRODUCTS}
+    product_by_id = {p[0]: p for p in products}
     online_by_cluster = {c: [] for c in CLUSTERS}
-    for p in PRODUCTS:
+    for p in products:
         if p[8] != 1:
             continue
         for cname, cats in CLUSTERS.items():
@@ -500,7 +527,7 @@ def build():
     sku_rows = []          # (id, product_id, spec_json, price, stock, image)
     skus_of_product = {}
     sku_id = 0
-    for p in PRODUCTS:
+    for p in products:
         ids = []
         specs = list(p[10])
         if p[0] in EXTRA_SKUS:
@@ -681,10 +708,14 @@ def build():
                 'handle': None if status == 6 else '审核通过，款项已原路退回',
                 'create': ago(days=day_ago, hours=2),
             })
+
+        # 审计修复（P1-16①）：仅"已退款(status=7)"才产生积分扣回流水，且 type 统一为 3（扣回）。
+        # 原实现把 status=6（待审核退款）也提前扣分，并错用 type=4，导致退款未通过就先扣用户积分。
+        if status == 7:
             pr_id += 1
             points_records.append({
                 'id': pr_id, 'user_id': uid, 'change': -int(pay_amount // 10),
-                'type': 4, 'order_id': order_id, 'create': ago(days=day_ago, hours=3),
+                'type': 3, 'order_id': order_id, 'create': ago(days=day_ago, hours=3),
             })
 
         # 购买行为（已支付订单）
@@ -774,13 +805,15 @@ def build():
                                  ago(days=random.randint(1, 20)) if status == 1 else None,
                                  None, ago(days=random.randint(0, 25))))
 
-    # ---------------- 促销（2 个 GLOBAL 供首页展示 + 3 个 SHOP 参与计价） ----------------
+    # ---------------- 促销（全部 SHOP 级：后端 validatePromotion 仅支持 SHOP） ----------------
+    # 审计修复（P1-16②）：原 2 条 GLOBAL 促销违反后端约束（scope 仅 SHOP + scopeId 必填），
+    # 管理端编辑/新建会被 400 拒绝，促销计价也永远匹配不到；现全部绑定有效营业店铺（1~5）。
     gift_product = 145
     gift_sku = skus_of_product[gift_product][0]
     promotions = [
-        ('全场新人专享 满99减10', 2, '{"threshold":99,"reduce":10}', 'GLOBAL', 0,
+        ('数码店新人专享 满99减10', 2, '{"threshold":99,"reduce":10}', 'SHOP', 1,
          ago(days=10), ahead(days=20), 1),
-        ('平台限时 满299减30', 2, '{"threshold":299,"reduce":30}', 'GLOBAL', 0,
+        ('美妆店限时 满299减30', 2, '{"threshold":299,"reduce":30}', 'SHOP', 5,
          ago(days=5), ahead(days=15), 1),
         ('数码店满1000减100', 2, '{"threshold":1000,"reduce":100}', 'SHOP', 1,
          ago(days=7), ahead(days=23), 1),
@@ -860,7 +893,7 @@ def build():
     for uid, pid, btype, weight, texpr in behaviors:
         interacted.setdefault(uid, set()).add(pid)
 
-    hot_global = sorted([p[0] for p in PRODUCTS if p[8] == 1], key=lambda x: (-product_by_id[x][7], x))
+    hot_global = sorted([p[0] for p in products if p[8] == 1], key=lambda x: (-product_by_id[x][7], x))
 
     # 与后端 RecommendCalculateService 保持一致的常量（保证导入后首页"换一批"直接可用）
     RECOMMEND_NUM = 20        # 每用户生成池大小（对齐 RECOMMEND_NUM=20）
@@ -923,7 +956,7 @@ def build():
         try:
             with open(pool_file, encoding='utf-8') as f:
                 raw_pool = json.load(f).get('pool', {})
-            online_ids = {p[0] for p in PRODUCTS if p[8] == 1}
+            online_ids = {p[0] for p in products if p[8] == 1}
             for uid_str, items in raw_pool.items():
                 uid = int(uid_str)
                 valid = [it for it in items if it.get('productId') in online_ids]
@@ -1073,7 +1106,7 @@ def build():
                  % (p[0], p[1], p[2], q(p[3]), q('/images/p%d.jpg' % p[0]),
                     q('["/images/p%d.jpg"]' % p[0]), q('<p>%s</p>' % p[9]),
                     money(p[4]), money(p[5]), p[6], p[7], p[8])
-                 for p in PRODUCTS) + ';')
+                 for p in products) + ';')
     w('')
 
     # SKU
@@ -1177,7 +1210,7 @@ def build():
     w('')
 
     # 促销
-    w('-- 18. 促销活动（GLOBAL 供首页展示，SHOP 参与下单计价；含 1 条已下线）')
+    w('-- 18. 促销活动（全部 SHOP 级并绑定营业店铺 1~5；含 1 条已下线）')
     w('INSERT INTO `promotion` (`name`, `type`, `rule_json`, `scope`, `scope_id`, `start_time`, `end_time`, `status`) VALUES')
     w(',\n'.join('  (%s, %d, %s, %s, %d, %s, %s, %d)'
                  % (q(p[0]), p[1], q(p[2]), q(p[3]), p[4], p[5], p[6], p[7]) for p in promotions) + ';')
@@ -1305,8 +1338,8 @@ def build():
     print('分类(新增): %d' % len(NEW_CATEGORIES))
     print('店铺: %d' % len(SHOPS))
     print('商品: %d (上架 %d / 待审核 %d / 下架 %d)'
-          % (len(PRODUCTS), sum(1 for p in PRODUCTS if p[8] == 1),
-             sum(1 for p in PRODUCTS if p[8] == 2), sum(1 for p in PRODUCTS if p[8] == 0)))
+          % (len(products), sum(1 for p in products if p[8] == 1),
+             sum(1 for p in products if p[8] == 2), sum(1 for p in products if p[8] == 0)))
     print('SKU: %d' % len(sku_rows))
     print('用户: %d (消费者 %d / 商家 %d / 管理员 1)'
           % (len(user_rows), len(CONSUMERS), len(MERCHANTS)))

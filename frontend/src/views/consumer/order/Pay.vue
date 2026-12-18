@@ -7,9 +7,18 @@
       </div>
       <div class="order-info">
         <span class="info-label">订单金额</span>
-        <span class="pay-amount">¥{{ orderDetail.payAmount }}</span>
+        <span class="pay-amount">¥{{ orderDetail.payAmount ?? '0.00' }}</span>
       </div>
-      <div class="pay-methods">
+      <!-- 审计修复（P1-10）：订单非"待支付"时给出状态提示，避免已支付/已取消订单重复提交支付 -->
+      <el-alert
+        v-if="statusGuardText"
+        :title="statusGuardText"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="status-guard"
+      />
+      <div class="pay-methods" v-if="!statusGuardText">
         <div class="method-title">支付方式</div>
         <el-radio-group v-model="payType" class="method-group">
           <el-radio :value="1" class="method-item" border>
@@ -22,15 +31,22 @@
           </el-radio>
         </el-radio-group>
       </div>
-      <el-button type="primary" size="large" :loading="paying" class="pay-btn" @click="handlePay">
-        确认支付
+      <el-button
+        type="primary"
+        size="large"
+        :loading="paying"
+        :disabled="!!statusGuardText"
+        class="pay-btn"
+        @click="handlePay"
+      >
+        {{ statusGuardText ? '当前订单不可支付' : '确认支付' }}
       </el-button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/order'
@@ -42,6 +58,23 @@ const payType = ref(1)
 const paying = ref(false)
 const payResult = ref(null)
 
+// 审计修复（P1-10）：status !== 0（待支付）时禁止支付
+const statusGuardText = computed(() => {
+  const status = orderDetail.value?.status
+  if (status === undefined || status === null) return ''
+  if (Number(status) === 0) return ''
+  const map = {
+    1: '该订单已支付，无需重复支付',
+    2: '该订单已发货，无需支付',
+    3: '该订单已完成，无需支付',
+    4: '该订单已完成，无需支付',
+    5: '该订单已取消，无法支付',
+    6: '该订单退款中，无法支付',
+    7: '该订单已退款，无法支付'
+  }
+  return map[Number(status)] || '当前订单状态不可支付'
+})
+
 onMounted(async () => {
   try {
     orderDetail.value = await request.getOrderDetail(route.params.id)
@@ -51,6 +84,8 @@ onMounted(async () => {
 })
 
 async function handlePay() {
+  // 审计修复（P1-10）：状态守卫 + 防连点
+  if (paying.value || statusGuardText.value) return
   paying.value = true
   try {
     const res = await request.payOrder(route.params.id, { payType: payType.value })
@@ -58,7 +93,7 @@ async function handlePay() {
     ElMessage.success('支付成功')
     router.push('/orders')
   } catch {
-    // error handled
+    // 错误提示由拦截器统一弹出
   } finally {
     paying.value = false
   }
@@ -110,6 +145,9 @@ async function handlePay() {
 }
 .pay-methods {
   margin-top: 20px;
+}
+.status-guard {
+  margin-top: 16px;
 }
 .method-title {
   font-size: 15px;

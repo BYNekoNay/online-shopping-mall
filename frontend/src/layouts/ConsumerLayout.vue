@@ -16,16 +16,20 @@
             <router-link to="/register" class="action-link action-register">注册</router-link>
           </template>
           <template v-else>
-            <router-link to="/cart" class="action-link cart-link">
+            <!-- 审计修复（P1-14）：购物车/订单/收藏/优惠券/积分均为消费者专属入口，
+                 商家(role=2)/管理员(role=3) 访问会被后端 10003 拒绝并整体跳 /403 -->
+            <router-link v-if="isConsumer" to="/cart" class="action-link cart-link">
               <el-badge :value="cartCount" :max="99" :hidden="cartCount === 0">
                 <el-icon :size="20"><ShoppingCart /></el-icon>
               </el-badge>
             </router-link>
-            <router-link to="/orders" class="action-link">我的订单</router-link>
+            <router-link v-if="isConsumer" to="/orders" class="action-link">我的订单</router-link>
             <router-link v-if="role === 3" to="/admin/dashboard" class="action-link action-admin">管理后台</router-link>
             <router-link v-if="role === 2" to="/merchant/products" class="action-link action-admin"
               >商家中心</router-link
             >
+            <!-- 审计修复（P1-14）：消费者可申请入驻 -->
+            <router-link v-if="isConsumer" to="/merchant/apply" class="action-link">商家入驻</router-link>
             <el-dropdown trigger="click">
               <span class="user-dropdown">
                 <el-avatar :size="32" class="user-avatar">{{ nickname?.charAt(0) || 'U' }}</el-avatar>
@@ -35,11 +39,25 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <router-link to="/user/profile"><el-dropdown-item>个人中心</el-dropdown-item></router-link>
-                  <router-link to="/user/addresses"><el-dropdown-item>收货地址</el-dropdown-item></router-link>
-                  <router-link to="/user/favorites"><el-dropdown-item>我的收藏</el-dropdown-item></router-link>
-                  <router-link to="/user/coupons"><el-dropdown-item>我的优惠券</el-dropdown-item></router-link>
-                  <router-link to="/user/points"><el-dropdown-item>我的积分</el-dropdown-item></router-link>
-                  <router-link to="/user/points-mall"><el-dropdown-item>积分商城</el-dropdown-item></router-link>
+                  <router-link v-if="isConsumer" to="/user/addresses"
+                    ><el-dropdown-item>收货地址</el-dropdown-item></router-link
+                  >
+                  <router-link v-if="isConsumer" to="/user/favorites"
+                    ><el-dropdown-item>我的收藏</el-dropdown-item></router-link
+                  >
+                  <!-- 审计修复（P1-14）：/user/history 路由此前无任何入口 -->
+                  <router-link v-if="isConsumer" to="/user/history"
+                    ><el-dropdown-item>浏览历史</el-dropdown-item></router-link
+                  >
+                  <router-link v-if="isConsumer" to="/user/coupons"
+                    ><el-dropdown-item>我的优惠券</el-dropdown-item></router-link
+                  >
+                  <router-link v-if="isConsumer" to="/user/points"
+                    ><el-dropdown-item>我的积分</el-dropdown-item></router-link
+                  >
+                  <router-link v-if="isConsumer" to="/user/points-mall"
+                    ><el-dropdown-item>积分商城</el-dropdown-item></router-link
+                  >
                   <el-dropdown-item divided @click="handleLogout">退出登录</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -78,6 +96,8 @@ const userStore = useUserStore()
 const cartStore = useCartStore()
 const token = computed(() => userStore.token)
 const role = computed(() => userStore.role)
+// 审计修复（P1-14）：消费者专属入口（购物车/订单/收藏/优惠券/积分）仅对 role === 1 展示
+const isConsumer = computed(() => Number(userStore.role) === 1)
 const nickname = computed(() => userStore.nickname)
 // 已登录时展示购物车角标数量
 const cartCount = computed(() => cartStore.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0))

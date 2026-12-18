@@ -42,33 +42,43 @@
           </el-select>
         </el-form-item>
         <el-form-item label="范围">
+          <!-- 审计修复（P1-5）：后端仅支持 SHOP（店铺级），原实现的 PLATFORM/CATEGORY/PRODUCT 必然 400 -->
           <el-select v-model="form.scope" placeholder="选择范围">
-            <el-option label="全平台" value="PLATFORM" />
             <el-option label="店铺" value="SHOP" />
-            <el-option label="分类" value="CATEGORY" />
-            <el-option label="商品" value="PRODUCT" />
           </el-select>
         </el-form-item>
-        <el-form-item label="范围ID" v-if="form.scope !== 'PLATFORM'">
-          <el-input-number v-model="form.scopeId" :min="0" />
+        <el-form-item label="店铺" v-if="form.scope === 'SHOP'" required>
+          <el-select v-model="form.scopeId" placeholder="请选择店铺" style="width: 100%">
+            <el-option v-for="s in shops" :key="s.id" :label="`${s.name}（ID: ${s.id}）`" :value="s.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="折扣比例" v-if="form.type === 1">
           <el-input-number v-model="form.discountPercent" :min="0.1" :max="1" :step="0.1" :precision="1" />
           <span style="margin-left: 8px; color: #999">例：0.8 表示 8 折</span>
         </el-form-item>
-        <el-form-item label="满减门槛" v-if="form.type === 2">
+        <el-form-item label="满减门槛" v-if="form.type === 2 || form.type === 3">
           <el-input-number v-model="form.threshold" :min="0" :step="10" />
         </el-form-item>
         <el-form-item label="减免金额" v-if="form.type === 2">
           <el-input-number v-model="form.reduce" :min="0" :step="1" />
         </el-form-item>
+        <!-- 审计修复（P1-5）：满赠（type=3）规则此前未提供任何输入项，ruleJson 恒为空 {} -->
+        <el-form-item label="赠品商品ID" v-if="form.type === 3">
+          <el-input-number v-model="form.giftProductId" :min="0" />
+        </el-form-item>
+        <el-form-item label="赠品SKU ID" v-if="form.type === 3">
+          <el-input-number v-model="form.giftSkuId" :min="0" />
+        </el-form-item>
+        <el-form-item label="赠送数量" v-if="form.type === 3">
+          <el-input-number v-model="form.giftQuantity" :min="1" />
+        </el-form-item>
         <el-form-item label="套餐价" v-if="form.type === 4">
           <el-input-number v-model="form.packagePrice" :min="0" :step="1" />
         </el-form-item>
-        <el-form-item label="开始时间">
+        <el-form-item label="开始时间" required>
           <el-date-picker v-model="form.startTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" />
         </el-form-item>
-        <el-form-item label="结束时间">
+        <el-form-item label="结束时间" required>
           <el-date-picker v-model="form.endTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" />
         </el-form-item>
       </el-form>
@@ -84,21 +94,31 @@ import AppDialog from '@/components/common/AppDialog.vue'
 import request from '@/api/admin'
 
 const list = ref([])
+const shops = ref([])
 const dialogVisible = ref(false)
 const editing = ref(false)
-const form = ref({
-  id: null,
-  name: '',
-  type: 1,
-  scope: 'PLATFORM',
-  scopeId: 0,
-  startTime: '',
-  endTime: '',
-  discountPercent: 0.8,
-  threshold: 100,
-  reduce: 20,
-  packagePrice: 299
-})
+
+// 审计修复（P1-5）：默认 scope 与后端一致（仅 SHOP 受支持），scopeId 必填
+function emptyForm() {
+  return {
+    id: null,
+    name: '',
+    type: 1,
+    scope: 'SHOP',
+    scopeId: null,
+    startTime: '',
+    endTime: '',
+    discountPercent: 0.8,
+    threshold: 100,
+    reduce: 20,
+    giftProductId: null,
+    giftSkuId: null,
+    giftQuantity: 1,
+    packagePrice: 299
+  }
+}
+
+const form = ref(emptyForm())
 
 const promotionColumns = [
   { prop: 'id', label: 'ID', width: 80 },
@@ -130,53 +150,87 @@ async function load() {
   }
 }
 
+// 促销范围仅支持店铺级，需要店铺下拉数据源
+async function loadShops() {
+  try {
+    const data = await request.getShops({ pageNum: 1, pageSize: 200 })
+    shops.value = data?.records || data || []
+  } catch {
+    shops.value = []
+  }
+}
+
 function showCreateDialog() {
   editing.value = false
-  form.value = {
-    id: null,
-    name: '',
-    type: 1,
-    scope: 'PLATFORM',
-    scopeId: 0,
-    startTime: '',
-    endTime: '',
-    discountPercent: 0.8,
-    threshold: 100,
-    reduce: 20,
-    packagePrice: 299
-  }
+  form.value = emptyForm()
   dialogVisible.value = true
 }
 
 function editRow(row) {
   editing.value = true
-  form.value = { ...row }
+  form.value = { ...emptyForm(), ...row }
   try {
     const rule = JSON.parse(row.ruleJson || '{}')
-    form.value.discountPercent = rule.discountPercent || 0.8
-    form.value.threshold = rule.threshold || 100
-    form.value.reduce = rule.reduce || 20
-    form.value.packagePrice = rule.packagePrice || 299
-  } catch {}
+    if (rule.discountPercent != null) form.value.discountPercent = rule.discountPercent
+    if (rule.threshold != null) form.value.threshold = rule.threshold
+    if (rule.reduce != null) form.value.reduce = rule.reduce
+    if (rule.packagePrice != null) form.value.packagePrice = rule.packagePrice
+    // 满赠规则回填
+    if (rule.giftProductId != null) form.value.giftProductId = rule.giftProductId
+    if (rule.giftSkuId != null) form.value.giftSkuId = rule.giftSkuId
+    if (rule.giftQuantity != null) form.value.giftQuantity = rule.giftQuantity
+  } catch {
+    // ruleJson 非 JSON：保留默认值
+  }
   dialogVisible.value = true
 }
 
+// 审计修复（P1-5）：type=3（满赠）此前恒返回 '{}'，等于创建了一张永不生效的促销
 function buildRuleJson() {
-  const { type, discountPercent, threshold, reduce, packagePrice } = form.value
+  const { type, discountPercent, threshold, reduce, giftProductId, giftSkuId, giftQuantity, packagePrice } =
+    form.value
   if (type === 1) return JSON.stringify({ discountPercent })
   if (type === 2) return JSON.stringify({ threshold, reduce })
+  if (type === 3) {
+    return JSON.stringify({
+      threshold,
+      giftProductId: giftProductId ?? null,
+      giftSkuId: giftSkuId ?? null,
+      giftQuantity: giftQuantity ?? 1
+    })
+  }
   if (type === 4) return JSON.stringify({ packagePrice })
   return '{}'
 }
 
 async function submit() {
+  if (!form.value.name || !form.value.name.trim()) {
+    ElMessage.warning('请填写促销名称')
+    return
+  }
+  if (!form.value.scopeId) {
+    ElMessage.warning('请选择适用店铺')
+    return
+  }
+  if (!form.value.startTime || !form.value.endTime) {
+    ElMessage.warning('请选择活动开始/结束时间')
+    return
+  }
+  if (form.value.type === 3 && !form.value.giftProductId) {
+    ElMessage.warning('满赠活动请填写赠品商品')
+    return
+  }
   const payload = {
     ...form.value,
+    name: form.value.name.trim(),
     ruleJson: buildRuleJson()
   }
   delete payload.discountPercent
   delete payload.threshold
   delete payload.reduce
+  delete payload.giftProductId
+  delete payload.giftSkuId
+  delete payload.giftQuantity
   delete payload.packagePrice
   try {
     if (editing.value && form.value.id) {
@@ -188,7 +242,9 @@ async function submit() {
     }
     dialogVisible.value = false
     load()
-  } catch {}
+  } catch {
+    // 错误提示由拦截器统一弹出
+  }
 }
 
 async function offlineRow(row) {
@@ -209,7 +265,10 @@ async function deleteRow(row) {
   } catch {}
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadShops()
+})
 </script>
 
 <style scoped>

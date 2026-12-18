@@ -180,7 +180,9 @@ const routes = [
       { path: 'dicts', name: 'AdminDicts', component: () => import('@/views/admin/system/Dicts.vue') },
       { path: 'config', name: 'AdminConfig', component: () => import('@/views/admin/system/Config.vue') }
     ]
-  }
+  },
+  // 审计修复（P1-15）：未知路径兜底回首页，避免用户停在白屏路由
+  { path: '/:pathMatch(.*)*', redirect: '/' }
 ]
 
 const router = createRouter({

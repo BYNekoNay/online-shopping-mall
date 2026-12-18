@@ -33,8 +33,9 @@
             </div>
             <div class="price-panel">
               <div class="price-row">
-                <span class="price">¥{{ product.price }}</span>
-                <span class="original-price" v-if="product.originalPrice">¥{{ product.originalPrice }}</span>
+                <!-- 审计修复（P1-8）：切换 SKU 后主价需联动 displayPrice -->
+                <span class="price">¥{{ displayPrice }}</span>
+                <span class="original-price" v-if="product.originalPrice && !selectedSku">¥{{ product.originalPrice }}</span>
                 <span class="price-off" v-if="discountRate">约 {{ discountRate }} 折</span>
               </div>
               <div class="rating-sales-row">
@@ -46,8 +47,8 @@
                 <span class="dot-sep"></span>
                 <span class="sales-num">销量 {{ product.sales || 0 }}</span>
                 <span class="dot-sep"></span>
-                <span class="stock-num" :class="{ 'sold-out-text': product.stock === 0 }">
-                  {{ product.stock > 0 ? `库存 ${product.stock}` : '已售罄' }}
+                <span class="stock-num" :class="{ 'sold-out-text': displayStock === 0 }">
+                  {{ displayStock > 0 ? `库存 ${displayStock}` : '已售罄' }}
                 </span>
               </div>
             </div>
@@ -55,8 +56,16 @@
               <h4>选择规格</h4>
               <div class="sku-options">
                 <el-radio-group v-model="selectedSkuId" @change="onSkuChange">
-                  <el-radio v-for="sku in product.skuList" :key="sku.id" :value="sku.id" border>
-                    {{ sku.specJson }} ¥{{ sku.price }}
+                  <el-radio
+                    v-for="sku in product.skuList"
+                    :key="sku.id"
+                    :value="sku.id"
+                    :disabled="Number(sku.stock) <= 0"
+                    border
+                  >
+                    <!-- 审计修复（P1-8）：specJson 是 JSON（{"颜色":"黑"}），直接展示会露出花括号 -->
+                    {{ formatSpec(sku.specJson) }} ¥{{ sku.price }}
+                    <span v-if="Number(sku.stock) <= 0" class="sku-sold-out">（缺货）</span>
                   </el-radio>
                 </el-radio-group>
               </div>
@@ -68,7 +77,13 @@
               <span class="service-item">✓ 极速发货</span>
             </div>
             <div class="actions">
-              <el-button type="primary" size="large" :disabled="!canAddToCart" @click="addToCart">
+              <el-button
+                type="primary"
+                size="large"
+                :disabled="!canAddToCart"
+                :loading="addToCartLoading"
+                @click="addToCart"
+              >
                 {{ canAddToCartText }}
               </el-button>
               <!-- FRONT-10 修复：收藏/取消收藏入口（此前收藏功能无任何 UI 入口，功能不可达） -->
@@ -140,6 +155,7 @@ const productId = computed(() => String(route.params.id ?? ''))
 const loading = ref(false)
 const product = ref({})
 const selectedSkuId = ref(null)
+const addToCartLoading = ref(false)
 const reviews = ref([])
 const rating = ref(null)
 // 审计修复（P0-14）：收藏接口为消费者接口，商家/管理员打开商品详情页调用它会被路由守卫踢到 /403。
@@ -206,30 +222,72 @@ const galleryImages = computed(() => {
   }
   if (list.length === 0 && product.value.mainImage) list = [product.value.mainImage]
   if (list.length === 0) list = ['']
+  // 审计修复（P1-8）：所选 SKU 有专属图片时置顶为主图
+  const skuImage = selectedSku.value?.image
+  if (skuImage) {
+    const rawSkuImage = String(skuImage).trim()
+    if (rawSkuImage && !list.includes(rawSkuImage)) list = [rawSkuImage, ...list]
+  }
   return list.map((src) => resolveImg(src, seed, 600, 600))
 })
 
 const selectedSku = computed(() => {
   if (!product.value.skuList || !selectedSkuId.value) return null
-  return product.value.skuList.find((s) => s.id === selectedSkuId.value) || null
+  return product.value.skuList.find((s) => String(s.id) === String(selectedSkuId.value)) || null
 })
 
-const canAddToCart = computed(() => {
-  if (product.value.stock === 0) return false
-  if (product.value.skuList && product.value.skuList.length > 0) {
-    if (selectedSkuId.value === null) return false
-    return (selectedSku.value?.stock || 0) > 0
+// 审计修复（P1-8）：主价/库存随所选 SKU 联动（原实现恒取商品级价格与库存，多规格商品展示错误）
+const displayPrice = computed(() => {
+  const sku = selectedSku.value
+  return sku?.price ?? product.value.price ?? '0.00'
+})
+
+const displayStock = computed(() => {
+  const sku = selectedSku.value
+  const raw = sku ? sku.stock : product.value.stock
+  const num = Number(raw)
+  return Number.isFinite(num) ? num : 0
+})
+
+// 审计修复（P1-8）：specJson 是 JSON 字符串（{"颜色":"黑"}），转换为「颜色:黑」可读文本
+function formatSpec(specJson) {
+  if (!specJson) return '默认规格'
+  if (typeof specJson === 'object') {
+    return Object.entries(specJson)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(' / ')
   }
-  return product.value.stock > 0
+  const text = String(specJson).trim()
+  if (text.startsWith('{')) {
+    try {
+      const obj = JSON.parse(text)
+      const entries = Object.entries(obj || {})
+      if (entries.length > 0) return entries.map(([k, v]) => `${k}:${v}`).join(' / ')
+    } catch {
+      // 非 JSON：原样展示
+    }
+  }
+  return text
+}
+
+const canAddToCart = computed(() => {
+  const skus = product.value.skuList || []
+  if (skus.length > 0) {
+    // 多规格商品：只看所选 SKU 的库存（不再因商品级 stock 误禁用）
+    if (!selectedSku.value) return false
+    return displayStock.value > 0
+  }
+  return Number(product.value.stock) > 0
 })
 
 const canAddToCartText = computed(() => {
-  if (product.value.stock === 0) return '已售罄'
-  if (product.value.skuList && product.value.skuList.length > 0) {
-    if (selectedSkuId.value === null) return '请选择规格'
-    if ((selectedSku.value?.stock || 0) === 0) return '该规格已售罄'
+  const skus = product.value.skuList || []
+  if (skus.length > 0) {
+    if (!selectedSku.value) return '请选择规格'
+    if (displayStock.value <= 0) return '该规格已售罄'
+    return '加入购物车'
   }
-  return '加入购物车'
+  return Number(product.value.stock) > 0 ? '加入购物车' : '已售罄'
 })
 
 // 评分星（四舍五入到整星）
@@ -246,8 +304,9 @@ const averageRating = computed(() => {
 })
 
 // 折扣率（原价 > 现价时展示）
+// 审计修复（P1-8）：现价改用 displayPrice，选规格后折扣率同步变化
 const discountRate = computed(() => {
-  const price = Number(product.value.price)
+  const price = Number(displayPrice.value)
   const original = Number(product.value.originalPrice)
   if (!Number.isFinite(price) || !Number.isFinite(original) || original <= 0 || price >= original) return ''
   return ((price / original) * 10).toFixed(1)
@@ -263,13 +322,23 @@ function onSkuChange(skuId) {
 }
 
 async function addToCart() {
+  // 审计修复（P1-8）：防连点重复加购
+  if (addToCartLoading.value) return
+  const skus = product.value.skuList || []
+  const skuId = selectedSkuId.value ?? null
+  if (skus.length > 0 && !skuId) {
+    ElMessage.warning('请先选择商品规格')
+    return
+  }
+  addToCartLoading.value = true
   try {
-    const skuId = selectedSkuId.value || (product.value.skuList && product.value.skuList[0]?.id) || null
     await addToCartApi({ productId: product.value.id, skuId, quantity: 1 })
     ElMessage.success('已加入购物车')
     cartStore.fetchList()
   } catch {
     // error handled by interceptor
+  } finally {
+    addToCartLoading.value = false
   }
 }
 
@@ -314,6 +383,10 @@ async function loadProduct() {
   isFavorited.value = false
   try {
     product.value = await request.getProduct(id)
+    // 审计修复（P1-8）：默认选中第一个有货 SKU，避免多规格商品一进来就"请选择规格"卡住
+    const skus = product.value.skuList || []
+    const firstAvailable = skus.find((s) => Number(s.stock) > 0)
+    selectedSkuId.value = firstAvailable ? firstAvailable.id : null
     // 加载评价和评分
     const [reviewsRes, ratingRes] = await Promise.all([
       request.getProductReviews(id).catch(() => []),
@@ -475,6 +548,10 @@ watch(productId, (newId, oldId) => {
   color: #ef4444;
   font-size: 14px;
   margin-top: 8px;
+}
+.sku-sold-out {
+  color: #c0c4cc;
+  font-size: 12px;
 }
 .service-row {
   display: flex;

@@ -7,9 +7,15 @@
           <el-input v-model="form.name" placeholder="请输入商品名称" />
         </el-form-item>
         <el-form-item label="分类" required>
-          <el-select v-model="form.categoryId" placeholder="请选择分类" style="width: 100%">
-            <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
-          </el-select>
+          <!-- 审计修复（P1-1）：原 el-select 只平铺一级分类，15 个二级分类全部不可选 -->
+          <el-cascader
+            v-model="form.categoryId"
+            :options="categories"
+            :props="categoryProps"
+            placeholder="请选择分类"
+            style="width: 100%"
+            clearable
+          />
         </el-form-item>
         <el-form-item label="价格" required>
           <el-input-number v-model="form.price" :min="0" :step="0.01" :precision="2" />
@@ -87,6 +93,8 @@ const router = useRouter()
 const isEdit = ref(false)
 const submitting = ref(false)
 const categories = ref([])
+// 审计修复（P1-1）：分类树用级联选择器，emitPath:false 保证 v-model 直接是分类 ID
+const categoryProps = { value: 'id', label: 'name', children: 'children', emitPath: false, checkStrictly: true }
 
 // C-3 富文本编辑器实例
 const editorRef = shallowRef()
@@ -140,6 +148,8 @@ onMounted(async () => {
       form.value.images = parseImagesToText(p.images)
       form.value.detail = p.detail
       form.value.skus = (p.skuList || []).map((s) => ({
+        // 审计修复（P1-1）：保留 SKU 主键，提交时原样回传，避免每次编辑软删重建 SKU
+        id: s.id,
         specJson: s.specJson,
         price: s.price,
         stock: s.stock,
@@ -212,7 +222,14 @@ async function handleSubmit() {
       mainImage: form.value.mainImage,
       images: buildImagesJson(form.value.images),
       detail: form.value.detail,
-      skus: form.value.skus
+      // 审计修复（P1-1）：把已有 SKU 的 id 一并回传，服务端原地更新而非软删重建
+      skus: form.value.skus.map((s) => ({
+        id: s.id ?? null,
+        specJson: s.specJson,
+        price: s.price,
+        stock: s.stock,
+        image: s.image
+      }))
     }
     if (isEdit.value) {
       await request.updateProduct(route.query.id, payload)

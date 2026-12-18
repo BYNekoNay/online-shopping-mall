@@ -21,6 +21,9 @@ function getOrCreateSessionId() {
 
 // 路由跳转时上报页面进入
 function reportPageEnter(to, requestFn) {
+  // 审计修复（P1-15）：管理端/商家端页面不参与 C 端流量统计（会污染 PV/UV/跳出率口径）
+  if (isExcludedPath(to.path) || isStaffRole()) return
+
   // M-28 修复：去重口径从"会话内同一 fullPath 不重复上报"改为"仅当前活跃页面不重复上报"。
   // 原实现的 pv_reported:* 标志写入 sessionStorage 且从不清除，导致用户离开后
   // 再次回到同一页面（如 首页→商品→首页）时第二次访问被永久漏报；
@@ -43,6 +46,9 @@ function reportPageEnter(to, requestFn) {
       sessionStorage.removeItem('current_page_view_id')
       sessionStorage.setItem('current_page_path', to.fullPath)
       sessionStorage.setItem('current_page_enter_time', enterTime)
+      // 审计修复（P1-15）：快照上报时的 token，
+      // 避免用户在"上报后、离开前"登出导致 leave 请求无 Authorization 被 401
+      rememberTokenSnapshot()
       if (id !== null && id !== undefined && id !== '') {
         sessionStorage.setItem('current_page_view_id', String(id))
       }
@@ -52,13 +58,48 @@ function reportPageEnter(to, requestFn) {
     })
 }
 
+/** 审计修复（P1-15）：C 端流量统计只关心面向消费者的页面。 */
+function isExcludedPath(path) {
+  if (!path) return false
+  return path.startsWith('/admin') || path.startsWith('/merchant')
+}
+
+/** 审计修复（P1-15）：商家(2)/管理员(3) 的操作不计入消费者流量指标。 */
+function isStaffRole() {
+  try {
+    const role = Number(localStorage.getItem('role') || 0)
+    return role === 2 || role === 3
+  } catch {
+    return false
+  }
+}
+
+/** 把当前 token 记到 sessionStorage，供页面离开时使用（登出后 localStorage 已清空）。 */
+function rememberTokenSnapshot() {
+  try {
+    const user = JSON.parse(localStorage.getItem('user') || '{}')
+    if (user && user.token) {
+      sessionStorage.setItem('current_page_token', user.token)
+    } else {
+      sessionStorage.removeItem('current_page_token')
+    }
+  } catch {
+    sessionStorage.removeItem('current_page_token')
+  }
+}
+
 // 页面离开时回填
 function reportPageLeave(_requestFn) {
   // 雪花 ID 修复：current_page_view_id 为后端返回的 19 位 Long，必须保持字符串
   // 直接放入 URL；Number() 会丢精度导致 leave 接口 404。
   const id = sessionStorage.getItem('current_page_view_id')
   // 兜底：历史版本可能写入过 'null' / 'undefined' 字符串，同样不能发请求
-  if (!id || id === 'null' || id === 'undefined') return
+  if (!id || id === 'null' || id === 'undefined') {
+    // 审计修复（P1-15）：提前返回前必须一并清理页面标记，
+    // 否则 current_page_path 永远停留在旧页面，之后每次进入同页都会被去重逻辑漏报
+    clearCurrentPageState()
+    return
+  }
 
   const enterStr = sessionStorage.getItem('current_page_enter_time')
   let stayDuration = null
@@ -73,9 +114,16 @@ function reportPageLeave(_requestFn) {
   // H-19 修复：leave 端点需要鉴权，原实现未带 Authorization 导致登录用户回填恒失败
   const headers = { 'Content-Type': 'application/json' }
   try {
-    const user = JSON.parse(localStorage.getItem('user') || '{}')
-    if (user && user.token) {
-      headers.Authorization = `Bearer ${user.token}`
+    // 审计修复（P1-15）：优先使用进入页面时的 token 快照。
+    // 用户登出后 localStorage.user 已被清空，此时若读 localStorage 会发匿名请求被 401。
+    const snapshot = sessionStorage.getItem('current_page_token')
+    if (snapshot) {
+      headers.Authorization = `Bearer ${snapshot}`
+    } else {
+      const user = JSON.parse(localStorage.getItem('user') || '{}')
+      if (user && user.token) {
+        headers.Authorization = `Bearer ${user.token}`
+      }
     }
   } catch {
     // user 数据损坏时忽略，按匿名请求处理
@@ -90,9 +138,15 @@ function reportPageLeave(_requestFn) {
   }).catch(() => {})
 
   // 清理当前页数据，为下次进入做准备
+  clearCurrentPageState()
+}
+
+/** 清理"当前活跃页面"的全部标记（离开上报后 / 无需上报时统一调用）。 */
+function clearCurrentPageState() {
   sessionStorage.removeItem('current_page_view_id')
   sessionStorage.removeItem('current_page_path')
   sessionStorage.removeItem('current_page_enter_time')
+  sessionStorage.removeItem('current_page_token')
 }
 
 /**
