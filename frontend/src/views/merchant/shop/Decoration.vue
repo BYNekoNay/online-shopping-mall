@@ -3,13 +3,13 @@
     <el-card>
       <h3>店铺装修</h3>
       <p style="color: #999; margin-top: 10px">配置店铺首页的 banner、主题色与店铺信息</p>
-      <el-form :model="form" label-width="120px" style="margin-top: 20px">
-        <el-form-item label="Banner 图片">
-          <el-input v-model="form.bannerImage" placeholder="Banner 图片 URL（最长500字符）" />
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" style="margin-top: 20px">
+        <el-form-item label="Banner 图片" prop="bannerImage">
+          <el-input v-model="form.bannerImage" placeholder="Banner 图片 URL（http(s):// 或 / 开头，最长500字符）" />
         </el-form-item>
         <el-form-item label="主题色">
-          <el-color-picker v-model="form.themeColor" />
-          <span style="margin-left: 10px; color: #999; font-size: 12px">用于店铺页面主色调</span>
+          <el-color-picker v-model="form.themeColor" @change="onThemeColorChange" />
+          <span style="margin-left: 10px; color: #999; font-size: 12px">用于店铺页面主色调（默认 #409EFF）</span>
         </el-form-item>
         <el-form-item label="店铺公告">
           <el-input
@@ -32,7 +32,7 @@
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="saveDecoration">保存</el-button>
+          <el-button type="primary" :loading="saving" @click="saveDecoration">保存</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -44,8 +44,40 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
+const DEFAULT_THEME_COLOR = '#409EFF'
 // B-5：4 字段装修（兼容旧版 floors 字段——读取时保留、保存时不覆盖）
-const form = ref({ bannerImage: '', themeColor: '#409EFF', announcement: '', intro: '', floors: [] })
+const form = ref({ bannerImage: '', themeColor: DEFAULT_THEME_COLOR, announcement: '', intro: '', floors: [] })
+const formRef = ref(null)
+const saving = ref(false)
+
+// 审计修复（P2）：Banner 仅允许空值或 http(s):// 或 / 开头（与后端 ShopService 校验口径一致）
+const validateBannerUrl = (_rule, value, callback) => {
+  if (!value || !String(value).trim()) {
+    callback()
+    return
+  }
+  const v = String(value).trim()
+  if (!/^(https?:\/\/|\/).+/.test(v)) {
+    callback(new Error('Banner 仅支持 http(s):// 或 / 开头的图片地址'))
+    return
+  }
+  if (v.length > 500) {
+    callback(new Error('Banner 图片地址最长 500 字符'))
+    return
+  }
+  callback()
+}
+
+const rules = {
+  bannerImage: [{ validator: validateBannerUrl, trigger: 'blur' }]
+}
+
+/** 清空颜色选择器时回退默认主题色，避免提交空字符串导致前端样式失效。 */
+function onThemeColorChange(val) {
+  if (!val) {
+    form.value.themeColor = DEFAULT_THEME_COLOR
+  }
+}
 
 async function loadDecoration() {
   try {
@@ -54,7 +86,7 @@ async function loadDecoration() {
       try {
         const cfg = JSON.parse(shop.decorationConfig)
         form.value.bannerImage = cfg.bannerImage || ''
-        form.value.themeColor = cfg.themeColor || '#409EFF'
+        form.value.themeColor = cfg.themeColor || DEFAULT_THEME_COLOR
         form.value.announcement = cfg.announcement || ''
         form.value.intro = cfg.intro || ''
         form.value.floors = cfg.floors || []
@@ -62,23 +94,37 @@ async function loadDecoration() {
         // 旧格式容错：保留默认值
       }
     }
-  } catch {}
+  } catch {
+    // 加载失败保持默认值
+  }
 }
 
 async function saveDecoration() {
+  if (saving.value) return
+  try {
+    if (formRef.value && typeof formRef.value.validate === 'function') {
+      await formRef.value.validate()
+    }
+  } catch {
+    return
+  }
+  saving.value = true
   try {
     // 仅提交 4 字段（floors 保留旧值不覆盖，避免误清楼层配置）
     const payload = {
-      bannerImage: form.value.bannerImage,
-      themeColor: form.value.themeColor,
-      announcement: form.value.announcement,
-      intro: form.value.intro,
-      floors: form.value.floors
+      bannerImage: (form.value.bannerImage || '').trim(),
+      // 审计修复（P2）：空主题色回退默认色
+      themeColor: form.value.themeColor || DEFAULT_THEME_COLOR,
+      announcement: form.value.announcement || '',
+      intro: form.value.intro || '',
+      floors: form.value.floors || []
     }
     await request.updateShopInfo({ decorationConfig: JSON.stringify(payload) })
     ElMessage.success('保存成功')
   } catch {
-    ElMessage.error('保存失败')
+    // 错误提示由拦截器统一弹出，避免重复提示
+  } finally {
+    saving.value = false
   }
 }
 

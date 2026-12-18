@@ -362,59 +362,72 @@ public class RecommendService {
      */
     private List<RecommendVO> readFromRedis(Long userId, int limit) {
         String key = RECOMMEND_ZSET_KEY_PREFIX + userId;
-        // R-06 修复：ZSet 顺序即推荐顺序，用 reverseRangeWithScores 读取，
-        // 替代原"member 顺序 + 位置构造 score"（伪造分数且算法类型写死 3）
-        Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
-                stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, -1);
-        if (tuples == null || tuples.isEmpty()) {
-            return List.of();
-        }
-        List<Long> productIds = new ArrayList<>();
-        Map<Long, Double> scoreMap = new HashMap<>();
-        Map<Long, Integer> algoMap = new HashMap<>();
-        for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
-            try {
-                // member 格式："productId:algorithmType:rawScore"
-                // （审计修复 P1-1：ZSet score 存位次分，真实推荐分编码在 member 里；
-                //   兼容旧格式 "productId:algorithmType" 与纯 productId）
-                String member = t.getValue();
-                Long pid;
-                int algoType = 3;
-                double rawScore = t.getScore() != null ? t.getScore() : 0.0;
-                String[] parts = member.split(":");
-                if (parts.length >= 3) {
-                    pid = Long.parseLong(parts[0]);
-                    algoType = Integer.parseInt(parts[1]);
-                    rawScore = Double.parseDouble(parts[2]);
-                } else if (parts.length == 2) {
-                    pid = Long.parseLong(parts[0]);
-                    algoType = Integer.parseInt(parts[1]);
-                } else {
-                    pid = Long.parseLong(member);
+        try {
+            // R-06 修复：ZSet 顺序即推荐顺序，用 reverseRangeWithScores 读取，
+            // 替代原"member 顺序 + 位置构造 score"（伪造分数且算法类型写死 3）
+            Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
+                    stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, -1);
+            if (tuples == null || tuples.isEmpty()) {
+                return List.of();
+            }
+            List<Long> productIds = new ArrayList<>();
+            Map<Long, Double> scoreMap = new HashMap<>();
+            Map<Long, Integer> algoMap = new HashMap<>();
+            for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
+                if (t == null) {
+                    continue;
                 }
-                productIds.add(pid);
-                scoreMap.put(pid, rawScore);
-                algoMap.put(pid, algoType);
-            } catch (NumberFormatException e) {
-                log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, t.getValue());
+                // 审计修复（P2）：脏 member（null/空串）直接跳过，避免 split 抛 NPE 中断整次读取
+                String member = t.getValue();
+                if (member == null || member.isEmpty()) {
+                    continue;
+                }
+                try {
+                    // member 格式："productId:algorithmType:rawScore"
+                    // （审计修复 P1-1：ZSet score 存位次分，真实推荐分编码在 member 里；
+                    //   兼容旧格式 "productId:algorithmType" 与纯 productId）
+                    Long pid;
+                    int algoType = 3;
+                    double rawScore = t.getScore() != null ? t.getScore() : 0.0;
+                    String[] parts = member.split(":");
+                    if (parts.length >= 3) {
+                        pid = Long.parseLong(parts[0]);
+                        algoType = Integer.parseInt(parts[1]);
+                        rawScore = Double.parseDouble(parts[2]);
+                    } else if (parts.length == 2) {
+                        pid = Long.parseLong(parts[0]);
+                        algoType = Integer.parseInt(parts[1]);
+                    } else {
+                        pid = Long.parseLong(member);
+                    }
+                    productIds.add(pid);
+                    scoreMap.put(pid, rawScore);
+                    algoMap.put(pid, algoType);
+                } catch (NumberFormatException e) {
+                    log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, member);
+                }
             }
-        }
-        if (productIds.isEmpty()) {
+            if (productIds.isEmpty()) {
+                return List.of();
+            }
+            List<Product> products = productMapper.selectBatchIds(productIds);
+            Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
+            List<RecommendVO> vos = new ArrayList<>();
+            for (Long pid : productIds) {
+                Product p = productMap.get(pid);
+                // 审计修复：缓存命中路径同样过滤已下架/已软删商品
+                if (isVisible(p)) {
+                    // E2E 实测修复：algorithmType 从缓存 member 还原，避免缓存命中后推荐理由角标全部退化为"为你智能精选"
+                    vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), algoMap.getOrDefault(pid, 3)));
+                }
+            }
+            // 过滤完成后再按 limit 截取（先截断再过滤会因下架商品占位而返回不足 limit 条）
+            return truncate(vos, limit);
+        } catch (Exception e) {
+            // 审计修复（P2）：Redis 异常（连接失败/类型异常）降级为缓存未命中，继续走 DB 回源
+            log.warn("[推荐-缓存] 读取用户推荐缓存失败，降级查库 userId={}", userId, e);
             return List.of();
         }
-        List<Product> products = productMapper.selectBatchIds(productIds);
-        Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
-        List<RecommendVO> vos = new ArrayList<>();
-        for (Long pid : productIds) {
-            Product p = productMap.get(pid);
-            // 审计修复：缓存命中路径同样过滤已下架/已软删商品
-            if (isVisible(p)) {
-                // E2E 实测修复：algorithmType 从缓存 member 还原，避免缓存命中后推荐理由角标全部退化为"为你智能精选"
-                vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), algoMap.getOrDefault(pid, 3)));
-            }
-        }
-        // 过滤完成后再按 limit 截取（先截断再过滤会因下架商品占位而返回不足 limit 条）
-        return truncate(vos, limit);
     }
 
     /**
@@ -440,6 +453,9 @@ public class RecommendService {
             }
             Map<Long, Double> scores = new java.util.LinkedHashMap<>();
             for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
+                if (t == null || t.getValue() == null || t.getValue().isEmpty()) {
+                    continue;
+                }
                 try {
                     scores.put(Long.parseLong(t.getValue()), t.getScore() != null ? t.getScore() : 0.0);
                 } catch (NumberFormatException ignored) {
@@ -489,6 +505,9 @@ public class RecommendService {
             List<Long> productIds = new ArrayList<>();
             Map<Long, Double> scoreMap = new HashMap<>();
             for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
+                if (t == null || t.getValue() == null || t.getValue().isEmpty()) {
+                    continue;
+                }
                 try {
                     Long pid = Long.parseLong(t.getValue());
                     productIds.add(pid);
@@ -543,11 +562,14 @@ public class RecommendService {
             return;
         }
         String key = RECOMMEND_ZSET_KEY_PREFIX + userId;
-        // 先清空旧数据
-        stringRedisTemplate.delete(key);
-        for (int i = 0; i < results.size(); i++) {
-            RecommendResult r = results.get(i);
-            if (r.getScore() != null) {
+        try {
+            // 先清空旧数据
+            stringRedisTemplate.delete(key);
+            for (int i = 0; i < results.size(); i++) {
+                RecommendResult r = results.get(i);
+                if (r == null || r.getProductId() == null || r.getScore() == null) {
+                    continue;
+                }
                 int algoType = r.getAlgorithmType() != null ? r.getAlgorithmType() : 3;
                 int order = (r.getSortOrder() != null && r.getSortOrder() > 0) ? r.getSortOrder() : (i + 1);
                 // E2E 实测修复：member 追加 algorithmType，避免缓存命中时丢失推荐来源
@@ -556,10 +578,13 @@ public class RecommendService {
                         r.getProductId() + ":" + algoType + ":" + r.getScore().doubleValue(),
                         SORT_BASE - order);
             }
+            // 设置过期时间（24 小时，与定时任务周期匹配）
+            stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
+            log.info("[推荐-缓存] 用户={} 写入Redis Sorted Set {}条，过期24h", userId, results.size());
+        } catch (Exception e) {
+            // 审计修复（P2）：缓存写入失败不影响本次查询返回（下次请求重新回源 DB）
+            log.warn("[推荐-缓存] 用户={} 写入Redis失败（降级为不回写缓存）", userId, e);
         }
-        // 设置过期时间（24 小时，与定时任务周期匹配）
-        stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
-        log.info("[推荐-缓存] 用户={} 写入Redis Sorted Set {}条，过期24h", userId, results.size());
     }
 
     /**
@@ -568,48 +593,68 @@ public class RecommendService {
      */
     private List<RecommendVO> readSimilarFromRedis(Long productId, int limit) {
         String key = SIMILAR_ZSET_KEY_PREFIX + productId;
-        Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
-                stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, -1);
-        if (tuples == null || tuples.isEmpty()) {
+        try {
+            Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
+                    stringRedisTemplate.opsForZSet().reverseRangeWithScores(key, 0, -1);
+            if (tuples == null || tuples.isEmpty()) {
+                return List.of();
+            }
+            List<Long> productIds = new ArrayList<>();
+            Map<Long, Double> scoreMap = new HashMap<>();
+            for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
+                if (t == null || t.getValue() == null || t.getValue().isEmpty()) {
+                    continue;
+                }
+                try {
+                    Long pid = Long.parseLong(t.getValue());
+                    productIds.add(pid);
+                    scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
+                } catch (NumberFormatException e) {
+                    log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, t.getValue());
+                }
+            }
+            if (productIds.isEmpty()) {
+                return List.of();
+            }
+            List<Product> products = productMapper.selectBatchIds(productIds);
+            Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
+            List<RecommendVO> vos = new ArrayList<>();
+            for (Long pid : productIds) {
+                Product p = productMap.get(pid);
+                // 审计修复：相似缓存命中路径同样过滤已下架/已软删商品
+                if (isVisible(p)) {
+                    vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 2));
+                }
+            }
+            return truncate(vos, limit);
+        } catch (Exception e) {
+            // 审计修复（P2）：Redis 异常降级为缓存未命中，继续走 ItemCF 实时计算
+            log.warn("[推荐-缓存] 读取相似商品缓存失败，降级实时计算 productId={}", productId, e);
             return List.of();
         }
-        List<Long> productIds = new ArrayList<>();
-        Map<Long, Double> scoreMap = new HashMap<>();
-        for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
-            try {
-                Long pid = Long.parseLong(t.getValue());
-                productIds.add(pid);
-                scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
-            } catch (NumberFormatException e) {
-                log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, t.getValue());
-            }
-        }
-        if (productIds.isEmpty()) {
-            return List.of();
-        }
-        List<Product> products = productMapper.selectBatchIds(productIds);
-        Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
-        List<RecommendVO> vos = new ArrayList<>();
-        for (Long pid : productIds) {
-            Product p = productMap.get(pid);
-            // 审计修复：相似缓存命中路径同样过滤已下架/已软删商品
-            if (isVisible(p)) {
-                vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 2));
-            }
-        }
-        return truncate(vos, limit);
     }
 
     /**
      * 将相似商品结果写入 Redis Sorted Set（24h 过期）。
      */
     private void writeSimilarToRedis(Long productId, Map<Long, Double> scores) {
-        String key = SIMILAR_ZSET_KEY_PREFIX + productId;
-        stringRedisTemplate.delete(key);
-        for (Map.Entry<Long, Double> e : scores.entrySet()) {
-            stringRedisTemplate.opsForZSet().add(key, String.valueOf(e.getKey()), e.getValue());
+        if (scores == null || scores.isEmpty()) {
+            return;
         }
-        stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
+        String key = SIMILAR_ZSET_KEY_PREFIX + productId;
+        try {
+            stringRedisTemplate.delete(key);
+            for (Map.Entry<Long, Double> e : scores.entrySet()) {
+                if (e.getKey() == null || e.getValue() == null || !Double.isFinite(e.getValue())) {
+                    continue;
+                }
+                stringRedisTemplate.opsForZSet().add(key, String.valueOf(e.getKey()), e.getValue());
+            }
+            stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
+        } catch (Exception e) {
+            // 审计修复（P2）：写缓存失败不影响本次相似推荐返回
+            log.warn("[推荐-缓存] 写入相似商品缓存失败 productId={}", productId, e);
+        }
     }
 
     /**

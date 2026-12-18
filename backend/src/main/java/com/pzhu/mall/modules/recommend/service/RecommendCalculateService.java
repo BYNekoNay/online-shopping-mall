@@ -201,6 +201,19 @@ public class RecommendCalculateService {
         // 使详情页"相似商品"直接命中缓存，避免在线接口未命中时同步全表扫 user_behavior
         writeSimilarCaches(itemSimilarity, productMap.keySet());
 
+        // 8.5 审计修复（P2）：追加 user_id IS NULL 的全局热门兜底记录。
+        // 未登录用户（userId=null）的"猜你喜欢"直接读 recommend_result 中 user_id IS NULL 的行，
+        // 原全量重算从未写入该部分，导致未登录首页只能落到实时热门查询（且换一批无数据）。
+        List<RecommendResult> globalHotResults = buildHotResults(null, hotRank, productMap, ALGO_HOT);
+        if (!globalHotResults.isEmpty()) {
+            for (RecommendResult r : globalHotResults) {
+                r.setGenerateTime(now);
+            }
+            applySortOrder(globalHotResults);
+            allResults.addAll(globalHotResults);
+            log.info("[推荐-全量计算] 追加全局热门兜底 {} 条（user_id IS NULL）", globalHotResults.size());
+        }
+
         // 9. 批量写入数据库（短事务：清旧数据 + batch insert）
         if (!allResults.isEmpty()) {
             recommendResultService.replaceAll(allResults);
@@ -663,7 +676,9 @@ public class RecommendCalculateService {
                 if (results.size() >= RECOMMEND_NUM) {
                     break;
                 }
-                if (!existingProductIds.contains(hr.getProductId())) {
+                // 审计修复（P2）：补位同样排除用户已交互过的商品（原仅排除 ItemCF 已产出商品）
+                if (!existingProductIds.contains(hr.getProductId())
+                        && !userRatings.containsKey(hr.getProductId())) {
                     results.add(hr);
                 }
             }
@@ -880,26 +895,33 @@ public class RecommendCalculateService {
     }
 
     /**
-     * min-max 归一化到 [0, 1]。
+     * 按最大值归一化到 (0, 1]：{@code score / max}。
      *
-     * <p>所有值相等时统一返回 0.5（避免除零）。
+     * <p>审计修复（P2）：原 min-max 归一化会把最低分候选归零，而下游 {@code buildResults}
+     * 过滤条件是 {@code score > 0}，导致"有正相似度但排最后"的候选被静默丢弃（列表少条）。
+     * 改为最大值归一化后，任何正分候选归一化后仍 &gt; 0，不会丢失。</p>
+     *
+     * <p>所有值 ≤ 0 或非有限数时统一返回 0.5（避免除零 / NaN 扩散）。</p>
      */
     private Map<Long, Double> normalizeScores(Map<Long, Double> scores) {
         Map<Long, Double> result = new HashMap<>();
-        if (scores.isEmpty()) {
+        if (scores == null || scores.isEmpty()) {
             return result;
         }
-        double min = scores.values().stream().mapToDouble(Double::doubleValue).min().orElse(0.0);
-        double max = scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(1.0);
-        double range = max - min;
-        if (range == 0) {
+        double max = scores.values().stream()
+                .filter(Objects::nonNull)
+                .mapToDouble(Double::doubleValue)
+                .filter(Double::isFinite)
+                .max().orElse(0.0);
+        if (max <= 0 || !Double.isFinite(max)) {
             for (Long pid : scores.keySet()) {
                 result.put(pid, 0.5);
             }
             return result;
         }
         for (Map.Entry<Long, Double> e : scores.entrySet()) {
-            result.put(e.getKey(), (e.getValue() - min) / range);
+            double val = e.getValue() != null && Double.isFinite(e.getValue()) ? e.getValue() : 0.0;
+            result.put(e.getKey(), Math.max(val, 0.0) / max);
         }
         return result;
     }

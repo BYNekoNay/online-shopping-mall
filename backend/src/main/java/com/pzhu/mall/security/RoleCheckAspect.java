@@ -6,12 +6,17 @@ import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Method;
 
 @Aspect
 @Component
+// 审计修复（P2）：鉴权切面必须严格先于 @Transactional 执行，
+// 否则无权请求会先开启事务再抛 403，浪费连接池并可能留下空事务
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class RoleCheckAspect {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RoleCheckAspect.class);

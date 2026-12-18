@@ -70,6 +70,8 @@ class RecommendRefreshTaskTest {
                 "mall:recommend:1", "mall:recommend:2", "mall:recommend:similar:5", "mall:recommend:hot:products");
         when(stringRedisTemplate.scan(any(org.springframework.data.redis.core.ScanOptions.class)))
                 .thenReturn(cursor);
+        // 审计修复（P2）：改为 SCAN 迭代中每 300 个键分批 unlink（Redis 4+ 异步释放，不阻塞主线程）
+        when(stringRedisTemplate.unlink(anyCollection())).thenReturn(2L);
         when(stringRedisTemplate.delete(anyCollection())).thenReturn(2L);
 
         task.refresh();
@@ -79,7 +81,7 @@ class RecommendRefreshTaskTest {
         @SuppressWarnings("unchecked")
         org.mockito.ArgumentCaptor<java.util.Collection<String>> captor =
                 org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
-        verify(stringRedisTemplate).delete(captor.capture());
+        verify(stringRedisTemplate).unlink(captor.capture());
         assertEquals(2, captor.getValue().size());
         assertFalse(captor.getValue().contains("mall:recommend:similar:5"));
         assertFalse(captor.getValue().contains("mall:recommend:hot:products"));

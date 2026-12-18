@@ -49,7 +49,10 @@ public class AdminShopController {
         }
         qw.orderByDesc(Shop::getCreateTime);
 
-        Page<Shop> page = new Page<>(pageNum, pageSize);
+        // 审计修复（P2）：分页参数空值/下界保护（pageNum>=1，pageSize∈[1,100]）
+        int safePageNum = com.pzhu.mall.common.util.SqlLikeUtils.safePageNum(pageNum);
+        int safePageSize = com.pzhu.mall.common.util.SqlLikeUtils.safePageSize(pageSize, 10);
+        Page<Shop> page = new Page<>(safePageNum, safePageSize);
         var mpPage = shopMapper.selectPage(page, qw);
 
         List<ShopVO> voList = mpPage.getRecords().stream()
@@ -71,7 +74,7 @@ public class AdminShopController {
                 })
                 .toList();
 
-        return Result.success(new PageResult<>(mpPage.getTotal(), pageNum, pageSize, mpPage.getPages(), voList));
+        return Result.success(new PageResult<>(mpPage.getTotal(), safePageNum, safePageSize, mpPage.getPages(), voList));
     }
 
     @Operation(summary = "审核店铺")
@@ -89,7 +92,8 @@ public class AdminShopController {
 
     @Operation(summary = "调整商家等级")
     @PutMapping("/{id}/level")
-    public Result<Void> updateLevel(@PathVariable Long id, @RequestBody LevelDTO dto) {
+    public Result<Void> updateLevel(@PathVariable Long id,
+                                    @org.springframework.validation.annotation.Validated @RequestBody LevelDTO dto) {
         Shop shop = shopMapper.selectById(id);
         if (shop == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -118,6 +122,9 @@ public class AdminShopController {
     }
 
     public static class LevelDTO {
+        @javax.validation.constraints.NotNull(message = "level 不能为空")
+        @javax.validation.constraints.Min(value = 1, message = "等级最小为1")
+        @javax.validation.constraints.Max(value = 5, message = "等级最大为5")
         private Integer level;
         public Integer getLevel() { return level; }
         public void setLevel(Integer level) { this.level = level; }

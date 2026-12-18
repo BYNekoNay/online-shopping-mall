@@ -20,8 +20,13 @@ const { estimateOrderMock, createOrderMock, getAddressesMock, getUserCouponsMock
 }))
 
 // ---- mock 依赖 ----
+// F-T04 需要 importActual('@/api/order') → utils/request → router/index.js，
+// 因此补上 router 构造所需的最小导出（仅用于契约断言，不参与实际路由）
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn() })
+  useRouter: () => ({ push: vi.fn(), resolve: (p) => ({ path: p, matched: [] }) }),
+  useRoute: () => ({ query: {}, fullPath: '/' }),
+  createRouter: vi.fn(() => ({ beforeEach: vi.fn(), afterEach: vi.fn() })),
+  createWebHistory: vi.fn(() => ({}))
 }))
 
 vi.mock('element-plus', () => ({
@@ -37,7 +42,10 @@ vi.mock('@/api/user', () => ({
 }))
 
 vi.mock('@/api/coupon', () => ({
-  default: { getUserCoupons: getUserCouponsMock, getPoints: getPointsMock }
+  default: { getUserCoupons: getUserCouponsMock, getPoints: getPointsMock },
+  // api/order.js 以命名导入方式引用这两个函数，契约测试 importActual 时需同步提供
+  getPoints: getPointsMock,
+  getPointsRecords: vi.fn().mockResolvedValue([])
 }))
 
 // mock cart store：返回固定购物车数据（2 个店铺各 1 件选中商品）
@@ -69,7 +77,8 @@ vi.mock('@/store/cart', () => ({
         specDesc: ''
       }
     ],
-    clear: vi.fn()
+    clear: vi.fn(),
+    fetchList: vi.fn().mockResolvedValue()
   })
 }))
 
@@ -139,6 +148,16 @@ describe('Confirm.vue 组件行为（F-T01~03）', () => {
     expect(text).toContain('¥220.00') // 两店 100+10 合计 payAmount
     expect(text).toContain('实付金额')
     wrapper.unmount()
+  })
+
+  it('F-T04 契约：真实 src/api/order.js 默认导出包含 estimateOrder', async () => {
+    // vi.mock('@/api/order') 只替换了模块导出，这里用 importActual 取真实模块，
+    // 防止再次出现"默认导出漏 estimateOrder 导致确认页恒显示 ¥0.00"的回归
+    const actual = await vi.importActual('@/api/order')
+    expect(actual.default).toBeTruthy()
+    expect(typeof actual.default.estimateOrder).toBe('function')
+    expect(typeof actual.default.createOrder).toBe('function')
+    expect(typeof actual.default.payOrder).toBe('function')
   })
 
   it('F-T03 券折扣>0 时显示优惠券行，实付=商品-折扣', async () => {

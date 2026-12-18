@@ -7,9 +7,12 @@ import com.pzhu.mall.modules.shop.service.ShopService;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.validation.constraints.NotBlank;
+import javax.validation.constraints.Size;
 import java.util.List;
 
 /**
@@ -46,7 +49,7 @@ public class MerchantOrderController {
 
     @Operation(summary = "发货")
     @PutMapping("/{id}/ship")
-    public Result<Void> ship(@PathVariable Long id, @RequestBody ShipDTO dto) {
+    public Result<Void> ship(@PathVariable Long id, @Validated @RequestBody ShipDTO dto) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(userId);
         orderService.ship(id, dto.getLogisticsCompany(), dto.getTrackingNo(), shopId);
@@ -54,7 +57,11 @@ public class MerchantOrderController {
     }
 
     public static class ShipDTO {
+        @NotBlank(message = "物流公司不能为空")
+        @Size(max = 50, message = "物流公司最长50字符")
         private String logisticsCompany;
+        @NotBlank(message = "物流单号不能为空")
+        @Size(max = 50, message = "物流单号最长50字符")
         private String trackingNo;
         public String getLogisticsCompany() { return logisticsCompany; }
         public void setLogisticsCompany(String logisticsCompany) { this.logisticsCompany = logisticsCompany; }

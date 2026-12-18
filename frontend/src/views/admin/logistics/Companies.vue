@@ -16,7 +16,13 @@
       </AppTable>
     </el-card>
 
-    <AppDialog v-model="dialogVisible" :title="isEdit ? '编辑物流公司' : '新增物流公司'" width="420px" @confirm="save">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="isEdit ? '编辑物流公司' : '新增物流公司'"
+      width="420px"
+      :loading="saving"
+      @confirm="save"
+    >
       <el-form :model="form" label-width="90px">
         <el-form-item label="公司名称" required>
           <el-input v-model="form.name" maxlength="50" placeholder="如：顺丰速运" />
@@ -56,6 +62,7 @@ import {
 const companies = ref([])
 const dialogVisible = ref(false)
 const isEdit = ref(false)
+const saving = ref(false)
 const form = ref({ id: null, name: '', code: '', sort: 0, status: 1 })
 
 const companyColumns = [
@@ -88,21 +95,39 @@ function openEdit(row) {
 }
 
 async function save() {
-  if (!form.value.name || !form.value.code) {
+  if (saving.value) return
+  // 审计修复（P2）：空白串/非数字校验 + 防连点 loading
+  const name = String(form.value.name ?? '').trim()
+  const code = String(form.value.code ?? '').trim()
+  if (!name || !code) {
     ElMessage.warning('请填写公司名称与编码')
     return
   }
+  if (name.length > 50 || code.length > 20) {
+    ElMessage.warning('公司名称最长 50 字符、编码最长 20 字符')
+    return
+  }
+  const sort = Number(form.value.sort)
+  if (!Number.isFinite(sort) || sort < 0) {
+    ElMessage.warning('排序需为不小于 0 的数字')
+    return
+  }
+  saving.value = true
   try {
+    // 仅提交白名单字段
+    const payload = { name, code, sort: Math.round(sort), status: form.value.status === 0 ? 0 : 1 }
     if (isEdit.value) {
-      await updateLogisticsCompany(form.value.id, form.value)
+      await updateLogisticsCompany(form.value.id, payload)
     } else {
-      await createLogisticsCompany(form.value)
+      await createLogisticsCompany(payload)
     }
     ElMessage.success('保存成功')
     dialogVisible.value = false
     load()
   } catch {
-    ElMessage.error('保存失败')
+    // 错误提示由拦截器统一弹出，避免重复提示
+  } finally {
+    saving.value = false
   }
 }
 

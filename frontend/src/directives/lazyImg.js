@@ -49,6 +49,7 @@ function load(el) {
 export default {
   mounted(el) {
     el.setAttribute('loading', 'lazy')
+    el._lazyImgLastSrc = el.getAttribute('data-src') || ''
     // 先清掉可能存在的直显 src（占位/坏图），交由指令统一加载
     if (!el.getAttribute('data-src')) {
       const currentSrc = el.getAttribute('src')
@@ -75,6 +76,39 @@ export default {
       el._lazyImgObserver.observe(el)
     } else {
       // 不支持 IntersectionObserver：直接加载（行为退化但功能完整）
+      load(el)
+    }
+  },
+  updated(el) {
+    // 审计修复（P2）：data-src 变化（换一批/筛选/组件复用）时重新走懒加载流程，
+    // 原实现缺 updated 钩子，src 会停留在旧图
+    const newDataSrc = el.getAttribute('data-src')
+    if (!newDataSrc) return
+    if (newDataSrc === el._lazyImgLastSrc) return
+    el._lazyImgLastSrc = newDataSrc
+    // 新地址到来时先清掉旧 src，避免旧图残留；重新挂观察器
+    el.removeAttribute('src')
+    if (typeof window !== 'undefined' && typeof IntersectionObserver !== 'undefined') {
+      if (el._lazyImgObserver) {
+        el._lazyImgObserver.disconnect()
+        el._lazyImgObserver = null
+      }
+      el._lazyImgObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              load(el)
+              if (el._lazyImgObserver) {
+                el._lazyImgObserver.disconnect()
+                el._lazyImgObserver = null
+              }
+            }
+          })
+        },
+        { rootMargin: '200px 0px' }
+      )
+      el._lazyImgObserver.observe(el)
+    } else {
       load(el)
     }
   },

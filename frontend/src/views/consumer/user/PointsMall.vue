@@ -130,6 +130,8 @@ async function exchange(goods) {
     ElMessage.success('兑换成功')
     loadGoods()
     loadLogs()
+    // 审计修复（P2）：兑换成功后同步刷新积分余额（原实现余额停留在兑换前的旧值）
+    loadMyPoints()
   } catch (err) {
     if (err !== 'cancel') ElMessage.error('兑换失败：积分不足或库存不足')
   }

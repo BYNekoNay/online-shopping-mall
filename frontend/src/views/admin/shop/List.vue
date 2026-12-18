@@ -12,14 +12,36 @@
           <el-rate v-model="row.level" disabled :max="5" />
         </template>
         <template #action="{ row }">
-          <el-button v-if="row.status === 0" size="small" type="success" @click="audit(row, true)">通过</el-button>
-          <el-button v-if="row.status === 0" size="small" type="danger" @click="audit(row, false)">拒绝</el-button>
+          <el-button
+            v-if="row.status === 0"
+            size="small"
+            type="success"
+            :loading="auditingId === row.id && auditApproved === true"
+            :disabled="auditLoading"
+            @click="audit(row, true)"
+            >通过</el-button
+          >
+          <el-button
+            v-if="row.status === 0"
+            size="small"
+            type="danger"
+            :loading="auditingId === row.id && auditApproved === false"
+            :disabled="auditLoading"
+            @click="audit(row, false)"
+            >拒绝</el-button
+          >
           <el-button size="small" type="warning" @click="showLevelDialog(row)">调级</el-button>
         </template>
       </AppTable>
     </el-card>
 
-    <AppDialog v-model="levelDialogVisible" title="调整商家等级" width="400px" @confirm="submitLevel">
+    <AppDialog
+      v-model="levelDialogVisible"
+      title="调整商家等级"
+      width="400px"
+      :loading="levelSubmitting"
+      @confirm="submitLevel"
+    >
       <el-form :model="levelForm" label-width="100px">
         <el-form-item label="店铺">{{ levelForm.name }}</el-form-item>
         <el-form-item label="等级">
@@ -44,6 +66,11 @@ const total = ref(0)
 const statusMap = { 0: '待审核', 1: '正常', 2: '已拒绝', 3: '已禁用' }
 const levelDialogVisible = ref(false)
 const levelForm = ref({ id: null, name: '', level: 1 })
+// 审计修复（P2）：审核/调级防连点 loading
+const auditLoading = ref(false)
+const auditingId = ref(null)
+const auditApproved = ref(null)
+const levelSubmitting = ref(false)
 
 const shopColumns = [
   { prop: 'id', label: 'ID', width: 80 },
@@ -79,14 +106,50 @@ function handlePageChange(page) {
 }
 
 async function audit(row, approved) {
+  // 审计修复（P2）：拒绝支持填写自定义原因（原实现硬编码"不符合入驻要求"）；审核请求防连点
+  if (auditLoading.value) return
+  let payload = { approved }
+  if (approved) {
+    try {
+      await ElMessageBox.confirm(`确认通过店铺 ${row.name} 的入驻申请？`, '提示', { type: 'warning' })
+    } catch {
+      return
+    }
+  } else {
+    try {
+      const { value } = await ElMessageBox.prompt(
+        `请填写拒绝店铺 ${row.name} 的原因（最长 200 字）`,
+        '拒绝入驻',
+        {
+          type: 'warning',
+          inputValue: '不符合入驻要求',
+          inputPlaceholder: '请输入拒绝原因',
+          inputValidator: (v) => {
+            if (!v || !String(v).trim()) return '拒绝原因不能为空'
+            if (String(v).trim().length > 200) return '拒绝原因最长 200 字'
+            return true
+          }
+        }
+      )
+      payload = { approved, reason: String(value).trim() }
+    } catch {
+      return
+    }
+  }
+  auditLoading.value = true
+  auditingId.value = row.id
+  auditApproved.value = approved
   try {
-    const action = approved ? '通过' : '拒绝'
-    await ElMessageBox.confirm(`确认${action}店铺 ${row.name}？`, '提示', { type: 'warning' })
-    const payload = approved ? { approved } : { approved, reason: '不符合入驻要求' }
     await request.auditShop(row.id, payload)
     ElMessage.success('操作成功')
-    load()
-  } catch {}
+    await load()
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    auditLoading.value = false
+    auditingId.value = null
+    auditApproved.value = null
+  }
 }
 
 function showLevelDialog(row) {
@@ -95,12 +158,23 @@ function showLevelDialog(row) {
 }
 
 async function submitLevel() {
+  if (levelSubmitting.value) return
+  const level = Number(levelForm.value.level)
+  if (!Number.isInteger(level) || level < 1 || level > 5) {
+    ElMessage.warning('等级需为 1~5 的整数')
+    return
+  }
+  levelSubmitting.value = true
   try {
-    await request.updateShopLevel(levelForm.value.id, { level: levelForm.value.level })
+    await request.updateShopLevel(levelForm.value.id, { level })
     ElMessage.success('等级已更新')
     levelDialogVisible.value = false
-    load()
-  } catch {}
+    await load()
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    levelSubmitting.value = false
+  }
 }
 
 onMounted(load)

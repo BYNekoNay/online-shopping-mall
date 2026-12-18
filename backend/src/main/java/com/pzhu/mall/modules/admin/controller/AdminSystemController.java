@@ -80,6 +80,7 @@ public class AdminSystemController {
     @Operation(summary = "创建字典项")
     @PostMapping("/dicts")
     public Result<Long> createDict(@RequestBody Dict dict) {
+        validateDict(dict, true);
         dictMapper.insert(dict);
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, "创建字典项:" + dict.getDictKey(), "字典#" + dict.getId());
@@ -89,11 +90,40 @@ public class AdminSystemController {
     @Operation(summary = "更新字典项")
     @PutMapping("/dicts/{id}")
     public Result<Void> updateDict(@PathVariable Long id, @RequestBody Dict dict) {
+        validateDict(dict, false);
         dict.setId(id);
         dictMapper.updateById(dict);
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, "更新字典项:" + dict.getDictKey(), "字典#" + id);
         return Result.success();
+    }
+
+    /** 审计修复（P2）：字典字段必填与列宽校验，避免 NOT NULL 列收到空值抛 500。 */
+    private void validateDict(Dict dict, boolean isCreate) {
+        if (dict == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请求参数不能为空");
+        }
+        if ((isCreate || dict.getDictType() != null)
+                && (dict.getDictType() == null || dict.getDictType().trim().isEmpty())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典类型不能为空");
+        }
+        if ((isCreate || dict.getDictKey() != null)
+                && (dict.getDictKey() == null || dict.getDictKey().trim().isEmpty())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典键不能为空");
+        }
+        if ((isCreate || dict.getDictValue() != null)
+                && (dict.getDictValue() == null || dict.getDictValue().trim().isEmpty())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典值不能为空");
+        }
+        if (dict.getDictType() != null && dict.getDictType().length() > 50) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典类型最长50字符");
+        }
+        if (dict.getDictKey() != null && dict.getDictKey().length() > 50) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典键最长50字符");
+        }
+        if (dict.getDictValue() != null && dict.getDictValue().length() > 100) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典值最长100字符");
+        }
     }
 
     @Operation(summary = "删除字典项")

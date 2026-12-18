@@ -92,8 +92,21 @@
         </div>
         <div class="action-bar">
           <el-button v-if="order.status === 0" type="primary" @click="goPay">去支付</el-button>
-          <el-button v-if="order.status === 0" @click="cancelOrder">取消订单</el-button>
-          <el-button v-if="order.status === 2" type="success" @click="confirmOrder">确认收货</el-button>
+          <el-button
+            v-if="order.status === 0"
+            @click="cancelOrder"
+            :loading="actionLoading === 'cancel'"
+            :disabled="actionLoading !== ''"
+            >取消订单</el-button
+          >
+          <el-button
+            v-if="order.status === 2"
+            type="success"
+            @click="confirmOrder"
+            :loading="actionLoading === 'confirm'"
+            :disabled="actionLoading !== ''"
+            >确认收货</el-button
+          >
           <!-- R-1：申请退款（待发货1/已发货2/已收货3/已完成4，与后端 RefundService 放行口径一致） -->
           <el-button v-if="order.status >= 1 && order.status <= 4" type="warning" plain @click="openRefundDialog"
             >申请退款</el-button
@@ -110,9 +123,28 @@
           <div v-else-if="logisticsError" style="text-align: center; padding: 30px; color: #999">
             {{ logisticsError }}
           </div>
-          <pre v-else style="white-space: pre-wrap; font-size: 13px; max-height: 400px; overflow-y: auto">{{
-            logisticsInfo
-          }}</pre>
+          <!-- 审计修复（P2）：物流轨迹解析为时间线展示（原实现直接 <pre> 输出整段 JSON 原文） -->
+          <div v-else class="logistics-body">
+            <div v-if="logisticsMeta.company || logisticsMeta.trackingNo" class="logistics-meta">
+              <span v-if="logisticsMeta.company">物流公司：{{ logisticsMeta.company }}</span>
+              <span v-if="logisticsMeta.trackingNo">运单号：{{ logisticsMeta.trackingNo }}</span>
+              <span v-if="logisticsMeta.status">状态：{{ logisticsMeta.status }}</span>
+            </div>
+            <el-timeline v-if="logisticsTracks.length > 0">
+              <el-timeline-item
+                v-for="(track, idx) in logisticsTracks"
+                :key="idx"
+                :timestamp="track.time"
+                placement="top"
+                :type="idx === 0 ? 'primary' : ''"
+              >
+                {{ track.desc }}
+              </el-timeline-item>
+            </el-timeline>
+            <pre v-else class="logistics-raw" style="white-space: pre-wrap; font-size: 13px; max-height: 400px; overflow-y: auto">{{
+              logisticsInfo
+            }}</pre>
+          </div>
         </el-dialog>
 
         <!-- 评价商品 Dialog（已收货3 / 已完成4 的订单项可评价，后端同一订单项仅可评价一次） -->
@@ -201,7 +233,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/order'
 import { queryLogistics } from '@/api/logistics'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
@@ -209,6 +241,8 @@ import { resolveImg, buildFallbackUrl } from '@/utils/image'
 const route = useRoute()
 const router = useRouter()
 const order = ref({})
+// 审计修复（P2）：取消/确认收货操作的 loading（防连点，同一时刻只允许一个操作）
+const actionLoading = ref('')
 
 const statusMap = {
   0: '待付款',
@@ -273,21 +307,47 @@ function goPay() {
   router.push(`/order/pay/${order.value.orderId}`)
 }
 async function cancelOrder() {
+  if (actionLoading.value) return
+  try {
+    await ElMessageBox.confirm('确认取消该订单？取消后库存/优惠券将按规则退回，且不可恢复。', '取消订单', {
+      type: 'warning',
+      confirmButtonText: '确认取消',
+      cancelButtonText: '再想想'
+    })
+  } catch {
+    return
+  }
+  actionLoading.value = 'cancel'
   try {
     await request.cancelOrder(order.value.orderId)
     ElMessage.success('已取消')
     order.value.status = 5
   } catch {
-    // ignore
+    // 错误提示由拦截器统一弹出
+  } finally {
+    actionLoading.value = ''
   }
 }
 async function confirmOrder() {
+  if (actionLoading.value) return
+  try {
+    await ElMessageBox.confirm('确认已收到商品？确认收货后订单将完成并进入评价。', '确认收货', {
+      type: 'warning',
+      confirmButtonText: '确认收货',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  actionLoading.value = 'confirm'
   try {
     await request.confirmOrder(order.value.orderId)
     ElMessage.success('已确认收货')
     order.value.status = 4
   } catch {
-    // ignore
+    // 错误提示由拦截器统一弹出
+  } finally {
+    actionLoading.value = ''
   }
 }
 // ==================== 评价商品（已收货3 / 已完成4） ====================
@@ -445,18 +505,60 @@ const logisticsVisible = ref(false)
 const logisticsLoading = ref(false)
 const logisticsError = ref('')
 const logisticsInfo = ref('')
+// 审计修复（P2）：解析后的物流数据（company/trackingNo/status + tracks 轨迹数组）
+const logisticsMeta = ref({ company: '', trackingNo: '', status: '' })
+const logisticsTracks = ref([])
+
+function parseLogistics(data) {
+  logisticsMeta.value = { company: '', trackingNo: '', status: '' }
+  logisticsTracks.value = []
+  if (!data) return null
+  let obj = data
+  if (typeof data === 'string') {
+    try {
+      obj = JSON.parse(data)
+    } catch {
+      return null
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null
+  logisticsMeta.value = {
+    company: obj.company || '',
+    trackingNo: obj.trackingNo || '',
+    status: obj.status || ''
+  }
+  // 兼容 tracks（数组）与轨迹为 JSON 字符串两种形态
+  let tracks = obj.tracks
+  if (typeof tracks === 'string') {
+    try {
+      tracks = JSON.parse(tracks)
+    } catch {
+      tracks = []
+    }
+  }
+  if (Array.isArray(tracks)) {
+    logisticsTracks.value = tracks
+      .filter((t) => t && (t.desc || t.time))
+      .map((t) => ({ time: t.time || '', desc: t.desc || t.info || '' }))
+  }
+  return obj
+}
+
 async function showLogistics() {
   logisticsVisible.value = true
   logisticsLoading.value = true
   logisticsError.value = ''
   logisticsInfo.value = ''
+  logisticsMeta.value = { company: '', trackingNo: '', status: '' }
+  logisticsTracks.value = []
   try {
     const data = await queryLogistics(order.value.orderId)
-    // 后端返回 JSON 字符串，尝试格式化
-    try {
-      logisticsInfo.value = JSON.stringify(JSON.parse(data), null, 2)
-    } catch {
-      logisticsInfo.value = data || '暂无物流信息'
+    const parsed = parseLogistics(data)
+    // 后端返回 JSON 字符串：能解析为轨迹对象时走时间线，否则原文兜底展示
+    if (parsed) {
+      logisticsInfo.value = JSON.stringify(parsed, null, 2)
+    } else {
+      logisticsInfo.value = typeof data === 'string' && data ? data : '暂无物流信息'
     }
   } catch {
     logisticsError.value = '物流信息暂不可用'

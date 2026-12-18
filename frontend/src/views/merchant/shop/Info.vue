@@ -2,11 +2,32 @@
   <div class="merchant-shop-info">
     <el-card>
       <h3>店铺信息</h3>
-      <el-form :model="form" label-width="100px" style="max-width: 500px; margin-top: 20px">
-        <el-form-item label="店铺名称"><el-input v-model="form.name" /></el-form-item>
-        <el-form-item label="Logo"><el-input v-model="form.logo" /></el-form-item>
-        <el-form-item label="简介"><el-input v-model="form.description" type="textarea" /></el-form-item>
-        <el-form-item><el-button type="primary" @click="saveInfo">保存</el-button></el-form-item>
+      <el-form
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        label-width="100px"
+        style="max-width: 500px; margin-top: 20px"
+      >
+        <el-form-item label="店铺名称" prop="name">
+          <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="请输入店铺名称" />
+        </el-form-item>
+        <el-form-item label="Logo" prop="logo">
+          <el-input v-model="form.logo" placeholder="http(s):// 或 / 开头的图片地址（可留空）" />
+        </el-form-item>
+        <el-form-item label="简介" prop="description">
+          <el-input
+            v-model="form.description"
+            type="textarea"
+            :rows="4"
+            maxlength="500"
+            show-word-limit
+            placeholder="介绍你的店铺（最长 500 字）"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="saving" @click="saveInfo">保存</el-button>
+        </el-form-item>
       </el-form>
     </el-card>
   </div>
@@ -17,17 +38,73 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
+const formRef = ref(null)
+const saving = ref(false)
 const form = ref({ name: '', logo: '', description: '' })
+
+// 审计修复（P2）：补齐必填/URL 协议/长度校验（与后端 ShopService.updateInfo 校验口径一致）
+const IMAGE_URL_RE = /^(https?:\/\/|\/).+/
+const validateImageUrl = (_rule, value, callback) => {
+  if (!value || !String(value).trim()) {
+    callback()
+    return
+  }
+  if (!IMAGE_URL_RE.test(String(value).trim())) {
+    callback(new Error('仅支持 http(s):// 或 / 开头的图片地址'))
+    return
+  }
+  if (String(value).trim().length > 500) {
+    callback(new Error('图片地址最长 500 字符'))
+    return
+  }
+  callback()
+}
+
+const rules = {
+  name: [
+    { required: true, message: '请输入店铺名称', trigger: 'blur' },
+    {
+      validator: (_rule, value, callback) => {
+        if (!value || !value.trim()) callback(new Error('店铺名称不能为空'))
+        else callback()
+      },
+      trigger: 'blur'
+    }
+  ],
+  logo: [{ validator: validateImageUrl, trigger: 'blur' }],
+  description: [{ max: 500, message: '店铺简介最长 500 字', trigger: 'blur' }]
+}
+
 onMounted(async () => {
   try {
     const data = await request.getShopInfo()
     form.value = { name: data.name || '', logo: data.logo || '', description: data.description || '' }
-  } catch {}
+  } catch {
+    // 加载失败保持默认空表单
+  }
 })
+
 async function saveInfo() {
+  if (saving.value) return
   try {
-    await request.updateShopInfo(form.value)
+    if (formRef.value && typeof formRef.value.validate === 'function') {
+      await formRef.value.validate()
+    }
+  } catch {
+    return
+  }
+  saving.value = true
+  try {
+    await request.updateShopInfo({
+      name: form.value.name.trim(),
+      logo: (form.value.logo || '').trim(),
+      description: form.value.description || ''
+    })
     ElMessage.success('保存成功')
-  } catch {}
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    saving.value = false
+  }
 }
 </script>

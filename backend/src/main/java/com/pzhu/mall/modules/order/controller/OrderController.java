@@ -77,10 +77,11 @@ public class OrderController {
     @Operation(summary = "支付订单（模拟）")
     @PostMapping("/{id}/pay")
     public Result<PayVO> pay(@PathVariable Long id, @RequestBody PayDTO dto) {
-        orderService.pay(id, dto.getPayType());
+        // 审计修复（P2）：使用服务层返回的真实支付流水号（payment.pay_no），不再伪造
+        String payNo = orderService.pay(id, dto.getPayType());
         PayVO vo = new PayVO();
         vo.setPaySuccess(true);
-        vo.setPayNo("PAY" + System.currentTimeMillis());
+        vo.setPayNo(payNo);
         return Result.success(vo);
     }
 

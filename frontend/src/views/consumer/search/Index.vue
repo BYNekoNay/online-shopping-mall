@@ -92,7 +92,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -178,15 +178,29 @@ async function clearHistory() {
   } catch {}
 }
 
-if (route.query.keyword) {
-  handleSearch()
-} else {
-  loadHistory()
-}
-
+// 审计修复（P2）：移除 setup 顶层重复初始化（原顶层 + onMounted 各跑一次，首次进入会重复请求），
+// 统一在 onMounted 初始化；并监听路由 keyword 变化（头部搜索框跳转同一路由时组件被复用，需要重新搜索）
 onMounted(() => {
-  if (!route.query.keyword) loadHistory()
+  if (keyword.value) {
+    handleSearch()
+  } else {
+    loadHistory()
+  }
 })
+
+watch(
+  () => route.query.keyword,
+  (kw) => {
+    const next = Array.isArray(kw) ? kw[0] : kw
+    if ((next || '') === keyword.value) return
+    keyword.value = next || ''
+    if (next) {
+      handleSearch()
+    } else {
+      loadHistory()
+    }
+  }
+)
 </script>
 
 <style scoped>

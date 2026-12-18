@@ -16,7 +16,13 @@
       </AppTable>
     </el-card>
 
-    <AppDialog v-model="dialogVisible" :title="isEdit ? '编辑兑换商品' : '新增兑换商品'" width="480px" @confirm="save">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="isEdit ? '编辑兑换商品' : '新增兑换商品'"
+      width="480px"
+      :loading="saving"
+      @confirm="save"
+    >
       <el-form :model="form" label-width="90px">
         <el-form-item label="商品名称" required>
           <el-input v-model="form.name" maxlength="100" />
@@ -60,6 +66,7 @@ const pageSize = ref(10)
 const total = ref(0)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
+const saving = ref(false)
 const form = ref({ id: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 })
 
 const goodsColumns = [
@@ -102,21 +109,51 @@ function openEdit(row) {
 }
 
 async function save() {
-  if (!form.value.name || !form.value.pointsCost) {
-    ElMessage.warning('请填写商品名称与所需积分')
+  if (saving.value) return
+  // 审计修复（P2）：防空白/非法数字 + 防连点
+  const name = String(form.value.name ?? '').trim()
+  const pointsCost = Number(form.value.pointsCost)
+  const stock = Number(form.value.stock)
+  const image = String(form.value.image ?? '').trim()
+  if (!name || name.length > 100) {
+    ElMessage.warning('请填写商品名称（最长 100 字符）')
     return
   }
+  if (!Number.isFinite(pointsCost) || pointsCost < 1) {
+    ElMessage.warning('所需积分需为不小于 1 的数字')
+    return
+  }
+  if (!Number.isFinite(stock) || stock < 0) {
+    ElMessage.warning('库存需为不小于 0 的数字')
+    return
+  }
+  if (image.length > 500) {
+    ElMessage.warning('图片地址最长 500 字符')
+    return
+  }
+  saving.value = true
   try {
+    // 仅提交白名单字段
+    const payload = {
+      name,
+      image,
+      pointsCost: Math.round(pointsCost),
+      stock: Math.round(stock),
+      description: form.value.description || '',
+      status: form.value.status === 0 ? 0 : 1
+    }
     if (isEdit.value) {
-      await updatePointsGoods(form.value.id, form.value)
+      await updatePointsGoods(form.value.id, payload)
     } else {
-      await createPointsGoods(form.value)
+      await createPointsGoods(payload)
     }
     ElMessage.success('保存成功')
     dialogVisible.value = false
     load()
   } catch {
-    ElMessage.error('保存失败')
+    // 错误提示由拦截器统一弹出
+  } finally {
+    saving.value = false
   }
 }
 

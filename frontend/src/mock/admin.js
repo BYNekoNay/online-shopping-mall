@@ -248,11 +248,6 @@ export default [
     })
   },
   {
-    url: '/api/admin/system/config',
-    method: 'get',
-    response: () => ({ code: 0, message: 'success', data: { key: 'mall.name', value: '智能商城' } })
-  },
-  {
     url: '/api/admin/coupons',
     method: 'get',
     response: () => ({
@@ -414,45 +409,6 @@ export default [
         total: 2,
         pageNum: 1,
         pageSize: 20
-      }
-    })
-  },
-  {
-    url: '/api/logistics/:id(\\d+)/track',
-    method: 'get',
-    response: () => ({
-      code: 0,
-      message: 'success',
-      data: {
-        status: '运输中',
-        tracks: [
-          { time: '2026-07-06 10:00:00', desc: '快件已从深圳发出' },
-          { time: '2026-07-07 08:00:00', desc: '快件到达杭州转运中心' }
-        ]
-      }
-    })
-  },
-  {
-    url: '/api/admin/dashboard',
-    method: 'get',
-    response: () => ({
-      code: 0,
-      message: 'success',
-      data: { gmv: 128000, orderCount: 320, newUserCount: 56, conversionRate: 0.12, recommendCtr: '8.50%' }
-    })
-  },
-  {
-    url: '/api/admin/dashboard/statistics/detail',
-    method: 'get',
-    response: () => ({
-      code: 0,
-      message: 'success',
-      data: {
-        pv: 5000,
-        uv: 1200,
-        bounceRate: 0.35,
-        avgStayDuration: 180,
-        funnel: { view: 5000, cart: 800, order: 320, pay: 280 }
       }
     })
   },

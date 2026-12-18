@@ -6,6 +6,7 @@ spring:
     password: ${DB_PASSWORD:}
   redis:
     host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
     password: ${REDIS_PASSWORD:}
 
 cors:
@@ -17,3 +18,5 @@ jwt:
 logging:
   level:
     com.pzhu.mall: WARN
+    # 审计修复（P2）：订单模块在线上仅保留 WARN，避免 DEBUG 日志刷屏与敏感信息外泄
+    com.pzhu.mall.modules.order: WARN

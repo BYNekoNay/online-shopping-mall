@@ -32,7 +32,7 @@ public class ShopService {
     /**
      * 商家入驻申请。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ShopApplyStatusVO apply(Long merchantUserId, ShopApplyDTO dto) {
         // SH-02 修复：空请求体防护（controller @Validated 仅校验非 null 请求体）
         if (dto == null) {
@@ -116,14 +116,23 @@ public class ShopService {
      * <p>M-18 修复：逐字段 null 守卫，仅更新前端实际提交的字段，
      * 避免部分更新时 null 值污染实体（配合 updateById 的 NOT_NULL 策略形成双重保护）。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void updateInfo(Long merchantUserId, ShopUpdateDTO dto) {
         Shop shop = getMerchantShop(merchantUserId); // 校验 status=1
+        if (dto == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "更新内容不能为空");
+        }
         if (dto.getName() != null) {
-            shop.setName(dto.getName());
+            // 审计修复（P2）：店铺名不能提交空白串（原来会把店铺名更新为空）
+            if (dto.getName().trim().isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺名称不能为空");
+            }
+            shop.setName(dto.getName().trim());
         }
         if (dto.getLogo() != null) {
-            shop.setLogo(dto.getLogo());
+            // 审计修复（P2）：Logo 只允许空值（清空）或站内相对路径 / http(s) 绝对地址，杜绝 javascript: 等注入
+            requireSafeImageUrl(dto.getLogo(), "店铺 Logo");
+            shop.setLogo(dto.getLogo().trim());
         }
         if (dto.getDescription() != null) {
             shop.setDescription(dto.getDescription());
@@ -135,6 +144,18 @@ public class ShopService {
         }
         shop.setUpdateTime(LocalDateTime.now());
         shopMapper.updateById(shop);
+    }
+
+    /**
+     * 审计修复（P2）：图片 URL 安全校验——仅允许空串/null（表示清空）或 http(s):// 与 / 开头的地址。
+     */
+    private void requireSafeImageUrl(String url, String fieldLabel) {
+        if (url == null || url.trim().isEmpty()) {
+            return;
+        }
+        if (!url.trim().matches("^(https?://|/).*")) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, fieldLabel + "仅支持 http(s):// 或 / 开头的图片地址");
+        }
     }
 
     /**
@@ -150,6 +171,10 @@ public class ShopService {
             }
             if (node.hasNonNull("bannerImage") && node.get("bannerImage").asText().length() > 500) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "Banner 图片URL最长500字符");
+            }
+            if (node.hasNonNull("bannerImage")) {
+                // 审计修复（P2）：bannerImage 仅允许空值或 http(s):// 或 / 开头
+                requireSafeImageUrl(node.get("bannerImage").asText(), "Banner 图片");
             }
             if (node.hasNonNull("themeColor")) {
                 String color = node.get("themeColor").asText();
@@ -175,7 +200,7 @@ public class ShopService {
      * 升级为 2（商家），使商家端 /api/merchant/* 与前端 /merchant 路由立即可用，
      * 消除"入驻成功但商家端 403"的业务断裂。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void audit(Long shopId, boolean approved, String reason) {
         Shop shop = shopMapper.selectById(shopId);
         if (shop == null) {
@@ -196,10 +221,12 @@ public class ShopService {
         }
         // AD-01 修复：审核通过 → 联动升级商家角色（role=2），与店铺状态更新同事务
         if (approved && shop.getMerchantUserId() != null) {
+            // 审计修复（P2）：仅把普通用户(role=1)升级为商家，避免管理员(role=3)被误降级为商家
             userMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
                             .set(User::getRole, 2)
                             .eq(User::getId, shop.getMerchantUserId())
+                            .eq(User::getRole, 1)
                             .eq(User::getIsDeleted, 0)
             );
             // 角色缓存立即失效，审核通过后旧 token 即可按商家角色访问（无需重新登录）

@@ -132,26 +132,5 @@ export default [
         }
       ]
     })
-  },
-  {
-    url: '/api/recommend/guess-you-like',
-    method: 'get',
-    response: () => {
-      const items = Mock.mock({
-        'list|8': [
-          {
-            'productId|+1': 100,
-            name: '猜你喜欢 @id',
-            mainImage: 'https://via.placeholder.com/200',
-            price: '@float(10, 300, 2)'
-          }
-        ]
-      })
-      return {
-        code: 0,
-        message: 'success',
-        data: items.list
-      }
-    }
   }
 ]

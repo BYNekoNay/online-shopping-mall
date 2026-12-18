@@ -8,9 +8,12 @@ import com.pzhu.mall.modules.product.mapper.CategoryMapper;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.validation.constraints.NotBlank;
+import javax.validation.constraints.Size;
 import java.util.List;
 
 /**
@@ -35,7 +38,7 @@ public class AdminCategoryController {
 
     @Operation(summary = "新增分类")
     @PostMapping
-    public Result<Long> create(@RequestBody CategoryDTO dto) {
+    public Result<Long> create(@Validated @RequestBody CategoryDTO dto) {
         // H-04 修复：使用 DTO 接收，禁止注入 id/isDeleted/createTime 等服务端字段（Mass Assignment）
         Category category = new Category();
         category.setParentId(dto.getParentId());
@@ -50,7 +53,7 @@ public class AdminCategoryController {
 
     @Operation(summary = "更新分类")
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody CategoryDTO dto) {
+    public Result<Void> update(@PathVariable Long id, @Validated @RequestBody CategoryDTO dto) {
         Category category = categoryMapper.selectById(id);
         if (category == null || Integer.valueOf(1).equals(category.getIsDeleted())) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -78,7 +81,10 @@ public class AdminCategoryController {
     /** 分类编辑 DTO（仅包含允许客户端控制的字段）。 */
     public static class CategoryDTO {
         private Long parentId;
+        @NotBlank(message = "分类名称不能为空")
+        @Size(max = 50, message = "分类名称最长50字符")
         private String name;
+        @Size(max = 255, message = "图标地址最长255字符")
         private String icon;
         private Integer sort;
         private Integer status;

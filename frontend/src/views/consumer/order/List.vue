@@ -45,8 +45,12 @@
             <el-button v-if="order.status === 0" type="primary" @click="$router.push(`/order/pay/${order.orderId}`)"
               >去支付</el-button
             >
-            <el-button v-if="order.status === 0" @click="cancelOrder(order.orderId)">取消订单</el-button>
-            <el-button v-if="order.status === 2" @click="confirmOrder(order.orderId)">确认收货</el-button>
+            <el-button v-if="order.status === 0" @click="cancelOrder(order.orderId)" :loading="cancelLoadingId === order.orderId" :disabled="cancelLoadingId !== null"
+              >取消订单</el-button
+            >
+            <el-button v-if="order.status === 2" @click="confirmOrder(order.orderId)" :loading="confirmLoadingId === order.orderId" :disabled="confirmLoadingId !== null"
+              >确认收货</el-button
+            >
             <!-- R-1：申请退款（待发货1/已发货2/已收货3/已完成4，与后端 RefundService 放行口径一致） -->
             <el-button v-if="order.status >= 1 && order.status <= 4" type="warning" plain @click="openRefundDialog(order)"
               >申请退款</el-button
@@ -76,6 +80,13 @@
     <!-- R-1 退款申请 Dialog -->
     <el-dialog v-model="refundDialogVisible" title="申请退款" width="480px">
       <el-form :model="refundForm" label-width="100px">
+        <!-- 审计修复（P2）：退款类型选择（1=仅退款 / 2=退货退款），原实现写死 type=1 无法申请退货退款 -->
+        <el-form-item label="退款类型" required>
+          <el-radio-group v-model="refundForm.type">
+            <el-radio :value="1">仅退款</el-radio>
+            <el-radio :value="2">退货退款</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="退款商品" required>
           <el-select v-model="refundForm.orderItemId" placeholder="选择退款商品" style="width: 100%">
             <!-- 审计修复（P0-4）：支持整单退款（提交 orderItemId=null，后端按订单实付全额退款） -->
@@ -102,8 +113,9 @@
             v-model="refundForm.reason"
             type="textarea"
             :rows="3"
-            maxlength="200"
-            placeholder="请填写退款原因"
+            maxlength="255"
+            show-word-limit
+            placeholder="请填写退款原因（最长 255 字）"
           />
         </el-form-item>
       </el-form>
@@ -161,13 +173,30 @@ async function loadOrders() {
   }
 }
 
+// 审计修复（P2）：取消/确认收货的防误触 loading（同一时刻只允许一个操作在进行）
+const cancelLoadingId = ref(null)
+const confirmLoadingId = ref(null)
+
 async function cancelOrder(id) {
+  if (cancelLoadingId.value !== null) return
+  try {
+    await ElMessageBox.confirm('确认取消该订单？取消后库存/优惠券将按规则退回，且不可恢复。', '取消订单', {
+      type: 'warning',
+      confirmButtonText: '确认取消',
+      cancelButtonText: '再想想'
+    })
+  } catch {
+    return
+  }
+  cancelLoadingId.value = id
   try {
     await request.cancelOrder(id)
     ElMessage.success('已取消')
-    loadOrders()
+    await loadOrders()
   } catch {
-    ElMessage.error('取消订单失败')
+    // 错误提示由拦截器统一弹出
+  } finally {
+    cancelLoadingId.value = null
   }
 }
 
@@ -178,7 +207,7 @@ const refundDialogVisible = ref(false)
 const refundSubmitting = ref(false)
 const currentRefundOrder = ref(null)
 const refundableItems = ref([])
-const refundForm = ref({ orderItemId: null, reason: '', amount: null })
+const refundForm = ref({ orderItemId: null, type: 1, reason: '', amount: null })
 const refundMaxAmount = ref(0)
 
 function openRefundDialog(order) {
@@ -189,11 +218,11 @@ function openRefundDialog(order) {
   if (first) {
     const itemAmount = Number(first.price) * first.quantity
     const maxAmount = Math.min(itemAmount, Number(order.payAmount || 0))
-    refundForm.value = { orderItemId: first.id, reason: '', amount: maxAmount }
+    refundForm.value = { orderItemId: first.id, type: 1, reason: '', amount: maxAmount }
     refundMaxAmount.value = maxAmount
   } else {
     // 无可退商品行时退化为整单退款
-    refundForm.value = { orderItemId: WHOLE_ORDER, reason: '', amount: Number(order.payAmount || 0) }
+    refundForm.value = { orderItemId: WHOLE_ORDER, type: 1, reason: '', amount: Number(order.payAmount || 0) }
     refundMaxAmount.value = Number(order.payAmount || 0)
   }
   refundDialogVisible.value = true
@@ -240,16 +269,18 @@ async function submitRefund() {
     ElMessage.warning(`退款金额不能超过可退上限 ¥${Number(refundMaxAmount.value || 0).toFixed(2)}`)
     return
   }
-  if (!refundForm.value.reason) {
+  if (!refundForm.value.reason || !String(refundForm.value.reason).trim()) {
     ElMessage.warning('请填写退款原因')
     return
   }
+  const refundType = refundForm.value.type === 2 ? 2 : 1
   refundSubmitting.value = true
   try {
     await request.refundOrder(currentRefundOrder.value.orderId, {
       orderItemId: isWholeOrder ? null : refundForm.value.orderItemId,
-      type: 1,
-      reason: refundForm.value.reason,
+      // 审计修复（P2）：按用户选择的退款类型提交（1=仅退款 / 2=退货退款）
+      type: refundType,
+      reason: String(refundForm.value.reason).trim(),
       amount
     })
     ElMessage.success('退款申请已提交，等待商家处理')
@@ -263,12 +294,25 @@ async function submitRefund() {
 }
 
 async function confirmOrder(id) {
+  if (confirmLoadingId.value !== null) return
+  try {
+    await ElMessageBox.confirm('确认已收到商品？确认收货后订单将完成并进入评价。', '确认收货', {
+      type: 'warning',
+      confirmButtonText: '确认收货',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  confirmLoadingId.value = id
   try {
     await request.confirmOrder(id)
-    ElMessage.success('已确认')
-    loadOrders()
+    ElMessage.success('已确认收货')
+    await loadOrders()
   } catch {
-    ElMessage.error('确认收货失败')
+    // 错误提示由拦截器统一弹出
+  } finally {
+    confirmLoadingId.value = null
   }
 }
 

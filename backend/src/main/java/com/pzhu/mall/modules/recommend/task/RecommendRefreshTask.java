@@ -203,11 +203,18 @@ public class RecommendRefreshTask {
     /**
      * R-05 修复：遍历并删除用户推荐 ZSet 缓存键。
      * 键格式为 mall:recommend:{userId}，排除 similar:/hot:products 前缀。
+     *
+     * <p>审计修复（P2）：SCAN 迭代过程中每攒满 {@value #EVICT_BATCH_SIZE} 个用户键即分批
+     * unlink（Redis 4+ 异步释放，不阻塞主线程），不再全量聚内存后再一次性大 DEL；
+     * unlink 不可用时回退 delete。</p>
      */
+    private static final int EVICT_BATCH_SIZE = 300;
+
     private void evictUserRecommendCaches() {
         try {
+            java.util.regex.Pattern userKeyPattern = java.util.regex.Pattern.compile(
+                    "^" + java.util.regex.Pattern.quote(RedisKeyPrefix.RECOMMEND) + ":\\d+$");
             // 安全修复：用 SCAN 游标迭代替代 KEYS 全量扫描，避免大 key 空间下阻塞 Redis
-            java.util.Set<String> keys = new java.util.HashSet<>();
             org.springframework.data.redis.core.Cursor<String> cursor = stringRedisTemplate.scan(
                     org.springframework.data.redis.core.ScanOptions.scanOptions()
                             .match(RedisKeyPrefix.RECOMMEND + ":*")
@@ -216,9 +223,23 @@ public class RecommendRefreshTask {
             if (cursor == null) {
                 return;
             }
+            java.util.List<String> batch = new java.util.ArrayList<>(EVICT_BATCH_SIZE);
+            int totalDeleted = 0;
             try {
                 while (cursor.hasNext()) {
-                    keys.add(cursor.next());
+                    String key = cursor.next();
+                    // 仅清理用户推荐 ZSet（mall:recommend:{纯数字userId}），排除 similar:/hot:/task:lock: 等其它键
+                    if (key != null && userKeyPattern.matcher(key).matches()) {
+                        batch.add(key);
+                        if (batch.size() >= EVICT_BATCH_SIZE) {
+                            totalDeleted += unlinkBatch(batch);
+                            batch.clear();
+                        }
+                    }
+                }
+                if (!batch.isEmpty()) {
+                    totalDeleted += unlinkBatch(batch);
+                    batch.clear();
                 }
             } finally {
                 try {
@@ -227,19 +248,36 @@ public class RecommendRefreshTask {
                     // 忽略游标关闭异常
                 }
             }
-            if (keys.isEmpty()) {
-                return;
-            }
-            List<String> userKeys = keys.stream()
-                    // 仅清理用户推荐 ZSet（mall:recommend:{纯数字userId}），排除 similar:/hot:/task:lock: 等其它键
-                    .filter(k -> k.matches("^" + java.util.regex.Pattern.quote(RedisKeyPrefix.RECOMMEND) + ":\\d+$"))
-                    .toList();
-            if (!userKeys.isEmpty()) {
-                stringRedisTemplate.delete(userKeys);
-                log.info("[推荐-定时任务] 清理用户推荐缓存 {} 个键", userKeys.size());
+            if (totalDeleted > 0) {
+                log.info("[推荐-定时任务] 清理用户推荐缓存 {} 个键（每批{}）", totalDeleted, EVICT_BATCH_SIZE);
             }
         } catch (Exception e) {
             log.warn("[推荐-定时任务] 清理用户推荐缓存失败（可接受，缓存 24h 自动过期）", e);
+        }
+    }
+
+    /**
+     * 分批异步删除（UNLINK）；老版本 Redis 不支持 UNLINK 时回退同步 DELETE。
+     *
+     * @return 本批删除的键数量
+     */
+    private int unlinkBatch(List<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return 0;
+        }
+        // 传副本：调用方随后会 clear() 复用 batch，避免异步/被捕获引用读到空列表
+        java.util.List<String> toRemove = new java.util.ArrayList<>(keys);
+        try {
+            Long removed = stringRedisTemplate.unlink(toRemove);
+            return removed != null ? removed.intValue() : keys.size();
+        } catch (Exception e) {
+            try {
+                Long removed = stringRedisTemplate.delete(toRemove);
+                return removed != null ? removed.intValue() : keys.size();
+            } catch (Exception ex) {
+                log.warn("[推荐-定时任务] 分批删除缓存键失败（本批{}个，24h 过期兜底）", keys.size(), ex);
+                return 0;
+            }
         }
     }
 }

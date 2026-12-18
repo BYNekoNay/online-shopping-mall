@@ -62,17 +62,23 @@ public class AdminUserController {
             qw.eq(User::getStatus, status);
         }
         if (keyword != null && !keyword.isBlank()) {
-            qw.and(w -> w.like(User::getUsername, keyword).or().like(User::getNickname, keyword));
+            // 审计修复（P2）：LIKE 关键词转义 \ % _
+            String kw = com.pzhu.mall.common.util.SqlLikeUtils.escape(keyword.trim());
+            qw.and(w -> w.like(User::getUsername, kw).or().like(User::getNickname, kw));
         }
         qw.orderByDesc(User::getCreateTime);
 
-        Page<User> page = new Page<>(pageNum, pageSize);
+        // 审计修复（P2）：分页参数空值/下界保护（pageNum>=1，pageSize∈[1,100]）
+        int safePageNum = com.pzhu.mall.common.util.SqlLikeUtils.safePageNum(pageNum);
+        int safePageSize = com.pzhu.mall.common.util.SqlLikeUtils.safePageSize(pageSize, 10);
+        Page<User> page = new Page<>(safePageNum, safePageSize);
         var result = userMapper.selectPage(page, qw);
         List<AdminUserVO> voList = result.getRecords().stream()
                 .map(AdminUserVO::from)
                 .collect(Collectors.toList());
-        long pages = (long) Math.ceil((double) result.getTotal() / pageSize);
-        var pageResult = new PageResult<AdminUserVO>(result.getTotal(), pageNum, pageSize, pages, voList);
+        // 审计修复（P2）：直接用 page.getPages()（原 Math.ceil(total/pageSize) 在 pageSize=0 时除零/NaN）
+        long pages = result.getPages();
+        var pageResult = new PageResult<AdminUserVO>(result.getTotal(), safePageNum, safePageSize, pages, voList);
         return Result.success(pageResult);
     }
 

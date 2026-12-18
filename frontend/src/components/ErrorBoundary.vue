@@ -10,9 +10,11 @@
 
 <script setup>
 // Vue3 无类组件 ErrorBoundary，通过 onErrorCaptured 在父组件捕获子组件错误
-import { ref, onErrorCaptured } from 'vue'
+import { ref, watch, onErrorCaptured } from 'vue'
+import { useRoute } from 'vue-router'
 
 const hasError = ref(false)
+const route = useRoute()
 
 onErrorCaptured((err, instance, info) => {
   console.error('[ErrorBoundary] 捕获渲染错误:', err, info)
@@ -20,6 +22,14 @@ onErrorCaptured((err, instance, info) => {
   // 吞掉错误，阻止向上传播导致整页崩溃
   return false
 })
+
+// 审计修复（P2）：路由切换后重置错误态，避免某个页面渲染报错后整个 SPA 导航被错误页锁死
+watch(
+  () => route.fullPath,
+  () => {
+    hasError.value = false
+  }
+)
 
 function reload() {
   window.location.reload()

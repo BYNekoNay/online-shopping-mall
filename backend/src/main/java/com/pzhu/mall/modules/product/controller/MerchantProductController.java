@@ -166,7 +166,7 @@ public class MerchantProductController {
 
     @Operation(summary = "更新商品")
     @PutMapping("/{id}")
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result<ProductVO> update(@PathVariable Long id, @Validated @RequestBody CreateProductDTO dto) {
         Product product = productService.getProductMapper().selectById(id);
         if (product == null) {
@@ -255,7 +255,7 @@ public class MerchantProductController {
 
     @Operation(summary = "批量上下架/删除")
     @PutMapping("/batch")
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result<Map<String, Object>> batchOperate(@Validated @RequestBody BatchOperateDTO dto) {
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);
@@ -347,7 +347,7 @@ public class MerchantProductController {
         private String specJson;
         // P-04 修复：SKU 价格/库存非负校验（此前可 null/负值入库）
         @javax.validation.constraints.NotNull(message = "SKU价格不能为空")
-        @javax.validation.constraints.DecimalMin(value = "0", message = "SKU价格不能为负")
+        @javax.validation.constraints.DecimalMin(value = "0.01", message = "SKU价格必须大于0")
         private java.math.BigDecimal price;
         @javax.validation.constraints.NotNull(message = "SKU库存不能为空")
         @javax.validation.constraints.Min(value = 0, message = "SKU库存不能为负")
@@ -382,7 +382,7 @@ public class MerchantProductController {
         @Size(max = 20000, message = "商品详情最长20000字符")
         private String detail;
         @NotNull
-        @javax.validation.constraints.DecimalMin(value = "0", message = "价格不能为负")
+        @javax.validation.constraints.DecimalMin(value = "0.01", message = "价格必须大于0")
         private java.math.BigDecimal price;
         @javax.validation.constraints.DecimalMin(value = "0", message = "原价不能为负")
         private java.math.BigDecimal originalPrice;

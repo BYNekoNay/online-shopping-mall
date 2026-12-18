@@ -11,9 +11,11 @@ import com.pzhu.mall.modules.shop.service.ShopService;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.validation.constraints.NotNull;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -74,7 +76,7 @@ public class MerchantRefundController {
 
     @Operation(summary = "审核退款")
     @PutMapping("/{id}/audit")
-    public Result<Void> audit(@PathVariable Long id, @RequestBody AuditDTO dto) {
+    public Result<Void> audit(@PathVariable Long id, @Validated @RequestBody AuditDTO dto) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(userId);
         refundService.audit(id, dto.getApproved(), dto.getHandleRemark(), shopId);
@@ -82,6 +84,7 @@ public class MerchantRefundController {
     }
 
     public static class AuditDTO {
+        @NotNull(message = "approved 不能为空")
         private Boolean approved;
         private String handleRemark;
 

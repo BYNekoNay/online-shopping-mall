@@ -110,6 +110,10 @@ class AdminSystemControllerTest {
     @Test
     void createDict_delegates() {
         Dict dict = new Dict();
+        // 审计修复（P2）：字典创建补非空校验后，测试需提供合法的 dictType/dictKey/dictValue
+        dict.setDictType("order_status");
+        dict.setDictKey("1");
+        dict.setDictValue("待支付");
         when(dictMapper.insert(dict)).thenReturn(1);
 
         var result = controller.createDict(dict);

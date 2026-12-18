@@ -9,9 +9,11 @@ import com.pzhu.mall.security.LoginUserContext;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.validation.constraints.NotNull;
 import java.util.List;
 
 /**
@@ -34,7 +36,9 @@ public class PointsExchangeController {
 
     @Operation(summary = "兑换商品（需登录）")
     @PostMapping("/exchange")
-    public Result<Void> exchange(@RequestBody ExchangeDTO dto) {
+    // 审计修复（P2）：积分兑换仅面向消费者（role=1），防止商家/管理员账号消耗积分或绕过角色边界
+    @RequireRole(1)
+    public Result<Void> exchange(@Validated @RequestBody ExchangeDTO dto) {
         Long userId = LoginUserContext.getCurrentUserId();
         pointsExchangeService.exchange(userId, dto.getGoodsId(), dto.getQuantity() == null ? 1 : dto.getQuantity());
         return Result.success();
@@ -48,6 +52,7 @@ public class PointsExchangeController {
     }
 
     public static class ExchangeDTO {
+        @NotNull(message = "商品ID不能为空")
         private Long goodsId;
         private Integer quantity;
         public Long getGoodsId() { return goodsId; }

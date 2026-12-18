@@ -49,7 +49,7 @@ public class SystemConfigService {
     /**
      * 更新或创建配置（upsert）。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void upsert(String key, String value, String description) {
         SystemConfig exist = systemConfigMapper.selectOne(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SystemConfig>()

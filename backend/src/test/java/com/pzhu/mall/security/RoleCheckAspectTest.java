@@ -4,6 +4,7 @@ import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
@@ -14,6 +15,11 @@ import static org.mockito.Mockito.*;
 class RoleCheckAspectUnitTest {
 
     private final RoleCheckAspect aspect = new RoleCheckAspect();
+
+    @AfterEach
+    void clearLoginContext() {
+        LoginUserContext.clear();
+    }
 
     @Test
     void noRequireRoleAnnotation_doesNothing() throws Exception {
@@ -111,7 +117,9 @@ class RoleCheckAspectUnitTest {
         public void anyMethod() {}
     }
 
-    @com.pzhu.mall.security.RequireRole(3)
+    // 类级要求商家(2)，方法级要求管理员(3)：methodLevelRequireRole_wrongRole_throwsForbidden
+    // 用 role=2 断言被拒，真正证明"方法级覆盖类级"而非类级拦截
+    @com.pzhu.mall.security.RequireRole(2)
     static class MixedController {
         public void anyMethod() {}
         @com.pzhu.mall.security.RequireRole(3)

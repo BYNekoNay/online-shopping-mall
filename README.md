@@ -13,9 +13,9 @@
 | 层次 | 技术 |
 | --- | --- |
 | 后端 | JDK 17、Spring Boot 2.7.18、MyBatis-Plus、Spring Validation、Spring Data Redis、Redisson、JWT（HS256）、Knife4j/OpenAPI |
-| 数据库 | MySQL 8.0（25 张表，含 behavior / recommend_result / 统计快照等） |
+| 数据库 | MySQL 8.0（30 张表，含 behavior / recommend_result / 统计快照等） |
 | 前端 | Vue 3、Vite、Vue Router、Pinia、Element Plus、ECharts、Axios |
-| 推荐算法 | UserCF + ItemCF 混合协同过滤，动态 α 混合权重、时间衰减、min-max 归一化、冷启动热门补位、相似商品 ItemCF 缓存 |
+| 推荐算法 | UserCF + ItemCF 混合协同过滤，动态 α 混合权重、时间衰减、按用户最大值归一化（`score / max`）、冷启动热门补位、相似商品 ItemCF 缓存 |
 | 部署 | Docker / Docker Compose、Nginx（前端静态托管 + `/api` 反向代理） |
 
 ## 项目结构
@@ -100,7 +100,7 @@ npm run dev
 
 ## 推荐算法说明
 
-1. **行为评分矩阵**：浏览 1.0 / 收藏 3.0 / 购买 5.0 / 好评 4.0，叠加指数时间衰减 `exp(-0.05 × days)`，按用户 min-max 归一化。
+1. **行为评分矩阵**：浏览 1.0 / 收藏 3.0 / 购买 5.0 / 好评 4.0，叠加指数时间衰减 `exp(-0.05 × days)`，按用户最大值归一化（`score / max`）。
 2. **UserCF**：倒排索引累加共同商品内积，余弦相似度，Top-K 近邻加权推荐。
 3. **ItemCF**：用户交互商品共现，余弦相似度，用于相似商品与混合推荐。
 4. **混合策略**：按用户活跃度动态取 α（高活跃 0.6 / 中等 0.4），融合 UserCF 与 ItemCF 归一化得分；低活跃用户走 ItemCF + 热门补位。

@@ -34,7 +34,8 @@ import request from '@/api/coupon'
 
 const points = ref(0)
 const records = ref([])
-const typeMap = { 1: '下单获取', 2: '订单抵扣', 3: '兑换' }
+// 审计修复（P2）：补齐退款返还(type=4)与积分商城兑换(type=5)类型文案（原实现直接显示数字 4/5）
+const typeMap = { 1: '下单获取', 2: '订单抵扣', 3: '兑换', 4: '退款返还', 5: '积分兑换' }
 
 onMounted(async () => {
   try {

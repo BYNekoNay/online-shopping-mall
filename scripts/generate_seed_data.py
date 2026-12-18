@@ -721,7 +721,8 @@ def build():
         # 购买行为（已支付订单）
         if paid and status != 7:
             for it in items:
-                behaviors.append((uid, it['product_id'], 3, 3.00, create_expr))
+                # P2 对齐线上 BehaviorService/RecommendCalculateService 权重口径：购买=5.00
+                behaviors.append((uid, it['product_id'], 3, 5.00, create_expr))
 
         # 评价（已完成订单）
         if status == 4:
@@ -735,8 +736,10 @@ def build():
                         'product_id': it['product_id'], 'rating': rating, 'content': content,
                         'create': ago(days=max(day_ago - 1, 0), hours=random.randint(1, 12)),
                     })
-                    behaviors.append((uid, it['product_id'], 4, 4.00,
-                                      ago(days=max(day_ago - 1, 0), hours=random.randint(1, 12))))
+                    # P2：仅好评（rating >= 4）写入评价行为（behavior_type=4），差评/中评不进推荐正反馈
+                    if rating >= 4:
+                        behaviors.append((uid, it['product_id'], 4, 4.00,
+                                          ago(days=max(day_ago - 1, 0), hours=random.randint(1, 12))))
 
     # ---------------- 浏览 / 收藏行为（按兴趣簇聚集） ----------------
     for uid in consumer_ids:
@@ -761,7 +764,8 @@ def build():
                     behaviors.append((uid, pid, 1, 1.00,
                                       ago(days=random.randint(0, 29), hours=random.randint(0, 23))))
                 if random.random() < 0.75:
-                    behaviors.append((uid, pid, 2, 2.00,
+                    # P2 对齐线上权重口径：收藏=3.00（原 2.00）
+                    behaviors.append((uid, pid, 2, 3.00,
                                       ago(days=random.randint(0, 29), hours=random.randint(0, 23))))
         # 少量跨簇噪声（不影响本簇未交互空间）
         other = [c for c in CLUSTERS if c not in clusters]
@@ -804,6 +808,12 @@ def build():
             user_coupons.append((uc_id, uid, cid, status,
                                  ago(days=random.randint(1, 20)) if status == 1 else None,
                                  None, ago(days=random.randint(0, 25))))
+
+    # P2：优惠券模板的 received_count 与 user_coupon 实际领取数保持一致（原为写死的 180/120/...）
+    _received = {c[0]: 0 for c in coupons}
+    for u in user_coupons:
+        _received[u[2]] = _received.get(u[2], 0) + 1
+    coupons = [c[:6] + (_received.get(c[0], 0),) for c in coupons]
 
     # ---------------- 促销（全部 SHOP 级：后端 validatePromotion 仅支持 SHOP） ----------------
     # 审计修复（P1-16②）：原 2 条 GLOBAL 促销违反后端约束（scope 仅 SHOP + scopeId 必填），

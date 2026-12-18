@@ -3,8 +3,7 @@
    覆盖 Element Plus CSS 变量 + 自定义设计令牌
    ============================================================ */
 
-/* -------- Google Fonts 导入（预加载，display=swap 防阻塞） -------- */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+/* 审计修复（P2）：移除 Google Fonts 外链 @import，完全离线可用（内网/断网时不再阻塞渲染） */
 
 /* -------- Element Plus CSS 变量覆盖 -------- */
 :root {

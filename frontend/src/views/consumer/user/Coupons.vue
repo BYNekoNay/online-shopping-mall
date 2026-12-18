@@ -19,7 +19,7 @@
             <div class="coupon-left">
               <div class="coupon-name">{{ coupon.name }}</div>
               <div class="coupon-rule">
-                满{{ getThreshold(coupon.discountRule) }}减{{ getDiscount(coupon.discountRule) }}
+                {{ formatCouponRule(coupon.discountRule) }}
               </div>
               <div class="coupon-valid">
                 有效期：{{ formatDate(coupon.validFrom) }} - {{ formatDate(coupon.validTo) }}
@@ -47,7 +47,7 @@
             <div class="coupon-left">
               <div class="coupon-name">{{ coupon.name }}</div>
               <div class="coupon-rule">
-                满{{ getThreshold(coupon.discountRule) }}减{{ getDiscount(coupon.discountRule) }}
+                {{ formatCouponRule(coupon.discountRule) }}
               </div>
               <div class="coupon-valid">
                 有效期：{{ formatDate(coupon.validFrom) }} - {{ formatDate(coupon.validTo) }}
@@ -69,6 +69,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/coupon'
+// 审计修复（P2）：复用统一优惠券规则格式化（兼容 discount 满减与 rate 折扣券）
+import { formatCouponRule } from '@/utils/coupon'
 
 const activeStatus = ref('-1')
 const coupons = ref([])
@@ -106,26 +108,6 @@ async function receive(id) {
     await Promise.all([loadCoupons(), loadAvailableCoupons()])
   } catch {
     // error handled by interceptor
-  }
-}
-
-function getThreshold(rule) {
-  if (!rule) return 0
-  try {
-    const obj = JSON.parse(rule)
-    return obj.threshold || 0
-  } catch {
-    return 0
-  }
-}
-
-function getDiscount(rule) {
-  if (!rule) return 0
-  try {
-    const obj = JSON.parse(rule)
-    return obj.discount || 0
-  } catch {
-    return 0
   }
 }
 

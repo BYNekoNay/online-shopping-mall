@@ -27,6 +27,7 @@ public class RegisterDTO {
     private String phone;
 
     @Email(message = "Email format invalid")
+    @Size(max = 100, message = "Email must be at most 100 characters")
     private String email;
 
     public String getUsername() { return username; }

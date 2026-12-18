@@ -113,6 +113,8 @@ import {
 import { recommendExposure, recommendClick } from '@/api/behavior'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
 import { useUserStore } from '@/store/user'
+// 审计修复（P2）：ElMessage 改顶部静态导入（原函数内动态 import('element-plus') 会额外拉 chunk 且异步时序不可控）
+import { ElMessage } from 'element-plus'
 
 const props = defineProps({
   mode: { type: String, default: 'guess' },
@@ -358,10 +360,9 @@ async function handleAddToCart(item) {
     router.push(`/product/${item.productId}`)
     return
   }
-  const [{ addToCart: addToCartApi }, { useCartStore }, { ElMessage }] = await Promise.all([
+  const [{ addToCart: addToCartApi }, { useCartStore }] = await Promise.all([
     import('@/api/cart'),
-    import('@/store/cart'),
-    import('element-plus')
+    import('@/store/cart')
   ])
   try {
     await addToCartApi({ productId: item.productId, skuId: null, quantity: 1 })

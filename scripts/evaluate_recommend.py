@@ -508,7 +508,8 @@ def recommend(method, uid, ctx, top_n):
     use_rerank = (method == 'improved')
     user_sim = ctx['user_sim_imp'] if improved else ctx['user_sim_base']
     item_sim = ctx['item_sim_imp'] if improved else ctx['item_sim_base']
-    pool = ctx['pool']
+    # 候选池至少覆盖所需 Top-N，避免 --top-n 大于生成池时被截断
+    pool = max(ctx['pool'], top_n)
 
     if len(ur) < T_LOW:
         # 冷启动：ItemCF + 热门补位（与后端 buildColdStartResults 一致）
@@ -665,6 +666,9 @@ def main():
     ap.add_argument('--top-n', type=int, default=10, help='评估 Top-N（默认 10）')
     ap.add_argument('--md-out', default='', help='可选：把结果写成 Markdown 文件')
     args = ap.parse_args()
+    if args.top_n < 1:
+        print('--top-n 必须 >= 1（当前：%d），否则 P@N 会因除零失效' % args.top_n)
+        return 1
 
     try:
         sys.stdout.reconfigure(encoding='utf-8')
@@ -679,7 +683,7 @@ def main():
     online = [p for p in products.values() if p['status'] == 1]
     train_rows, test_items = split_by_time(behaviors, TEST_RATIO)
 
-    ctx = build_ctx(train_rows, products)
+    ctx = build_ctx(train_rows, products, pool=max(POOL_NUM, args.top_n))
 
     md = []
     out = []

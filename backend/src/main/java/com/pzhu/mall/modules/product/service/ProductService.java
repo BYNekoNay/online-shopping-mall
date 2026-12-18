@@ -117,7 +117,8 @@ public class ProductService {
             qw.eq(Product::getStatus, query.getStatus());
         }
         if (query.getKeyword() != null && !query.getKeyword().isEmpty()) {
-            qw.like(Product::getName, query.getKeyword());
+            // 审计修复（P2）：LIKE 关键词转义 \ % _，避免通配符导致结果失真或放大查询
+            qw.like(Product::getName, com.pzhu.mall.common.util.SqlLikeUtils.escape(query.getKeyword()));
             // P-08 修复：仅首页搜索记录历史，翻页不再重复写入（此前每条分页都记录导致重复）
             if (query.getPageNum() == null || query.getPageNum() <= 1) {
                 recordSearchHistory(query.getKeyword());
@@ -143,7 +144,10 @@ public class ProductService {
             qw.orderByDesc(Product::getCreateTime);
         }
 
-        Page<Product> page = new Page<>(query.getPageNum(), query.getPageSize());
+        // 审计修复（P2）：分页参数空值/下界保护（pageNum>=1，pageSize∈[1,100]）
+        int safePageNum = com.pzhu.mall.common.util.SqlLikeUtils.safePageNum(query.getPageNum());
+        int safePageSize = com.pzhu.mall.common.util.SqlLikeUtils.safePageSize(query.getPageSize(), 10);
+        Page<Product> page = new Page<>(safePageNum, safePageSize);
         Page<Product> result = productMapper.selectPage(page, qw);
 
         // m3 修复：批量加载 Category 和 SKU，消除 N+1 查询
@@ -181,7 +185,7 @@ public class ProductService {
         // FRONT-QA-02 修复：批量填充真实商品评分（review 表聚合，避免 N+1）
         fillRating(voList);
 
-        return new PageResult<>(result.getTotal(), query.getPageNum(), query.getPageSize(), result.getPages(), voList);
+        return new PageResult<>(result.getTotal(), safePageNum, safePageSize, result.getPages(), voList);
     }
 
     /**

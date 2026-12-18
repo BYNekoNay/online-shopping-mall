@@ -30,17 +30,19 @@
         <div class="coupon-row">
           <span class="row-label">优惠券：</span>
           <!-- F-01 修复：:value 绑定完整 UserCouponVO 对象，estimate 用 c.couponId（模板ID），createOrder 用 c.id（记录ID） -->
+          <!-- 审计修复（P2）：value-key="id" 保证对象选项可正确回显/比较；折扣券文案统一走 formatCouponRule -->
           <el-select
             v-model="selectedCoupon"
+            value-key="id"
             placeholder="选择优惠券"
             clearable
-            style="width: 260px"
+            style="width: 300px"
             @change="estimateOrder"
           >
             <el-option
               v-for="c in availableCoupons"
               :key="c.id"
-              :label="`${c.name}（满${getCouponThreshold(c.discountRule)}减${getCouponDiscount(c.discountRule)}）`"
+              :label="`${c.name}（${formatCouponRule(c.discountRule)}）`"
               :value="c"
             />
           </el-select>
@@ -117,6 +119,7 @@ import request from '@/api/order'
 import userRequest from '@/api/user'
 import couponRequest from '@/api/coupon'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { formatCouponRule } from '@/utils/coupon'
 
 const router = useRouter()
 const cartStore = useCartStore()
@@ -128,7 +131,6 @@ const availableCoupons = ref([])
 const selectedCoupon = ref(null)
 const usePoints = ref(false)
 const userPoints = ref(0)
-const maxPointsDeduct = ref(0)
 const estimateResult = ref([])
 
 // 明细金额
@@ -140,6 +142,21 @@ const totalPromotionDiscount = computed(() =>
 const totalCouponDiscount = computed(() => estimateResult.value.reduce((s, g) => s + (g.couponDiscountAmount || 0), 0))
 const totalPointsDeduct = computed(() => estimateResult.value.reduce((s, g) => s + (g.pointsDeductAmount || 0), 0))
 const totalPayAmount = computed(() => estimateResult.value.reduce((s, g) => s + (g.payAmount || 0), 0))
+
+/**
+ * 审计修复（P2）：积分可抵扣上限随积分余额/估价结果实时更新（原 ref(0) 恒显示 ¥0.00）。
+ * 口径与后端 OrderGroupProcessor 对齐：100 积分 = ¥1，且不超过「商品金额 - 促销/券优惠」的剩余应付；
+ * 已勾选使用积分且估价返回了实际抵扣额时，以服务端估价结果为准（可能受订单上限约束）。
+ */
+const maxPointsDeduct = computed(() => {
+  const estimateUsed = estimateResult.value.reduce((s, g) => s + (Number(g.pointsDeductAmount) || 0), 0)
+  if (usePoints.value && estimateUsed > 0) {
+    return estimateUsed
+  }
+  const balance = (Number(userPoints.value) || 0) / 100
+  const remaining = Math.max(0, totalGoodsAmount.value - totalPromotionDiscount.value - totalCouponDiscount.value)
+  return Math.max(0, Math.min(balance, remaining))
+})
 
 /** 商品图兜底。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图恒为占位图）。 */
@@ -293,6 +310,14 @@ async function submitOrder() {
       requestId: generateRequestId()
     })
     ElMessage.success('订单创建成功')
+    // 审计修复（P2）：下单成功后刷新购物车（后端已删除已结算项），避免导航栏角标/购物车页仍显示旧数据
+    try {
+      if (typeof cartStore.fetchList === 'function') {
+        await cartStore.fetchList()
+      }
+    } catch {
+      // 购物车刷新失败不影响下单结果跳转
+    }
     if (orders.length === 1) {
       router.push(`/order/pay/${orders[0].orderId}`)
     } else {
@@ -308,26 +333,6 @@ async function submitOrder() {
 
 function onAddressChange() {
   estimateOrder()
-}
-
-function getCouponThreshold(rule) {
-  if (!rule) return 0
-  try {
-    const obj = JSON.parse(rule)
-    return obj.threshold || 0
-  } catch {
-    return 0
-  }
-}
-
-function getCouponDiscount(rule) {
-  if (!rule) return 0
-  try {
-    const obj = JSON.parse(rule)
-    return obj.discount || 0
-  } catch {
-    return 0
-  }
 }
 
 function generateRequestId() {

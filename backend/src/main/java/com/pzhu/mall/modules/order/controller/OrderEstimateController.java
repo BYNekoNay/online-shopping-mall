@@ -143,7 +143,9 @@ public class OrderEstimateController {
                 OrderEstimateVO.ItemEstimateVO itemVO = new OrderEstimateVO.ItemEstimateVO();
                 itemVO.setProductId(item.getProductId());
                 itemVO.setProductName(product.getName());
-                itemVO.setProductImage(sku != null ? sku.getImage() : product.getMainImage());
+                // 审计修复（P2）：SKU 未设置图片（null/空白）时回退商品主图
+                itemVO.setProductImage(sku != null && sku.getImage() != null && !sku.getImage().isBlank()
+                        ? sku.getImage() : product.getMainImage());
                 itemVO.setPrice(unitPrice);
                 itemVO.setQuantity(item.getQuantity());
                 itemVOs.add(itemVO);

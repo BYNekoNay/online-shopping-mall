@@ -81,13 +81,32 @@ async function handleLogin() {
     userStore.setUser(data)
     ElMessage.success('登录成功')
     // 根据角色跳转到对应页面
-    let redirect = route.query.redirect
-    if (!redirect || redirect === '/') {
-      if (data.role === 3) redirect = '/admin/dashboard'
-      else if (data.role === 2) redirect = '/merchant/products'
-      else redirect = '/'
+    const role = Number(data.role)
+    let fallback = '/'
+    if (role === 3) fallback = '/admin/dashboard'
+    else if (role === 2) fallback = '/merchant/products'
+    // 审计修复（P2）：校验 redirect 为站内已注册路径且角色权限匹配，否则回退角色默认首页
+    // （原实现直接 router.push(route.query.redirect)：外部 URL / 越权路径会被带去 403 或空白页）
+    let target = fallback
+    const rawRedirect = Array.isArray(route.query.redirect) ? route.query.redirect[0] : route.query.redirect
+    if (rawRedirect && typeof rawRedirect === 'string' && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+      try {
+        const resolved = router.resolve(rawRedirect)
+        const matched = resolved.matched || []
+        if (matched.length > 0 && resolved.name !== 'NotFound') {
+          const allowedRoles = matched
+            .map((r) => r.meta && r.meta.roles)
+            .filter(Boolean)
+            .pop()
+          if (!allowedRoles || allowedRoles.includes(role)) {
+            target = rawRedirect
+          }
+        }
+      } catch {
+        // resolve 失败（非法路径）→ 回退默认首页
+      }
     }
-    router.push(redirect)
+    router.push(target)
   } catch {
     // error handled by interceptor
   } finally {

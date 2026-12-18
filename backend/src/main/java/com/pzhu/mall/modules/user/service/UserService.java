@@ -33,7 +33,7 @@ public class UserService {
     /**
      * 用户注册。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Long register(String username, String rawPassword, String nickname, String phone, String email) {
         // M12 修复：密码强度校验（至少 8 位）
         if (rawPassword == null || rawPassword.length() < 8) {
@@ -46,16 +46,19 @@ public class UserService {
         if (userMapper.selectCount(qw) > 0) {
             throw new BusinessException(ErrorCode.USERNAME_EXISTS);
         }
+        // 审计修复（P2）：空白 phone/email 落库前归一为 null（避免 "" 占满唯一索引，导致第二个空手机号用户注册失败）
+        String normPhone = (phone != null && phone.isBlank()) ? null : (phone != null ? phone.trim() : null);
+        String normEmail = (email != null && email.isBlank()) ? null : (email != null ? email.trim() : null);
         if (phone != null && !phone.isBlank()) {
             LambdaQueryWrapper<User> pw = new LambdaQueryWrapper<>();
-            pw.eq(User::getPhone, phone).eq(User::getIsDeleted, 0);
+            pw.eq(User::getPhone, normPhone).eq(User::getIsDeleted, 0);
             if (userMapper.selectCount(pw) > 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "该手机号已被注册");
             }
         }
         if (email != null && !email.isBlank()) {
             LambdaQueryWrapper<User> ew = new LambdaQueryWrapper<>();
-            ew.eq(User::getEmail, email).eq(User::getIsDeleted, 0);
+            ew.eq(User::getEmail, normEmail).eq(User::getIsDeleted, 0);
             if (userMapper.selectCount(ew) > 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "该邮箱已被注册");
             }
@@ -66,8 +69,8 @@ public class UserService {
         user.setPassword(ENCODER.encode(rawPassword));
         // 审计修复（P0-16）：昵称可选——null/空白时回退为用户名（原实现仅 null 回退，空串会入库）
         user.setNickname(nickname != null && !nickname.isBlank() ? nickname.trim() : username);
-        user.setPhone(phone);
-        user.setEmail(email);
+        user.setPhone(normPhone);
+        user.setEmail(normEmail);
         user.setRole(1); // 消费者
         user.setStatus(1);
         user.setPoints(0);
@@ -135,7 +138,7 @@ public class UserService {
      * <p>U-01 修复：更新手机号/邮箱前校验唯一性（排除自身），避免 DuplicateKeyException
      * 落入全局 500；同时保留 DB 唯一索引兜底。</p>
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void updateProfile(Long userId, String nickname, String avatar, String phone, String email) {
         // 审计修复（P1-10）：四个字段全为 null 时直接早退。
         // 原实现会生成 "UPDATE user SET WHERE id = ? AND is_deleted = 0" 的空 SET 语句，
@@ -143,16 +146,19 @@ public class UserService {
         if (nickname == null && avatar == null && phone == null && email == null) {
             return;
         }
-        if (phone != null && !phone.isBlank()) {
+        // 审计修复（P2）：空白 phone/email 落库前归一为 null（显式传空白视为清空，不写入 "" 占用唯一索引）
+        String normPhone = phone == null ? null : (phone.isBlank() ? null : phone.trim());
+        String normEmail = email == null ? null : (email.isBlank() ? null : email.trim());
+        if (normPhone != null) {
             LambdaQueryWrapper<User> pw = new LambdaQueryWrapper<>();
-            pw.eq(User::getPhone, phone).eq(User::getIsDeleted, 0).ne(User::getId, userId);
+            pw.eq(User::getPhone, normPhone).eq(User::getIsDeleted, 0).ne(User::getId, userId);
             if (userMapper.selectCount(pw) > 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "该手机号已被他人使用");
             }
         }
-        if (email != null && !email.isBlank()) {
+        if (normEmail != null) {
             LambdaQueryWrapper<User> ew = new LambdaQueryWrapper<>();
-            ew.eq(User::getEmail, email).eq(User::getIsDeleted, 0).ne(User::getId, userId);
+            ew.eq(User::getEmail, normEmail).eq(User::getIsDeleted, 0).ne(User::getId, userId);
             if (userMapper.selectCount(ew) > 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "该邮箱已被他人使用");
             }
@@ -160,9 +166,15 @@ public class UserService {
         LambdaUpdateWrapper<User> uw = new LambdaUpdateWrapper<>();
         if (nickname != null) uw.set(User::getNickname, nickname);
         if (avatar != null) uw.set(User::getAvatar, avatar);
-        if (phone != null) uw.set(User::getPhone, phone);
-        if (email != null) uw.set(User::getEmail, email);
+        // 传入非 null 即视为要更新该字段：空白归一后写 NULL（清空），非空写 trim 后的值
+        if (phone != null) uw.set(User::getPhone, normPhone);
+        if (email != null) uw.set(User::getEmail, normEmail);
         uw.eq(User::getId, userId).eq(User::getIsDeleted, 0);
-        userMapper.update(null, uw);
+        try {
+            userMapper.update(null, uw);
+        } catch (DuplicateKeyException e) {
+            // 审计修复（P2）：并发下唯一索引兜底冲突转为明确业务异常，不落 500
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "该手机号或邮箱已被他人使用");
+        }
     }
 }

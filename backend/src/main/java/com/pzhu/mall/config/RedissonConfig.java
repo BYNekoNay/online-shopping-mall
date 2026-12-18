@@ -24,6 +24,9 @@ public class RedissonConfig {
     @Value("${spring.redis.password:}")
     private String password;
 
+    @Value("${spring.redis.database:0}")
+    private int database;
+
     @Bean
     @Primary
     public RedissonClient redissonClient() {
@@ -37,6 +40,8 @@ public class RedissonConfig {
                 .setTimeout(3000)
                 .setRetryAttempts(3)
                 .setRetryInterval(1500);
+        // 审计修复（P2）：与 spring.redis.database 对齐，避免 Redisson 默认写 db0 而业务 RLock 落在别的库
+        server.setDatabase(database);
         // M3 修复：支持 Redis 密码
         if (password != null && !password.isBlank()) {
             server.setPassword(password);

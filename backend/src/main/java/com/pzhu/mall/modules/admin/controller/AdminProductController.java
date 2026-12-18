@@ -41,18 +41,21 @@ public class AdminProductController {
     @GetMapping
     public Result<PageResult<ProductVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
                                             @RequestParam(defaultValue = "10") Integer pageSize) {
-        Page<Product> page = new Page<>(pageNum, pageSize);
+        // 审计修复（P2）：分页参数空值/下界保护（pageNum>=1，pageSize∈[1,100]）
+        int safePageNum = com.pzhu.mall.common.util.SqlLikeUtils.safePageNum(pageNum);
+        int safePageSize = com.pzhu.mall.common.util.SqlLikeUtils.safePageSize(pageSize, 10);
+        Page<Product> page = new Page<>(safePageNum, safePageSize);
         var qw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Product>();
         qw.eq(Product::getIsDeleted, 0);
         PageResult<Product> result = PageResult.of(productMapper.selectPage(page, qw));
         // AD-04 修复：复用 ProductService 批量构建 VO（原逐条 toVO 存在 N+1）
         java.util.List<ProductVO> voList = productService.toVOList(result.getRecords());
-        return Result.success(new PageResult<>(result.getTotal(), pageNum, pageSize, result.getPages(), voList));
+        return Result.success(new PageResult<>(result.getTotal(), safePageNum, safePageSize, result.getPages(), voList));
     }
 
     @Operation(summary = "审核商品")
     @PutMapping("/{id}/audit")
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result<Void> audit(@PathVariable Long id, @org.springframework.validation.annotation.Validated @RequestBody AuditDTO dto) {
         Product product = productMapper.selectById(id);
         if (product == null) {
@@ -84,7 +87,7 @@ public class AdminProductController {
 
     @Operation(summary = "下架商品")
     @PutMapping("/{id}/offline")
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result<Void> offline(@PathVariable Long id) {
         Product product = productMapper.selectById(id);
         if (product == null) {

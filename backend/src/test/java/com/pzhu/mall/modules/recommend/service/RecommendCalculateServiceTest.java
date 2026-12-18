@@ -140,17 +140,28 @@ class RecommendCalculateServiceTest {
     // ==================== normalizeScores ====================
 
     @Test
-    void normalizeScores_minMax() throws Exception {
+    void normalizeScores_maxNormalization_keepsLowestPositive() throws Exception {
+        // 审计修复（P2）：改为最大值归一化 score/max，最低正分不再被归零（原 min-max 会被 buildResults 的 >0 过滤丢弃）
         Map<Long, Double> in = ratings(Map.of(1L, 2.0, 2L, 4.0, 3L, 3.0));
         Map<Long, Double> out = invokeNormalizeScores(in);
-        assertEquals(0.0, out.get(1L), 1e-12);
-        assertEquals(0.5, out.get(3L), 1e-12);
+        assertEquals(0.5, out.get(1L), 1e-12);
+        assertEquals(0.75, out.get(3L), 1e-12);
+        assertEquals(1.0, out.get(2L), 1e-12);
+        assertTrue(out.get(1L) > 0, "最低正分候选不得被归零");
+    }
+
+    @Test
+    void normalizeScores_allEqual_returnsOne() throws Exception {
+        // 全部相等且 > 0：val/max = 1.0
+        Map<Long, Double> out = invokeNormalizeScores(ratings(Map.of(1L, 3.0, 2L, 3.0)));
+        assertEquals(1.0, out.get(1L), 1e-12);
         assertEquals(1.0, out.get(2L), 1e-12);
     }
 
     @Test
-    void normalizeScores_allEqual_returnsHalf() throws Exception {
-        Map<Long, Double> out = invokeNormalizeScores(ratings(Map.of(1L, 3.0, 2L, 3.0)));
+    void normalizeScores_allNonPositive_returnsHalf() throws Exception {
+        // 全部 ≤ 0（无有效正分）：统一回退 0.5，避免除零 / 全零
+        Map<Long, Double> out = invokeNormalizeScores(ratings(Map.of(1L, 0.0, 2L, -1.0)));
         assertEquals(0.5, out.get(1L), 1e-12);
         assertEquals(0.5, out.get(2L), 1e-12);
     }

@@ -147,9 +147,14 @@ public class PlatformStatisticsService {
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Order>()
                         .select("COUNT(DISTINCT user_id)")
                         .eq("is_deleted", 0)
+                        // 审计修复（P2）：仅统计有效订单（待发货/待收货/已收货/已完成/退款中），
+                        // 已取消(5)/已退款(7) 不计入下单用户，避免转化率虚高
+                        .in("status", 1, 2, 3, 4, 6)
         ));
+        // 审计修复（P2）：上界钳制，浏览用户仅计 type=1 行为时下单用户可能多于浏览用户（直接下单），
+        // 转化率不得超过 100%
         double conversionRate = browseUserCount == 0 ? 0 :
-                (double) orderUserCount / browseUserCount;
+                Math.min(1.0, (double) orderUserCount / browseUserCount);
 
         Map<String, Object> result = new HashMap<>();
         result.put("gmv", gmv);

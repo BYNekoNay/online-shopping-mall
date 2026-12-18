@@ -126,7 +126,9 @@ public class OrderGroupProcessor {
             oi.setProductId(item.getProductId());
             oi.setSkuId(item.getSkuId());
             oi.setProductNameSnapshot(product.getName());
-            oi.setProductImageSnapshot(sku != null ? sku.getImage() : product.getMainImage());
+            // 审计修复（P2）：SKU 未设置图片（null/空白）时回退商品主图，避免订单快照出现空图
+            oi.setProductImageSnapshot(sku != null && sku.getImage() != null && !sku.getImage().isBlank()
+                    ? sku.getImage() : product.getMainImage());
             oi.setPrice(unitPrice);
             oi.setQuantity(item.getQuantity());
             oi.setIsGift(0);

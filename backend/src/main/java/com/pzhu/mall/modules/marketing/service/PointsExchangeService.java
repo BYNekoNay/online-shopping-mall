@@ -51,14 +51,17 @@ public class PointsExchangeService {
 
     /** 兑换商品分页列表（仅上架）。 */
     public PageResult<PointsGoods> listGoods(int pageNum, int pageSize) {
-        Page<PointsGoods> page = new Page<>(pageNum, pageSize);
+        // 审计修复（P2）：分页参数空值/下界保护，pageSize 钳制到 [1,100]
+        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), 100);
+        Page<PointsGoods> page = new Page<>(safePageNum, safePageSize);
         pointsGoodsMapper.selectPage(page,
                 new LambdaQueryWrapper<PointsGoods>()
                         .eq(PointsGoods::getStatus, 1)
                         .eq(PointsGoods::getIsDeleted, 0)
                         .orderByDesc(PointsGoods::getCreateTime));
-        return new PageResult<>(page.getTotal(), pageNum, pageSize,
-                (long) Math.ceil((double) page.getTotal() / pageSize), page.getRecords());
+        return new PageResult<>(page.getTotal(), safePageNum, safePageSize,
+                page.getPages(), page.getRecords());
     }
 
     /** 单次兑换数量上限：防止超大数量配合长整型/整型计算溢出（如 pointsCost * quantity 溢出为负数反而给用户加分） */
@@ -141,13 +144,15 @@ public class PointsExchangeService {
     // ==================== 管理端 ====================
 
     public PageResult<PointsGoods> adminList(int pageNum, int pageSize) {
-        Page<PointsGoods> page = new Page<>(pageNum, pageSize);
+        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), 100);
+        Page<PointsGoods> page = new Page<>(safePageNum, safePageSize);
         pointsGoodsMapper.selectPage(page,
                 new LambdaQueryWrapper<PointsGoods>()
                         .eq(PointsGoods::getIsDeleted, 0)
                         .orderByDesc(PointsGoods::getCreateTime));
-        return new PageResult<>(page.getTotal(), pageNum, pageSize,
-                (long) Math.ceil((double) page.getTotal() / pageSize), page.getRecords());
+        return new PageResult<>(page.getTotal(), safePageNum, safePageSize,
+                page.getPages(), page.getRecords());
     }
 
     @Transactional(rollbackFor = Exception.class)

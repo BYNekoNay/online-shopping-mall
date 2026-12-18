@@ -10,15 +10,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 // vi.mock factory 会被提升，mock 函数必须用 vi.hoisted 声明（避免 TDZ）
-const { getDashboardMock, getStatisticsDetailMock } = vi.hoisted(() => ({
+const { getDashboardMock, getStatisticsDetailMock, getSalesTrendMock, getRecommendStatsMock } = vi.hoisted(() => ({
   getDashboardMock: vi.fn(),
-  getStatisticsDetailMock: vi.fn()
+  getStatisticsDetailMock: vi.fn(),
+  getSalesTrendMock: vi.fn(),
+  getRecommendStatsMock: vi.fn()
 }))
 
 vi.mock('@/api/admin', () => ({
   default: {
     getDashboard: getDashboardMock,
-    getStatisticsDetail: getStatisticsDetailMock
+    getStatisticsDetail: getStatisticsDetailMock,
+    getSalesTrend: getSalesTrendMock,
+    getRecommendStats: getRecommendStatsMock
   }
 }))
 
@@ -38,6 +42,18 @@ function mountDashboard() {
 describe('admin/dashboard/Index.vue 看板页（F-08）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    getSalesTrendMock.mockResolvedValue([
+      { date: '2026-12-17', amount: 1200, orders: 3 },
+      { date: '2026-12-18', amount: 980, orders: 2 }
+    ])
+    getRecommendStatsMock.mockResolvedValue({
+      engine: { totalUsers: 35, totalRecords: 720, avgScore: 0.82, lastRefreshTime: '2026-12-18 10:00:00' },
+      sceneCtr: [],
+      exposureTrend: [],
+      algorithmDistribution: [],
+      sceneWindowDays: 30,
+      trendWindowDays: 14
+    })
   })
 
   it('统计卡片渲染：GMV/今日有效订单/今日新增用户/转化率/推荐点击率', async () => {
@@ -65,6 +81,9 @@ describe('admin/dashboard/Index.vue 看板页（F-08）', () => {
     expect(text).toContain('订单转化率')
     expect(text).toContain('推荐点击率')
     expect(text).toContain('12.00%')
+    // F-08 补全：看板同时拉取销售趋势与推荐统计，避免未 mock 的请求走异常兜底
+    expect(getSalesTrendMock).toHaveBeenCalled()
+    expect(getRecommendStatsMock).toHaveBeenCalled()
     wrapper.unmount()
   })
 

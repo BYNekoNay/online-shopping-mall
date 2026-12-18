@@ -361,7 +361,10 @@ public class OrderService {
     public OrderVO getDetail(Long orderId) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Order order = orderMapper.selectById(orderId);
-        if (order == null || !order.getUserId().equals(userId)) {
+        // 审计修复（P2）：买家已软删的订单视作不存在（与 listByUser 的 is_deleted=0 口径一致）；
+        // 商家端对账走 listByMerchant/getMerchantOrderDetail，不受买家软删影响
+        if (order == null || !order.getUserId().equals(userId)
+                || Integer.valueOf(1).equals(order.getIsDeleted())) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
         return toVO(order);
@@ -407,8 +410,8 @@ public class OrderService {
      */
     public List<OrderVO> listByMerchant(Long shopId, Integer status) {
         var qw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>();
-        qw.eq(Order::getShopId, shopId)
-          .eq(Order::getIsDeleted, 0);
+        // 审计修复（P2）：商家端对账订单不因买家软删而丢失（买家删除的是自己的展示记录，订单流水必须保留给商家对账）
+        qw.eq(Order::getShopId, shopId);
         if (status != null) {
             qw.eq(Order::getStatus, status);
         }
@@ -420,7 +423,7 @@ public class OrderService {
     /**
      * 商家端：发货（校验订单店铺归属，原子更新防并发）。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void ship(Long orderId, String logisticsCompany, String trackingNo, Long shopId) {
         Order order = orderMapper.selectById(orderId);
         if (order == null || !order.getShopId().equals(shopId)) {
@@ -446,7 +449,7 @@ public class OrderService {
         logistics.setOrderId(orderId);
         logistics.setCompany(logisticsCompany);
         logistics.setTrackingNo(trackingNo);
-        logistics.setStatus(1); // 待揽收
+        logistics.setStatus(0); // 0-已发货（与 logistics.status 列注释及 LogisticsQueryService 轨迹口径对齐）
         logistics.setLastTrackInfo("商家已发货，等待快递揽收");
         logistics.setCreateTime(java.time.LocalDateTime.now());
         logistics.setUpdateTime(java.time.LocalDateTime.now());
@@ -468,7 +471,7 @@ public class OrderService {
      * 取消订单（用户主动取消）。
      * <p>使用原子 UPDATE（WHERE status=0）防止 TOCTOU 竞态条件，确保并发安全。</p>
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void cancelOrder(Long orderId) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
 
@@ -490,7 +493,7 @@ public class OrderService {
      * 用户归属校验（equals(null) 恒为 false 会导致超时取消永远失败）。
      * 幂等设计：订单不存在或已不处于"待付款"状态时静默跳过，不抛异常。</p>
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void cancelOrderBySystem(Long orderId) {
         Order order = orderMapper.selectById(orderId);
         if (order == null) {
@@ -614,7 +617,7 @@ public class OrderService {
     /**
      * 确认收货（原子更新，仅允许从"已发货"状态确认）。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void confirmReceive(Long orderId) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Order order = orderMapper.selectById(orderId);
@@ -640,8 +643,8 @@ public class OrderService {
     /**
      * 支付订单（模拟）。
      */
-    @Transactional
-    public void pay(Long orderId, Integer payType) {
+    @Transactional(rollbackFor = Exception.class)
+    public String pay(Long orderId, Integer payType) {
         // O-15 修复：payType 仅支持 1（余额）/2（模拟支付宝）
         if (payType == null || (payType != 1 && payType != 2)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "支付方式仅支持 1=余额/2=模拟支付宝");
@@ -653,6 +656,11 @@ public class OrderService {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
         if (order.getStatus() != 0) {
+            // 审计修复（P2）：已取消(5) 订单给明确状态错误，不再误报"已支付"；
+            // 已退款(7) 同样属于状态非法
+            if (order.getStatus() == 5 || order.getStatus() == 7) {
+                throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单已取消或已退款，无法支付");
+            }
             throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID);
         }
 
@@ -740,6 +748,9 @@ public class OrderService {
         paymentMapper.insert(payment);
         // 说明：购买行为（behaviorType=3）已在 OrderGroupProcessor.processGroup 下单时记录一次，
         // 此处不再重复记录（避免同一订单双倍购买行为污染推荐矩阵；赠品行也已在 processGroup 排除）。
+        // 审计修复（P2）：返回真实落库的支付流水号（payment.pay_no = 订单号），
+        // 替代 Controller 原先伪造的 "PAY"+currentTimeMillis（对账时查不到该流水号）
+        return payment.getPayNo();
     }
 
     /**
@@ -805,9 +816,12 @@ public class OrderService {
                     .collect(java.util.stream.Collectors.toList());
             if (!skuIds.isEmpty()) {
                 java.util.Map<Long, String> tmp = new java.util.HashMap<>(skuIds.size() * 2);
-                for (com.pzhu.mall.modules.product.entity.Sku sku : skuMapper.selectBatchIds(skuIds)) {
-                    if (sku != null && sku.getId() != null) {
-                        tmp.put(sku.getId(), sku.getSpecJson());
+                java.util.List<com.pzhu.mall.modules.product.entity.Sku> skuList = skuMapper.selectBatchIds(skuIds);
+                if (skuList != null) {
+                    for (com.pzhu.mall.modules.product.entity.Sku sku : skuList) {
+                        if (sku != null && sku.getId() != null) {
+                            tmp.put(sku.getId(), sku.getSpecJson());
+                        }
                     }
                 }
                 skuSpecMap = tmp;
@@ -815,13 +829,15 @@ public class OrderService {
             final java.util.Map<Long, String> specMap = skuSpecMap;
             // 审计修复：批量查 review 表回填"已评价"标识（单次 IN 查询），
             // 替代前端按 productId 逐个拉评价列表再匹配 orderItemId 的 N+1 + 分页截断探测
-            java.util.Set<Long> reviewedItemIds = items.isEmpty()
+            java.util.Set<Long> rawReviewedItemIds = items.isEmpty()
                     ? java.util.Collections.emptySet()
                     : reviewService.selectReviewedOrderItemIds(
                             items.stream()
                                     .map(com.pzhu.mall.modules.order.entity.OrderItem::getId)
                                     .filter(java.util.Objects::nonNull)
                                     .collect(java.util.stream.Collectors.toList()));
+            final java.util.Set<Long> reviewedItemIds = rawReviewedItemIds != null
+                    ? rawReviewedItemIds : java.util.Collections.emptySet();
             vo.setItems(items.stream().map(item -> {
                 OrderItemVO iv = new OrderItemVO();
                 iv.setId(item.getId());
@@ -861,6 +877,35 @@ public class OrderService {
         java.util.Map<Long, List<com.pzhu.mall.modules.order.entity.OrderItem>> itemsByOrder = allItems.stream()
             .collect(java.util.stream.Collectors.groupingBy(com.pzhu.mall.modules.order.entity.OrderItem::getOrderId));
 
+        // 审计修复（P2）：批量回填 reviewed（与 toVO 同口径，单次 IN 查询）与 SKU 规格描述，避免列表页评价入口错乱
+        java.util.Set<Long> rawReviewed = allItems.isEmpty()
+                ? java.util.Collections.emptySet()
+                : reviewService.selectReviewedOrderItemIds(allItems.stream()
+                        .map(com.pzhu.mall.modules.order.entity.OrderItem::getId)
+                        .filter(java.util.Objects::nonNull)
+                        .collect(java.util.stream.Collectors.toList()));
+        final java.util.Set<Long> reviewedItemIds = rawReviewed != null
+                ? rawReviewed : java.util.Collections.emptySet();
+        java.util.Map<Long, String> skuSpecMap = java.util.Collections.emptyMap();
+        java.util.List<Long> allSkuIds = allItems.stream()
+                .map(com.pzhu.mall.modules.order.entity.OrderItem::getSkuId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .collect(java.util.stream.Collectors.toList());
+        if (!allSkuIds.isEmpty()) {
+            java.util.Map<Long, String> tmp = new java.util.HashMap<>(allSkuIds.size() * 2);
+            java.util.List<com.pzhu.mall.modules.product.entity.Sku> skuList = skuMapper.selectBatchIds(allSkuIds);
+            if (skuList != null) {
+                for (com.pzhu.mall.modules.product.entity.Sku sku : skuList) {
+                    if (sku != null && sku.getId() != null) {
+                        tmp.put(sku.getId(), sku.getSpecJson());
+                    }
+                }
+            }
+            skuSpecMap = tmp;
+        }
+        final java.util.Map<Long, String> specMap = skuSpecMap;
+
         return orders.stream().map(order -> {
             OrderVO vo = new OrderVO();
             vo.setOrderId(order.getId());
@@ -892,6 +937,8 @@ public class OrderService {
                 iv.setPrice(item.getPrice());
                 iv.setQuantity(item.getQuantity());
                 iv.setIsGift(item.getIsGift());
+                iv.setSpecText(item.getSkuId() != null ? specMap.get(item.getSkuId()) : null);
+                iv.setReviewed(item.getId() != null && reviewedItemIds.contains(item.getId()));
                 return iv;
             }).collect(java.util.stream.Collectors.toList()));
 

@@ -67,4 +67,30 @@ public class GlobalExceptionHandler {
         log.error("Unexpected error: {}", e.getMessage(), e);
         return Result.error(ErrorCode.SYSTEM_BUSY.getCode(), ErrorCode.SYSTEM_BUSY.getMessage());
     }
+
+    // 审计修复（P2）：以下均为客户端参数类错误，未处理会落入兜底返回 10000 系统异常
+
+    @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    public Result<Void> handleTypeMismatch(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException e) {
+        log.warn("Parameter type mismatch: name={}, value={}", e.getName(), e.getValue());
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), "参数类型错误: " + e.getName());
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public Result<Void> handleMaxUploadSizeExceeded(org.springframework.web.multipart.MaxUploadSizeExceededException e) {
+        log.warn("Upload file too large: {}", e.getMessage());
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), "上传文件过大，超出大小限制");
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    public Result<Void> handleMediaTypeNotSupported(org.springframework.web.HttpMediaTypeNotSupportedException e) {
+        log.warn("Media type not supported: {}", e.getMessage());
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), "不支持的请求内容类型");
+    }
+
+    @ExceptionHandler(Exception.class)
+    public Result<Void> handleException(Exception e) {
+        log.error("Unhandled error: {}", e.getMessage(), e);
+        return Result.error(ErrorCode.SYSTEM_BUSY.getCode(), ErrorCode.SYSTEM_BUSY.getMessage());
+    }
 }

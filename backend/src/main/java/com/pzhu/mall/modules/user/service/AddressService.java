@@ -33,7 +33,7 @@ public class AddressService {
     /**
      * 新增地址（DTO 入口，审计修复 P1-11：避免直接绑定实体造成 Mass Assignment）。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Long add(Long userId, com.pzhu.mall.modules.user.dto.AddressDTO dto) {
         return add(userId, dto == null ? new Address() : dto.toEntity());
     }
@@ -42,7 +42,7 @@ public class AddressService {
      * 新增地址。
      * <p>U-06 修复：用户无任何默认地址时，新地址自动设为默认（避免"无默认地址"状态）。</p>
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Long add(Long userId, Address address) {
         // 安全修复：清空客户端可能传入的主键，防止 Mass Assignment 指定 ID 插入
         address.setId(null);
@@ -73,7 +73,7 @@ public class AddressService {
     /**
      * 更新地址（DTO 入口，审计修复 P1-11：避免直接绑定实体造成 Mass Assignment）。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void update(Long userId, Long addressId, com.pzhu.mall.modules.user.dto.AddressDTO dto) {
         update(userId, addressId, dto == null ? new Address() : dto.toEntity());
     }
@@ -85,7 +85,7 @@ public class AddressService {
      * 原地址是默认地址且本次请求改为非默认时，若还有其他未删地址则顺延最近一条为默认；
      * 若仅此一条则保持默认（否则用户会落入"无默认地址"状态，下单选地址异常）。</p>
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void update(Long userId, Long addressId, Address data) {
         Address exist = addressMapper.selectById(addressId);
         if (exist == null || !Objects.equals(exist.getUserId(), userId)) {
@@ -123,7 +123,7 @@ public class AddressService {
      * 删除地址。
      * <p>U-05 修复：删除默认地址后，自动将最近创建的地址补为默认，避免"无默认地址"状态。</p>
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long userId, Long addressId) {
         Address exist = addressMapper.selectById(addressId);
         if (exist == null || !Objects.equals(exist.getUserId(), userId)) {

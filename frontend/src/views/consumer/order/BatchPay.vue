@@ -109,6 +109,16 @@ async function handlePay(order) {
     ElMessage.success('支付成功')
     // 移除已支付订单
     orders.value = orders.value.filter((o) => o.orderId !== order.orderId)
+    // 审计修复（P2）：同步/清理 sessionStorage['pendingOrders']，避免刷新或再次进入批量支付页时已支付订单"复活"
+    try {
+      if (orders.value.length === 0) {
+        sessionStorage.removeItem('pendingOrders')
+      } else {
+        sessionStorage.setItem('pendingOrders', JSON.stringify(orders.value))
+      }
+    } catch {
+      // 忽略存储异常（隐私模式等）
+    }
     if (orders.value.length === 0) {
       router.push('/orders')
     }
