@@ -108,9 +108,11 @@ public class AccountStatusService {
         User user = userMapper.selectById(userId);
         boolean active = user != null && Integer.valueOf(1).equals(user.getStatus());
         Integer role = (active && user.getRole() != null) ? user.getRole() : null;
+        // 第8批 P2：极端脏数据 status=1 但 role=null 时缓存为禁用，避免写入 "1:null" 导致解析异常
+        boolean cacheActive = active && role != null;
         // 3. 回填缓存
         try {
-            stringRedisTemplate.opsForValue().set(k, active ? ("1:" + role) : "0", CACHE_SECONDS, TimeUnit.SECONDS);
+            stringRedisTemplate.opsForValue().set(k, cacheActive ? ("1:" + role) : "0", CACHE_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             // 缓存写失败：下次重新查库即可
         }

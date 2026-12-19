@@ -32,10 +32,12 @@ public class MerchantOrderController {
 
     @Operation(summary = "店铺订单列表")
     @GetMapping
-    public Result<List<OrderVO>> list(@RequestParam(required = false) Integer status) {
+    public Result<List<OrderVO>> list(@RequestParam(required = false) Integer status,
+                                      @RequestParam(required = false) Integer pageNum,
+                                      @RequestParam(required = false) Integer pageSize) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(userId);
-        return Result.success(orderService.listByMerchant(shopId, status));
+        return Result.success(orderService.listByMerchant(shopId, status, pageNum, pageSize));
     }
 
     @Operation(summary = "订单详情")

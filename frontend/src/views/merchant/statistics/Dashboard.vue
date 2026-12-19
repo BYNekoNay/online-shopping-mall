@@ -89,14 +89,19 @@ function buildDateRange(g) {
   return { start: fmt(start), end: fmt(end) }
 }
 
+let statsSeq = 0
 async function load() {
+  const seq = ++statsSeq
   try {
     const { start, end } = buildDateRange(granularity.value)
     const data = await request.getSalesStatistics({ startDate: start, endDate: end, granularity: granularity.value })
+    if (seq !== statsSeq) return
     stats.value = data || { totalAmount: '0.00', totalOrders: 0, trend: [] }
     const top = await request.getTopProducts()
+    if (seq !== statsSeq) return
     topProducts.value = top || []
   } catch {
+    if (seq !== statsSeq) return
     stats.value = { totalAmount: '0.00', totalOrders: 0, trend: [] }
     topProducts.value = []
   }

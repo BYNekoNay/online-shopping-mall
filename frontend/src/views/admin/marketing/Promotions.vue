@@ -29,6 +29,7 @@
       v-model="dialogVisible"
       :title="editing ? '编辑促销活动' : '新建促销活动'"
       width="500px"
+      :loading="submitting"
       @confirm="submit"
     >
       <el-form :model="form" label-width="100px">
@@ -63,11 +64,12 @@
           <el-input-number v-model="form.reduce" :min="0" :step="1" />
         </el-form-item>
         <!-- 审计修复（P1-5）：满赠（type=3）规则此前未提供任何输入项，ruleJson 恒为空 {} -->
+        <!-- 第8批 P0：19 位雪花 ID 必须用字符串输入，避免 el-input-number 的 JS Number 精度截断 -->
         <el-form-item label="赠品商品ID" v-if="form.type === 3">
-          <el-input-number v-model="form.giftProductId" :min="0" />
+          <el-input v-model.trim="form.giftProductId" maxlength="19" placeholder="请输入赠品商品 ID（数字字符串）" />
         </el-form-item>
         <el-form-item label="赠品SKU ID" v-if="form.type === 3">
-          <el-input-number v-model="form.giftSkuId" :min="0" />
+          <el-input v-model.trim="form.giftSkuId" maxlength="19" placeholder="请输入赠品 SKU ID（数字字符串）" />
         </el-form-item>
         <el-form-item label="赠送数量" v-if="form.type === 3">
           <el-input-number v-model="form.giftQuantity" :min="1" />
@@ -97,6 +99,7 @@ const list = ref([])
 const shops = ref([])
 const dialogVisible = ref(false)
 const editing = ref(false)
+const submitting = ref(false)
 
 // 审计修复（P1-5）：默认 scope 与后端一致（仅 SHOP 受支持），scopeId 必填
 function emptyForm() {
@@ -111,8 +114,8 @@ function emptyForm() {
     discountPercent: 0.8,
     threshold: 100,
     reduce: 20,
-    giftProductId: null,
-    giftSkuId: null,
+    giftProductId: '',
+    giftSkuId: '',
     giftQuantity: 1,
     packagePrice: 299
   }
@@ -175,9 +178,9 @@ function editRow(row) {
     if (rule.threshold != null) form.value.threshold = rule.threshold
     if (rule.reduce != null) form.value.reduce = rule.reduce
     if (rule.packagePrice != null) form.value.packagePrice = rule.packagePrice
-    // 满赠规则回填
-    if (rule.giftProductId != null) form.value.giftProductId = rule.giftProductId
-    if (rule.giftSkuId != null) form.value.giftSkuId = rule.giftSkuId
+    // 满赠规则回填：雪花 ID 统一保留字符串，避免经 Number 丢失精度
+    if (rule.giftProductId != null) form.value.giftProductId = String(rule.giftProductId)
+    if (rule.giftSkuId != null) form.value.giftSkuId = String(rule.giftSkuId)
     if (rule.giftQuantity != null) form.value.giftQuantity = rule.giftQuantity
   } catch {
     // ruleJson 非 JSON：保留默认值
@@ -194,8 +197,8 @@ function buildRuleJson() {
   if (type === 3) {
     return JSON.stringify({
       threshold,
-      giftProductId: giftProductId ?? null,
-      giftSkuId: giftSkuId ?? null,
+      giftProductId: giftProductId != null && String(giftProductId).trim() !== '' ? String(giftProductId).trim() : null,
+      giftSkuId: giftSkuId != null && String(giftSkuId).trim() !== '' ? String(giftSkuId).trim() : null,
       giftQuantity: giftQuantity ?? 1
     })
   }
@@ -204,6 +207,7 @@ function buildRuleJson() {
 }
 
 async function submit() {
+  if (submitting.value) return
   if (!form.value.name || !form.value.name.trim()) {
     ElMessage.warning('请填写促销名称')
     return
@@ -216,9 +220,16 @@ async function submit() {
     ElMessage.warning('请选择活动开始/结束时间')
     return
   }
-  if (form.value.type === 3 && !form.value.giftProductId) {
-    ElMessage.warning('满赠活动请填写赠品商品')
-    return
+  if (form.value.type === 3) {
+    const idPattern = /^\d{1,19}$/
+    if (!idPattern.test(String(form.value.giftProductId || '').trim())) {
+      ElMessage.warning('满赠活动请填写合法的赠品商品 ID（1~19 位数字）')
+      return
+    }
+    if (!idPattern.test(String(form.value.giftSkuId || '').trim())) {
+      ElMessage.warning('满赠活动请填写合法的赠品 SKU ID（1~19 位数字）')
+      return
+    }
   }
   const payload = {
     ...form.value,
@@ -232,6 +243,7 @@ async function submit() {
   delete payload.giftSkuId
   delete payload.giftQuantity
   delete payload.packagePrice
+  submitting.value = true
   try {
     if (editing.value && form.value.id) {
       await request.updatePromotion(form.value.id, payload)
@@ -244,6 +256,8 @@ async function submit() {
     load()
   } catch {
     // 错误提示由拦截器统一弹出
+  } finally {
+    submitting.value = false
   }
 }
 

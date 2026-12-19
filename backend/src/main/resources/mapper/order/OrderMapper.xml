@@ -25,6 +25,7 @@
             AND status = #{status}
         </if>
         ORDER BY create_time DESC
+        LIMIT #{limit} OFFSET #{offset}
     </select>
 
     <select id="selectByIdIncludeDeleted" resultType="com.pzhu.mall.modules.order.entity.Order">
@@ -37,6 +38,33 @@
 
     <select id="selectOrderIdsByUserIdIncludeDeleted" resultType="java.lang.Long">
         SELECT id FROM orders WHERE user_id = #{userId}
+    </select>
+
+    <!-- 第8批 P1：商家销售统计下推 SQL 分组聚合，半开区间 [start, end) -->
+    <select id="selectSalesBucketsByShop" resultType="java.util.Map">
+        SELECT
+        <choose>
+            <when test="granularity == 'week'">
+                DATE_FORMAT(DATE_SUB(create_time, INTERVAL WEEKDAY(create_time) DAY), '%Y-%m-%d')
+            </when>
+            <when test="granularity == 'month'">
+                DATE_FORMAT(create_time, '%Y-%m')
+            </when>
+            <otherwise>
+                DATE_FORMAT(create_time, '%Y-%m-%d')
+            </otherwise>
+        </choose>
+        AS bucket,
+        COALESCE(SUM(pay_amount), 0) AS amount,
+        COUNT(*) AS orders
+        FROM orders
+        WHERE shop_id = #{shopId}
+          AND is_deleted = 0
+          AND status IN (1, 2, 3, 4, 6)
+          AND create_time &gt;= #{start}
+          AND create_time &lt; #{end}
+        GROUP BY bucket
+        ORDER BY bucket ASC
     </select>
 
     <select id="selectAllTotalPayAmount" resultType="java.math.BigDecimal">

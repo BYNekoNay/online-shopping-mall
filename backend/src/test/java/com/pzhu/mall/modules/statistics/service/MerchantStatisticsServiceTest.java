@@ -63,6 +63,22 @@ class MerchantStatisticsServiceTest {
         inject(service, "reviewMapper", reviewMapper);
     }
 
+    private static Map<String, Object> salesRow(String bucket, String amount, int orders) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("bucket", bucket);
+        m.put("amount", new BigDecimal(amount));
+        m.put("orders", orders);
+        return m;
+    }
+
+    private static Map<String, Object> reviewRow(long productId, long total, long good) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("productId", productId);
+        m.put("total", total);
+        m.put("good", good);
+        return m;
+    }
+
     private static Map<String, Object> row(long productId, String name, int sales, String amount) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("productId", productId);
@@ -78,23 +94,25 @@ class MerchantStatisticsServiceTest {
     void getSalesStatistics_onlyCountsPaidStatuses() {
         LocalDate start = LocalDate.of(2026, 8, 1);
         LocalDate end = LocalDate.of(2026, 8, 31);
-        when(orderMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderMapper.selectSalesBucketsByShop(eq(1L), any(), any(), eq("day")))
+                .thenReturn(Collections.emptyList());
 
         service.getSalesStatistics(1L, start, end, "day");
 
-        // 关键断言：查询条件必须包含 status IN (1,2,3,4,6)
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<LambdaQueryWrapper<Order>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(orderMapper).selectList(captor.capture());
-        String sqlSegment = captor.getValue().getExpression().getSqlSegment();
-        assertTrue(sqlSegment.contains("status") && sqlSegment.contains("IN"));
+        // 第8批 P1：下推 SQL GROUP BY，验证半开区间与粒度参数
+        verify(orderMapper).selectSalesBucketsByShop(
+                eq(1L),
+                eq(start.atStartOfDay()),
+                eq(end.plusDays(1).atStartOfDay()),
+                eq("day"));
     }
 
     @Test
     void getSalesStatistics_emptyOrders_returnsZeroSummary() {
         LocalDate start = LocalDate.of(2026, 8, 1);
         LocalDate end = LocalDate.of(2026, 8, 31);
-        when(orderMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderMapper.selectSalesBucketsByShop(eq(1L), any(), any(), eq("day")))
+                .thenReturn(Collections.emptyList());
 
         Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
 
@@ -110,13 +128,8 @@ class MerchantStatisticsServiceTest {
         LocalDate start = LocalDate.of(2026, 8, 1);
         LocalDate end = LocalDate.of(2026, 8, 31);
 
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        order.setCreateTime(java.time.LocalDateTime.of(2026, 8, 10, 12, 0));
-        order.setPayAmount(new BigDecimal("80.00")); // 明细合计 200，实付 80
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
+        when(orderMapper.selectSalesBucketsByShop(eq(1L), any(), any(), eq("day")))
+                .thenReturn(List.of(salesRow("2026-08-10", "80.00", 1)));
 
         Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
 
@@ -132,13 +145,8 @@ class MerchantStatisticsServiceTest {
         LocalDate start = LocalDate.of(2026, 8, 1);
         LocalDate end = LocalDate.of(2026, 8, 31);
 
-        Order order = new Order();
-        order.setId(1L);
-        order.setShopId(1L);
-        order.setStatus(1);
-        order.setCreateTime(java.time.LocalDateTime.of(2026, 8, 10, 12, 0));
-        order.setPayAmount(null);
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(order));
+        when(orderMapper.selectSalesBucketsByShop(eq(1L), any(), any(), eq("day")))
+                .thenReturn(List.of(salesRow("2026-08-10", "0", 1)));
 
         Map<String, Object> result = service.getSalesStatistics(1L, start, end, "day");
 
@@ -152,7 +160,7 @@ class MerchantStatisticsServiceTest {
         // 审计修复（P1-15）：TOP10 由 DB JOIN + GROUP BY 聚合，不再内存排序
         when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
                 .thenReturn(List.of(row(10L, "商品A", 3, "300.00")));
-        when(reviewMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(reviewMapper.selectPositiveStatsByProductIds(any())).thenReturn(Collections.emptyList());
 
         List<Map<String, Object>> top = service.getTopProducts(1L);
 
@@ -192,13 +200,8 @@ class MerchantStatisticsServiceTest {
         when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
                 .thenReturn(List.of(row(10L, "商品A", 1, "100.00")));
         java.util.List<com.pzhu.mall.modules.product.entity.Review> reviews = new java.util.ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            com.pzhu.mall.modules.product.entity.Review r = new com.pzhu.mall.modules.product.entity.Review();
-            r.setProductId(10L);
-            r.setRating(i < 8 ? 5 : 3);
-            reviews.add(r);
-        }
-        when(reviewMapper.selectList(any())).thenReturn(reviews);
+        when(reviewMapper.selectPositiveStatsByProductIds(any()))
+                .thenReturn(List.of(reviewRow(10L, 10, 8)));
 
         List<Map<String, Object>> top = service.getTopProducts(1L);
 
@@ -211,7 +214,7 @@ class MerchantStatisticsServiceTest {
         // 无评价 → positiveRate=null（前端显示 "-"）
         when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
                 .thenReturn(List.of(row(10L, "商品A", 1, "100.00")));
-        when(reviewMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(reviewMapper.selectPositiveStatsByProductIds(any())).thenReturn(Collections.emptyList());
 
         List<Map<String, Object>> top = service.getTopProducts(1L);
 
@@ -225,13 +228,8 @@ class MerchantStatisticsServiceTest {
         when(orderItemMapper.selectTopProductsByShop(eq(1L), anyInt()))
                 .thenReturn(List.of(row(10L, "商品A", 1, "100.00"), row(20L, "商品B", 1, "200.00")));
 
-        com.pzhu.mall.modules.product.entity.Review r1 = new com.pzhu.mall.modules.product.entity.Review();
-        r1.setProductId(10L);
-        r1.setRating(5);
-        com.pzhu.mall.modules.product.entity.Review r2 = new com.pzhu.mall.modules.product.entity.Review();
-        r2.setProductId(10L);
-        r2.setRating(1);
-        when(reviewMapper.selectList(any())).thenReturn(java.util.Arrays.asList(r1, r2));
+        when(reviewMapper.selectPositiveStatsByProductIds(any()))
+                .thenReturn(List.of(reviewRow(10L, 2, 1)));
 
         List<Map<String, Object>> top = service.getTopProducts(1L);
 

@@ -242,6 +242,13 @@ public class MerchantProductController {
         }
 
         if (dto.getSkus() != null && !dto.getSkus().isEmpty()) {
+            // 第8批 P1：非空 sku.id 必须唯一，防止同一旧 SKU 被重复消费或重复插入
+            java.util.Set<Long> seenSkuIds = new java.util.HashSet<>();
+            for (SkuDTO skuDto : dto.getSkus()) {
+                if (skuDto != null && skuDto.getId() != null && !seenSkuIds.add(skuDto.getId())) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "SKU 列表存在重复的 SKU ID：" + skuDto.getId());
+                }
+            }
             for (SkuDTO skuDto : dto.getSkus()) {
                 Sku existing = skuDto.getId() != null ? remainingOld.remove(skuDto.getId()) : null;
                 if (existing != null) {
@@ -282,7 +289,7 @@ public class MerchantProductController {
 
     @Operation(summary = "批量上下架/删除")
     @PutMapping("/batch")
-    @Transactional(rollbackFor = Exception.class)
+    // 第8批 P1：移除方法级事务，单商品独立提交，失败项记录后继续，避免吞异常导致整批回滚异常
     public Result<Map<String, Object>> batchOperate(@Validated @RequestBody BatchOperateDTO dto) {
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);

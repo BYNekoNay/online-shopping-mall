@@ -18,7 +18,7 @@
           <el-button v-if="row.status === 2" type="danger" size="small" @click="auditProduct(row, false)"
             >拒绝</el-button
           >
-          <el-button v-if="row.status === 1" type="warning" size="small" @click="offlineProduct(row)">下架</el-button>
+          <el-button v-if="row.status === 1" type="warning" size="small" :loading="offlineLoadingId === row.id" :disabled="offlineLoadingId !== null" @click="offlineProduct(row)">下架</el-button>
         </template>
       </AppTable>
     </el-card>
@@ -43,7 +43,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
 import request from '@/api/admin'
@@ -53,6 +53,7 @@ const products = ref([])
 const statusMap = ProductStatusLabel
 const auditDialogVisible = ref(false)
 const auditSubmitting = ref(false)
+const offlineLoadingId = ref(null)
 const currentProductId = ref(null)
 const auditForm = ref({ approved: true, reason: '' })
 // 审计修复（P1-13）：补分页状态（原实现无分页，超出一页的待审商品无法审核）
@@ -112,19 +113,28 @@ async function confirmAudit() {
     const p = products.value.find((p) => p.id === currentProductId.value)
     if (p) p.status = auditForm.value.approved ? 1 : 3
   } catch {
-    ElMessage.error('操作失败')
+    // 错误提示由拦截器统一弹出
   } finally {
     auditSubmitting.value = false
   }
 }
 
 async function offlineProduct(row) {
+  if (offlineLoadingId.value) return
+  try {
+    await ElMessageBox.confirm('确认下架该商品？', '提示', { type: 'warning' })
+  } catch {
+    return
+  }
+  offlineLoadingId.value = row.id
   try {
     await request.offlineProduct(row.id)
     ElMessage.success('已下架')
     row.status = 0
   } catch {
-    ElMessage.error('操作失败')
+    // 错误提示由拦截器统一弹出
+  } finally {
+    offlineLoadingId.value = null
   }
 }
 </script>

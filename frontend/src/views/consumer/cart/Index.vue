@@ -59,7 +59,7 @@
               :min="1"
               :max="item.stock || 99"
               size="small"
-              @change="updateQuantity(item)"
+              @change="(val, oldVal) => updateQuantity(item, oldVal)"
             />
           </div>
           <div class="col-subtotal">¥{{ (item.price * item.quantity).toFixed(2) }}</div>
@@ -122,33 +122,55 @@ async function toggleAll(val) {
     items.value.forEach((i) => cartStore.updateItem(i.id, { selected }))
     ElMessage.success(selected ? '已全选' : '已取消全选')
   } catch {
-    ElMessage.error('操作失败')
+    // 错误提示由拦截器统一弹出
   }
 }
 
 async function toggleSelect(item, val) {
   // H-18 修复：val 为变更后的值；原实现读 item.selected 旧值，导致提交状态恒反转
   const selected = val ? 1 : 0
-  await request.updateCartItem(item.id, { selected })
-  cartStore.updateItem(item.id, { selected })
+  try {
+    await request.updateCartItem(item.id, { selected })
+    cartStore.updateItem(item.id, { selected })
+  } catch {
+    // 请求失败保持原选中态
+  }
 }
 
-async function updateQuantity(item) {
-  await request.updateCartItem(item.id, { quantity: item.quantity })
+async function updateQuantity(item, oldVal) {
+  try {
+    await request.updateCartItem(item.id, { quantity: item.quantity })
+  } catch {
+    // 第8批 P1：修改数量失败时回滚到旧值，避免界面与后端不一致
+    if (oldVal != null) item.quantity = oldVal
+  }
 }
 
 async function removeItem(item) {
-  await request.deleteCartItem(item.id)
-  cartStore.removeItem(item.id)
+  try {
+    await request.deleteCartItem(item.id)
+    cartStore.removeItem(item.id)
+  } catch {
+    // 错误提示由拦截器统一弹出
+  }
 }
 
 async function handleClear() {
-  await ElMessageBox.confirm('确定清空购物车？', '提示', { type: 'warning' })
-  for (const item of items.value) {
-    await request.deleteCartItem(item.id)
+  // 第8批 P1：取消二次确认不应产生 unhandledrejection；请求失败不提前清空本地
+  try {
+    await ElMessageBox.confirm('确定清空购物车？', '提示', { type: 'warning' })
+  } catch {
+    return
   }
-  cartStore.clear()
-  ElMessage.success('已清空')
+  try {
+    for (const item of items.value) {
+      await request.deleteCartItem(item.id)
+    }
+    cartStore.clear()
+    ElMessage.success('已清空')
+  } catch {
+    // 错误提示由拦截器统一弹出
+  }
 }
 
 function goCheckout() {

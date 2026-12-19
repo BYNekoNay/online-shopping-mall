@@ -120,7 +120,7 @@ async function confirmAudit() {
       refund.status = auditForm.value.approved ? 1 : 2
     }
   } catch {
-    ElMessage.error('操作失败')
+    // 错误提示由拦截器统一弹出
   } finally {
     auditSubmitting.value = false
   }

@@ -178,7 +178,10 @@ function handleImgError(event) {
   img.setAttribute('src', fallback)
 }
 
+let estimateSeq = 0
+let initializing = true
 onMounted(async () => {
+  try {
   // FRONT-08 修复：刷新/直达本页时购物车可能尚未加载（父布局异步 fetchList），
   // 先确保购物车数据就绪再构建订单组，避免订单明细区空白无法下单
   if ((!cartStore.items || cartStore.items.length === 0) && typeof cartStore.fetchList === 'function') {
@@ -213,12 +216,17 @@ onMounted(async () => {
 
   buildOrderGroups()
   await estimateOrder()
+  } finally {
+    // 第8批 P1：初始化期间由 onMounted 统一触发一次估价，避免 fetchList 触发 watch 导致双请求
+    initializing = false
+  }
 })
 
 // FRONT-08 修复：购物车数据就绪/变化（如从购物车跳转）后兜底重算，防止空白页
 watch(
   () => cartStore.items,
   () => {
+    if (initializing) return
     if (cartStore.items && cartStore.items.length > 0) {
       buildOrderGroups()
       estimateOrder()
@@ -268,6 +276,7 @@ function mergeEstimateToGroups(estimateGroups) {
 }
 
 async function estimateOrder() {
+  const seq = ++estimateSeq
   if (!selectedAddressId.value || orderGroups.value.length === 0) {
     estimateResult.value = []
     return
@@ -288,10 +297,13 @@ async function estimateOrder() {
       couponId: selectedCoupon.value?.couponId || null,
       usePoints: usePoints.value || null
     })
+    // 第8批 P1：只采纳最后一次请求的结果，防止慢返回的旧估价覆盖新筛选/地址
+    if (seq !== estimateSeq) return
     estimateResult.value = data || []
     // FRONT-06/07 修复：估价结果回填分组（运费/金额以后端为准，显示金额=实付金额）
     mergeEstimateToGroups(estimateResult.value)
   } catch {
+    if (seq !== estimateSeq) return
     // 审计修复（P0-12）：原实现静默吞错，实付金额显示 ¥0.00 且无任何提示
     estimateResult.value = []
     ElMessage.error('订单金额估算失败，请重试或重新选择收货地址')

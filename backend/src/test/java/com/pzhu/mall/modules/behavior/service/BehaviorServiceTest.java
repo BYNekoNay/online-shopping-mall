@@ -135,19 +135,34 @@ class BehaviorServiceTest {
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.recordPageLeave(1L, 120));
-        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
     }
 
     @Test
-    void recordPageLeave_anonymousLog_updatedByAnonymous() {
-        // 匿名日志（userId=null）允许匿名调用者回填
+    void recordPageLeave_anonymousLog_rejectedForAnonymous() {
+        // 第8批：leave 必须登录，匿名调用（即便历史日志 userId=null）一律拒绝
         PageViewLog existing = new PageViewLog();
         existing.setId(1L);
         existing.setUserId(null);
         when(pageViewLogMapper.selectById(1L)).thenReturn(existing);
 
-        assertDoesNotThrow(() -> service.recordPageLeave(1L, 30));
-        verify(pageViewLogMapper).updateById(any());
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.recordPageLeave(1L, 30));
+        assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
+        verify(pageViewLogMapper, never()).updateById(any());
+    }
+
+    @Test
+    void recordPageLeave_anonymousLog_rejectedForLoggedInUser() {
+        // 已登录用户也不能改写 user_id IS NULL 的历史匿名记录
+        LoginUserContext.set(100L, 1);
+        PageViewLog existing = new PageViewLog();
+        existing.setId(1L);
+        existing.setUserId(null);
+        when(pageViewLogMapper.selectById(1L)).thenReturn(existing);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.recordPageLeave(1L, 30));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        verify(pageViewLogMapper, never()).updateById(any());
     }
 
     @Test
@@ -183,6 +198,7 @@ class BehaviorServiceTest {
 
     @Test
     void recordPageLeave_logNotFound_noop() {
+        LoginUserContext.set(100L, 1);
         when(pageViewLogMapper.selectById(1L)).thenReturn(null);
         assertDoesNotThrow(() -> service.recordPageLeave(1L, 120));
         verify(pageViewLogMapper, never()).updateById(any());

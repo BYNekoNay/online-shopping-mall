@@ -74,7 +74,13 @@ public class AdminUserController {
         Page<User> page = new Page<>(safePageNum, safePageSize);
         var result = userMapper.selectPage(page, qw);
         List<AdminUserVO> voList = result.getRecords().stream()
-                .map(AdminUserVO::from)
+                .map(u -> {
+                    AdminUserVO vo = AdminUserVO.from(u);
+                    // 第8批 P2：管理端用户列表手机号/邮箱按需脱敏
+                    vo.setPhone(maskPhone(vo.getPhone()));
+                    vo.setEmail(maskEmail(vo.getEmail()));
+                    return vo;
+                })
                 .collect(Collectors.toList());
         // 审计修复（P2）：直接用 page.getPages()（原 Math.ceil(total/pageSize) 在 pageSize=0 时除零/NaN）
         long pages = result.getPages();
@@ -153,16 +159,10 @@ public class AdminUserController {
                         .eq(com.pzhu.mall.modules.order.entity.Order::getUserId, id)
                         .eq(com.pzhu.mall.modules.order.entity.Order::getIsDeleted, 0)
                         .in(com.pzhu.mall.modules.order.entity.Order::getStatus, 1, 2, 3, 4, 6));
-        java.math.BigDecimal totalSpend = orderMapper.selectList(
-                        new LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Order>()
-                                .select(com.pzhu.mall.modules.order.entity.Order::getPayAmount)
-                                .eq(com.pzhu.mall.modules.order.entity.Order::getUserId, id)
-                                .eq(com.pzhu.mall.modules.order.entity.Order::getIsDeleted, 0)
-                                .in(com.pzhu.mall.modules.order.entity.Order::getStatus, 1, 2, 3, 4, 6))
-                .stream()
-                .map(com.pzhu.mall.modules.order.entity.Order::getPayAmount)
-                .filter(java.util.Objects::nonNull)
-                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+        java.math.BigDecimal totalSpend = orderMapper.sumPayAmountByUserId(id);
+        if (totalSpend == null) {
+            totalSpend = java.math.BigDecimal.ZERO;
+        }
 
         // 最近 5 条行为（含商品名快照补查）
         List<com.pzhu.mall.modules.behavior.entity.UserBehavior> behaviors =
@@ -176,8 +176,8 @@ public class AdminUserController {
         result.put("id", user.getId());
         result.put("username", user.getUsername());
         result.put("nickname", user.getNickname());
-        result.put("phone", user.getPhone());
-        result.put("email", user.getEmail());
+        result.put("phone", maskPhone(user.getPhone()));
+        result.put("email", maskEmail(user.getEmail()));
         result.put("role", user.getRole());
         result.put("status", user.getStatus());
         result.put("points", user.getPoints());
@@ -186,6 +186,21 @@ public class AdminUserController {
         result.put("totalSpend", totalSpend);
         result.put("recentBehaviors", behaviors);
         return Result.success(result);
+    }
+
+    private static String maskPhone(String phone) {
+        if (phone == null || phone.isBlank()) return phone;
+        if (phone.length() < 7) return "****";
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+
+    private static String maskEmail(String email) {
+        if (email == null || email.isBlank()) return email;
+        int at = email.indexOf('@');
+        if (at <= 0) return "****";
+        String name = email.substring(0, at);
+        String maskedName = name.length() <= 1 ? "*" : name.charAt(0) + "***";
+        return maskedName + email.substring(at);
     }
 
     public static class RoleDTO {

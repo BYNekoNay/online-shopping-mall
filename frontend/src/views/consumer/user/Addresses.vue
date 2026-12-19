@@ -24,7 +24,7 @@
         </el-form>
         <template #footer>
           <el-button @click="showForm = false">取消</el-button>
-          <el-button type="primary" @click="saveAddress">确定</el-button>
+          <el-button type="primary" :loading="saving" @click="saveAddress">确定</el-button>
         </template>
       </el-dialog>
       <el-table :data="addresses" style="width: 100%; margin-top: 15px">
@@ -50,8 +50,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ref, onMounted, nextTick } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { rules as formRules, validateForm } from '@/utils/useFormValidate'
 import request from '@/api/user'
 
@@ -59,6 +59,8 @@ const addresses = ref([])
 const showForm = ref(false)
 const editingId = ref(null)
 const addressFormRef = ref(null)
+const saving = ref(false)
+const deletingId = ref(null)
 // 审计修复（P1-3）：isDefault 全链路统一用 0/1（后端 AddressDTO 限定 @Min(0)/@Max(1)）
 function emptyForm() {
   return { receiver: '', phone: '', province: '', city: '', district: '', detail: '', isDefault: 0 }
@@ -121,8 +123,10 @@ onMounted(async () => {
 })
 
 async function saveAddress() {
+  if (saving.value) return
   // F-3：统一校验
   if (!(await validateForm(addressFormRef.value))) return
+  saving.value = true
   try {
     if (editingId.value) {
       await request.updateAddress(editingId.value, form.value)
@@ -135,6 +139,8 @@ async function saveAddress() {
     addresses.value = await request.getAddresses()
   } catch {
     // error handled
+  } finally {
+    saving.value = false
   }
 }
 
@@ -151,6 +157,7 @@ function editAddress(row) {
     isDefault: Number(row.isDefault) === 1 ? 1 : 0
   }
   showForm.value = true
+  nextTick(() => addressFormRef.value?.clearValidate?.())
 }
 
 // 新增地址：重置表单并打开弹窗（F-02 由内联多语句改为方法，避免模板编译解析问题）
@@ -158,12 +165,27 @@ function openAdd() {
   showForm.value = true
   editingId.value = null
   form.value = emptyForm()
+  // 第8批 P2：弹窗重开清理上一次校验状态
+  nextTick(() => addressFormRef.value?.clearValidate?.())
 }
 
 async function deleteAddress(id) {
-  await request.deleteAddress(id)
-  addresses.value = addresses.value.filter((a) => a.id !== id)
-  ElMessage.success('删除成功')
+  if (deletingId.value) return
+  try {
+    await ElMessageBox.confirm('确认删除该收货地址？', '提示', { type: 'warning' })
+  } catch {
+    return
+  }
+  deletingId.value = id
+  try {
+    await request.deleteAddress(id)
+    addresses.value = addresses.value.filter((a) => a.id !== id)
+    ElMessage.success('删除成功')
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    deletingId.value = null
+  }
 }
 </script>
 

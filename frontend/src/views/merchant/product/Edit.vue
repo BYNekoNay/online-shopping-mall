@@ -80,7 +80,7 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
@@ -125,41 +125,68 @@ const form = ref({
   skus: []
 })
 
+let productLoadSeq = 0
+function resetForm() {
+  form.value = {
+    name: '',
+    categoryId: null,
+    price: 0,
+    originalPrice: null,
+    stock: 0,
+    mainImage: '',
+    images: '',
+    detail: '',
+    skus: []
+  }
+}
+
+async function loadProduct(id) {
+  const seq = ++productLoadSeq
+  resetForm()
+  if (!id) {
+    isEdit.value = false
+    return
+  }
+  isEdit.value = true
+  try {
+    const p = await request.getProductDetail(id)
+    if (seq !== productLoadSeq) return
+    form.value.name = p.name
+    form.value.categoryId = p.categoryId
+    form.value.price = p.price
+    form.value.originalPrice = p.originalPrice
+    form.value.stock = p.stock
+    form.value.mainImage = p.mainImage
+    form.value.images = parseImagesToText(p.images)
+    form.value.detail = p.detail
+    form.value.skus = (p.skuList || []).map((s) => ({
+      id: s.id,
+      specJson: s.specJson,
+      price: s.price,
+      stock: s.stock,
+      image: s.image
+    }))
+  } catch {
+    // 错误提示由拦截器统一弹出
+  }
+}
+
 onMounted(async () => {
-  // 加载分类列表
   try {
     const apiRes = await request.getCategoriesTree()
     categories.value = apiRes.records || apiRes || []
   } catch {
     categories.value = []
   }
-
-  // 编辑模式：加载商品详情（使用商家端接口）
-  if (route.query.id) {
-    isEdit.value = true
-    try {
-      const p = await request.getProductDetail(route.query.id)
-      form.value.name = p.name
-      form.value.categoryId = p.categoryId
-      form.value.price = p.price
-      form.value.originalPrice = p.originalPrice
-      form.value.stock = p.stock
-      form.value.mainImage = p.mainImage
-      form.value.images = parseImagesToText(p.images)
-      form.value.detail = p.detail
-      form.value.skus = (p.skuList || []).map((s) => ({
-        // 审计修复（P1-1）：保留 SKU 主键，提交时原样回传，避免每次编辑软删重建 SKU
-        id: s.id,
-        specJson: s.specJson,
-        price: s.price,
-        stock: s.stock,
-        image: s.image
-      }))
-    } catch {
-      ElMessage.error('加载商品失败')
-    }
-  }
+  await loadProduct(route.query.id)
 })
+
+watch(
+  () => route.query.id,
+  (id, oldId) => {
+    if (id !== oldId) loadProduct(id)
+  }
+)
 
 function addSku() {
   form.value.skus.push({ specJson: '', price: 0, stock: 0, image: '' })
@@ -240,7 +267,7 @@ async function handleSubmit() {
     }
     router.push('/merchant/products')
   } catch {
-    ElMessage.error('提交失败')
+    // 错误提示由拦截器统一弹出
   } finally {
     submitting.value = false
   }

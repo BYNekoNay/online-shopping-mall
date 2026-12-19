@@ -56,43 +56,27 @@ public class MerchantStatisticsService {
         log.info("[商家统计] shopId={}, range={}~{} , granularity={}", shopId, startDate, endDate, granularity);
 
         LocalDateTime start = startDate.atStartOfDay();
-        LocalDateTime end = endDate.atTime(23, 59, 59);
+        // 第8批 P2：统一半开区间 [start, endDate+1 00:00)，避免 23:59:59 丢毫秒
+        LocalDateTime end = endDate.plusDays(1).atStartOfDay();
 
-        // ST-01 修复：仅统计已支付有效订单（1待发货/2已发货/3已收货/4已完成/6退款中），
-        // 待付款(0)/已取消(5)/已退款(7)不产生有效销售，与平台 GMV 口径一致（此前全部计入导致虚高）
-        var qw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
-                .eq(Order::getShopId, shopId)
-                .eq(Order::getIsDeleted, 0)
-                .in(Order::getStatus, 1, 2, 3, 4, 6)
-                .ge(Order::getCreateTime, start)
-                .le(Order::getCreateTime, end)
-                .orderByAsc(Order::getCreateTime);
-        List<Order> orders = orderMapper.selectList(qw);
-
-        int totalOrders = orders.size();
-        Map<String, BigDecimal> amountByBucket = new LinkedHashMap<>();
-        Map<String, Integer> ordersByBucket = new LinkedHashMap<>();
+        // 第8批 P1：分组聚合下推 SQL，避免把区间订单全量拉入内存汇总
+        List<Map<String, Object>> rows = orderMapper.selectSalesBucketsByShop(shopId, start, end, granularity);
         BigDecimal totalAmount = BigDecimal.ZERO;
-
-        for (Order order : orders) {
-            // 实付口径：优惠/积分抵扣后的实际成交金额
-            BigDecimal realAmount = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
-            totalAmount = totalAmount.add(realAmount);
-
-            String bucket = bucketKey(order.getCreateTime(), granularity);
-            amountByBucket.merge(bucket, realAmount, BigDecimal::add);
-            ordersByBucket.merge(bucket, 1, Integer::sum);
-        }
-
+        int totalOrders = 0;
         List<Map<String, Object>> trend = new ArrayList<>();
-        // WMI_WRONG_MAP_ITERATOR 修复：直接遍历 entrySet，避免 keySet 循环内重复 get
-        for (Map.Entry<String, BigDecimal> bucketEntry : amountByBucket.entrySet()) {
-            String bucket = bucketEntry.getKey();
-            Map<String, Object> entry = new HashMap<>();
-            entry.put("date", bucket);
-            entry.put("amount", bucketEntry.getValue());
-            entry.put("orders", ordersByBucket.getOrDefault(bucket, 0));
-            trend.add(entry);
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                BigDecimal amount = row.get("amount") instanceof BigDecimal bd
+                        ? bd : BigDecimal.valueOf(row.get("amount") == null ? 0L : ((Number) row.get("amount")).longValue());
+                int orders = row.get("orders") == null ? 0 : ((Number) row.get("orders")).intValue();
+                totalAmount = totalAmount.add(amount);
+                totalOrders += orders;
+                Map<String, Object> entry = new HashMap<>();
+                entry.put("date", row.get("bucket") == null ? "" : String.valueOf(row.get("bucket")));
+                entry.put("amount", amount);
+                entry.put("orders", orders);
+                trend.add(entry);
+            }
         }
 
         Map<String, Object> result = new HashMap<>();
@@ -118,29 +102,24 @@ public class MerchantStatisticsService {
             return java.util.Collections.emptyList();
         }
 
-        // B-3：批量加载 TOP10 商品的评价，计算好评率（评分≥4 占比；无评价 → null）
+        // 第8批 P1：好评率下推 SQL 聚合，避免拉取 TOP10 商品的全部评价行
         List<Long> topProductIds = rows.stream()
                 .map(r -> toLongObject(r.get("productId")))
                 .filter(java.util.Objects::nonNull)
                 .collect(java.util.stream.Collectors.toList());
-        Map<Long, double[]> reviewStat = topProductIds.isEmpty()
-                ? java.util.Collections.emptyMap()
-                : reviewMapper.selectList(
-                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
-                                com.pzhu.mall.modules.product.entity.Review>()
-                                .in(com.pzhu.mall.modules.product.entity.Review::getProductId, topProductIds))
-                .stream()
-                .collect(java.util.stream.Collectors.groupingBy(
-                        com.pzhu.mall.modules.product.entity.Review::getProductId,
-                        java.util.stream.Collectors.collectingAndThen(
-                                java.util.stream.Collectors.toList(),
-                                list -> {
-                                    long total = list.size();
-                                    long good = list.stream()
-                                            .filter(r -> r.getRating() != null && r.getRating() >= 4)
-                                            .count();
-                                    return new double[]{total, good};
-                                })));
+        Map<Long, double[]> reviewStat = new java.util.HashMap<>();
+        if (!topProductIds.isEmpty()) {
+            List<Map<String, Object>> statRows = reviewMapper.selectPositiveStatsByProductIds(topProductIds);
+            if (statRows != null) {
+                for (Map<String, Object> row : statRows) {
+                    Long pid = toLongObject(row.get("productId"));
+                    if (pid == null) continue;
+                    long total = row.get("total") == null ? 0L : ((Number) row.get("total")).longValue();
+                    long good = row.get("good") == null ? 0L : ((Number) row.get("good")).longValue();
+                    reviewStat.put(pid, new double[]{total, good});
+                }
+            }
+        }
 
         List<Map<String, Object>> result = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {

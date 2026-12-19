@@ -303,7 +303,10 @@ public class ProductService {
         }
         voList.forEach(vo -> {
             if (vo.getId() != null) {
-                vo.setRating(ratingMap.get(vo.getId()));
+                Double avg = ratingMap.get(vo.getId());
+                // 第8批 P2：列表评分与详情页统一保留 1 位小数（HALF_UP）
+                vo.setRating(avg == null ? null
+                        : java.math.BigDecimal.valueOf(avg).setScale(1, java.math.RoundingMode.HALF_UP).doubleValue());
             }
         });
     }

@@ -5,14 +5,15 @@ import request from '@/utils/request'
 export const useMerchantStore = defineStore('merchant', () => {
   const shopStatus = ref(-1)
   const rejectReason = ref('')
-  const shopId = ref(0)
+  // 第8批 P2：shopId 与后端雪花 ID 字符串口径一致，避免默认数字 0 在比较/拼接时类型错配
+  const shopId = ref('')
 
   async function fetchApplyStatus() {
     try {
       const data = await request.get('/merchant/shop/apply-status')
       shopStatus.value = data.status ?? -1
       rejectReason.value = data.rejectReason || ''
-      shopId.value = data.shopId || 0
+      shopId.value = data.shopId != null && data.shopId !== '' ? String(data.shopId) : ''
     } catch {
       shopStatus.value = -1
     }
@@ -26,7 +27,7 @@ export const useMerchantStore = defineStore('merchant', () => {
   function reset() {
     shopStatus.value = -1
     rejectReason.value = ''
-    shopId.value = 0
+    shopId.value = ''
   }
 
   return { shopStatus, rejectReason, shopId, fetchApplyStatus, reset }

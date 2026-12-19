@@ -135,7 +135,7 @@ async function doCalculateFreight() {
     })
     calcResult.value = res?.freight ?? res
   } catch {
-    ElMessage.error('试算运费失败')
+    // 错误提示由拦截器统一弹出
   } finally {
     calcLoading.value = false
   }

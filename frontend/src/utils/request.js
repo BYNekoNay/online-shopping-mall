@@ -38,21 +38,47 @@ service.interceptors.request.use((config) => {
   return config
 })
 
+let lastAuthRedirectAt = 0
+
+// 第8批 P1：并发请求同时 401 / 10002 时只执行一次登出与跳转，防止路由风暴
+function handleAuthExpired() {
+  const now = Date.now()
+  if (now - lastAuthRedirectAt < 1500) return
+  lastAuthRedirectAt = now
+  try {
+    const userStore = useUserStore()
+    userStore.logout()
+  } catch {
+    // Pinia 未就绪时仅做本地清理
+    localStorage.removeItem('token')
+    localStorage.removeItem('userId')
+    localStorage.removeItem('role')
+    localStorage.removeItem('nickname')
+    localStorage.removeItem('user')
+  }
+  if (router.currentRoute.value?.path !== '/login') {
+    router.push('/login')
+  }
+}
+
 service.interceptors.response.use(
   (response) => {
-    const { code, message, data } = response.data
+    const body = response?.data
+    // 第8批 P1：响应体可能为空/非对象（代理错误页、空 204），禁止直接解构崩溃
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      ElMessage.error('服务响应格式异常，请稍后重试')
+      return Promise.reject(new Error('Invalid response body'))
+    }
+    const { code, message, data } = body
     if (code !== 0) {
       // 权限不足 → 跳转 403 页面
       if (code === 10003) {
-        router.push('/403')
+        if (router.currentRoute.value?.path !== '/403') router.push('/403')
         return Promise.reject(new Error(message))
       }
-      // 未登录/登录过期 → 跳转登录页
+      // 未登录/登录过期 → 跳转登录页（并发去重）
       if (code === 10002) {
-        const userStore = useUserStore()
-        userStore.logout()
-        // M-25 修复：原实现只清状态不跳转，用户停留在当前页持续报错
-        router.push('/login')
+        handleAuthExpired()
         return Promise.reject(new Error(message))
       }
       // 其他业务错误 → toast 提示
@@ -63,12 +89,9 @@ service.interceptors.response.use(
   },
   (error) => {
     if (error.response?.status === 401) {
-      const userStore = useUserStore()
-      userStore.logout()
-      // M-25 修复：登出后跳转登录页
-      router.push('/login')
+      handleAuthExpired()
     } else if (error.response?.status === 403) {
-      router.push('/403')
+      if (router.currentRoute.value?.path !== '/403') router.push('/403')
     } else if (error.code === 'ECONNABORTED' || !error.response) {
       ElMessage.error('网络连接失败，请检查网络后重试')
     } else {

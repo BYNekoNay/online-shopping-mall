@@ -14,6 +14,9 @@ public class DictSaveDTO {
     private String dictKey;
     private String dictValue;
     private Integer sort;
+    // 第8批 P2：状态仅允许 0/1
+    @javax.validation.constraints.Min(value = 0, message = "状态仅支持 0/1")
+    @javax.validation.constraints.Max(value = 1, message = "状态仅支持 0/1")
     private Integer status;
 
     public String getDictType() { return dictType; }

@@ -189,8 +189,9 @@ const safeDetail = computed(() => {
       'td',
       'th'
     ],
-    ALLOWED_ATTR: ['src', 'alt', 'href', 'title', 'style', 'width', 'height'],
-    ALLOWED_STYLE_PROPERTIES: ['color', 'font-size', 'font-weight', 'text-align', 'background-color']
+    // 第8批 P0：移除 style 属性放行（DOMPurify 无 ALLOWED_STYLE_PROPERTIES 配置项，
+// 放行 style 会允许 position:fixed 遮罩/background-image 注入）
+    ALLOWED_ATTR: ['src', 'alt', 'href', 'title', 'width', 'height']
   })
 })
 
@@ -371,9 +372,11 @@ async function toggleFavorite() {
   }
 }
 
+let productLoadSeq = 0
 async function loadProduct() {
   const id = productId.value
   if (!id) return
+  const seq = ++productLoadSeq
   loading.value = true
   // 路由参数变化（如点击相似商品跳转）时重置页面状态
   product.value = {}
@@ -382,7 +385,9 @@ async function loadProduct() {
   rating.value = null
   isFavorited.value = false
   try {
-    product.value = await request.getProduct(id)
+    const detailData = await request.getProduct(id)
+    if (seq !== productLoadSeq) return
+    product.value = detailData
     // 审计修复（P1-8）：默认选中第一个有货 SKU，避免多规格商品一进来就"请选择规格"卡住
     const skus = product.value.skuList || []
     const firstAvailable = skus.find((s) => Number(s.stock) > 0)
@@ -392,16 +397,16 @@ async function loadProduct() {
       request.getProductReviews(id).catch(() => []),
       request.getProductRating(id).catch(() => null)
     ])
+    if (seq !== productLoadSeq) return
     reviews.value = reviewsRes?.records || []
     rating.value = ratingRes || null
-    // FRONT-10 修复：加载收藏状态（仅消费者）
     if (isConsumer.value) {
       loadFavoriteState()
     }
   } catch {
-    ElMessage.error('加载商品信息失败')
+    // 错误提示由拦截器统一弹出
   } finally {
-    loading.value = false
+    if (seq === productLoadSeq) loading.value = false
   }
 }
 

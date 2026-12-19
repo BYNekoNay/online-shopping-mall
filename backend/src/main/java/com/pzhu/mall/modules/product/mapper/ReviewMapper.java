@@ -31,4 +31,14 @@ public interface ReviewMapper extends BaseMapper<Review> {
      * @return 每行包含 productId（Long）与 avgRating（Double）键的 Map 列表
      */
     List<java.util.Map<String, Object>> selectAvgRatingByProductIds(@Param("productIds") List<Long> productIds);
+
+    /** 第8批 P1：批量统计商品评价总数与好评数（rating>=4），避免按商品拉取全部评价行。 */
+    @org.apache.ibatis.annotations.Select("<script>" +
+            "SELECT product_id AS productId, COUNT(*) AS total, " +
+            "SUM(CASE WHEN rating &gt;= 4 THEN 1 ELSE 0 END) AS good " +
+            "FROM review WHERE product_id IN " +
+            "<foreach collection='productIds' item='pid' open='(' separator=',' close=')'>#{pid}</foreach>" +
+            " GROUP BY product_id" +
+            "</script>")
+    List<java.util.Map<String, Object>> selectPositiveStatsByProductIds(@Param("productIds") List<Long> productIds);
 }

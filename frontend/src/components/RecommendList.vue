@@ -150,6 +150,7 @@ const batchIndex = ref(0)
 const exposed = ref(false)
 const loading = ref(true)
 const rotating = ref(false)
+let rotateTimer = null
 
 /** 当前批次展示列表 */
 const list = computed(() => {
@@ -220,6 +221,8 @@ function observeExposure() {
           const base = Math.min(entry.boundingClientRect.height || 0, window.innerHeight || 0)
           if (base > 0 && entry.intersectionRect.height >= EXPOSURE_RATIO * base) {
             reportExposure()
+            // 第8批 P2：曝光只上报一次，立即解除观察，避免滚动持续回调
+            observer?.unobserve(entry.target)
           }
         }
       },
@@ -234,7 +237,10 @@ function observeExposure() {
   }
   observer.unobserve(el) // 先解除再观察，确保换批/重新加载后能重新触发一次回调
   observer.observe(el)
+  // 兜底：不支持 entry.target 或已上报时由 reportExposure 内 exposed 标记防重
 }
+
+// 第8批 P2：组件卸载时断开观察器并清理延时器
 
 /** 换一批：轮换展示候选池中的下一批，并重新触发该批曝光埋点。 */
 function nextBatch() {
@@ -243,10 +249,23 @@ function nextBatch() {
   batchIndex.value = (batchIndex.value + 1) % batchCount.value
   exposed.value = false
   nextTick(() => observeExposure())
-  setTimeout(() => {
+  if (rotateTimer) clearTimeout(rotateTimer)
+  rotateTimer = setTimeout(() => {
     rotating.value = false
+    rotateTimer = null
   }, 450)
 }
+
+onBeforeUnmount(() => {
+  if (rotateTimer) {
+    clearTimeout(rotateTimer)
+    rotateTimer = null
+  }
+  if (observer) {
+    observer.disconnect()
+    observer = null
+  }
+})
 
 /** 上报推荐位点击（记为浏览行为，仅登录用户）。 */
 async function handleClick(item, index) {
@@ -377,7 +396,9 @@ async function handleAddToCart(item) {
   }
 }
 
+let listSeq = 0
 async function loadList() {
+  const seq = ++listSeq
   loading.value = true
   // 切换商品/模式时重置批次与曝光标记，避免新列表不再上报曝光
   batchIndex.value = 0
@@ -393,14 +414,17 @@ async function loadList() {
     } else {
       data = await getRecommendations(POOL_SIZE)
     }
+    if (seq !== listSeq) return
     pool.value = Array.isArray(data) ? data : []
     // 数据加载完成后挂载曝光观察器（nextTick 确保 DOM 已渲染）
     await nextTick()
+    if (seq !== listSeq) return
     observeExposure()
   } catch {
+    if (seq !== listSeq) return
     pool.value = []
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 

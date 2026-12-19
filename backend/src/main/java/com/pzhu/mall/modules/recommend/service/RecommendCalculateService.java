@@ -761,11 +761,26 @@ public class RecommendCalculateService {
                     continue;
                 }
                 String key = prefix + pid;
-                stringRedisTemplate.delete(key);
-                for (Map.Entry<Long, Double> e : top) {
-                    stringRedisTemplate.opsForZSet().add(key, String.valueOf(e.getKey()), e.getValue());
+                // 第8批 P1：临时键批量写入 + TTL + 原子 rename 覆盖，避免 delete→add 空窗与无 TTL 陈旧键
+                String tmpKey = key + ":tmp:" + java.util.UUID.randomUUID();
+                try {
+                    java.util.Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples =
+                            new java.util.LinkedHashSet<>();
+                    for (Map.Entry<Long, Double> e : top) {
+                        tuples.add(new org.springframework.data.redis.core.DefaultTypedTuple<>(
+                                String.valueOf(e.getKey()), e.getValue()));
+                    }
+                    stringRedisTemplate.opsForZSet().add(tmpKey, tuples);
+                    stringRedisTemplate.expire(tmpKey, java.time.Duration.ofHours(24));
+                    stringRedisTemplate.rename(tmpKey, key);
+                } catch (Exception ex) {
+                    try {
+                        stringRedisTemplate.delete(tmpKey);
+                    } catch (Exception ignored) {
+                        // ignore cleanup failure
+                    }
+                    throw ex;
                 }
-                stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
                 written++;
             }
             log.info("[推荐-全量计算] 回写相似商品缓存 {} 个商品", written);

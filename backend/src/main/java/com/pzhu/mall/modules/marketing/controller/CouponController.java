@@ -80,7 +80,8 @@ public class CouponController {
                 .collect(java.util.stream.Collectors.toSet());
         java.util.Map<Long, Coupon> couponMap = new java.util.HashMap<>();
         if (!couponIds.isEmpty()) {
-            couponMapper.selectBatchIds(couponIds)
+            // 第8批 P1：显式 SQL 绕过模板逻辑删除，保证模板软删后历史已领券仍能回填展示字段
+            couponMapper.selectBatchIdsIncludeDeleted(couponIds)
                     .forEach(c -> couponMap.put(c.getId(), c));
         }
 

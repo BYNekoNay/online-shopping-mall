@@ -164,12 +164,15 @@ function handleImgError(event) {
   img.setAttribute('src', fallback)
 }
 
+let ordersSeq = 0
 async function loadOrders() {
+  const seq = ++ordersSeq
   try {
     const data = await request.getOrders(activeStatus.value ? { status: activeStatus.value } : {})
+    if (seq !== ordersSeq) return
     orders.value = data.records || data
   } catch {
-    orders.value = []
+    if (seq === ordersSeq) orders.value = []
   }
 }
 
@@ -324,9 +327,7 @@ async function handleDeleteOrder(id) {
     ElMessage.success('已删除')
     loadOrders()
   } catch (err) {
-    if (err !== 'cancel') {
-      ElMessage.error('删除失败，仅已取消/已退款的订单可删除')
-    }
+    // 错误提示由拦截器统一弹出
   }
 }
 

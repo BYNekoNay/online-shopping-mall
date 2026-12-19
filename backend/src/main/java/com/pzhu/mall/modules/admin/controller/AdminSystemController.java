@@ -152,12 +152,19 @@ public class AdminSystemController {
         if (dto.getDictValue() != null && dto.getDictValue().length() > 100) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典值最长100字符");
         }
+        if (dto.getStatus() != null && dto.getStatus() != 0 && dto.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典状态仅支持 0/1");
+        }
     }
 
     @Operation(summary = "删除字典项")
     @DeleteMapping("/dicts/{id}")
     public Result<Void> deleteDict(@PathVariable Long id) {
-        dictMapper.deleteById(id);
+        int rows = dictMapper.deleteById(id);
+        // 第8批 P2：未命中记录（不存在）不写操作日志，直接返回不存在
+        if (rows <= 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "字典项不存在");
+        }
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, "删除字典项", "字典#" + id);
         return Result.success();

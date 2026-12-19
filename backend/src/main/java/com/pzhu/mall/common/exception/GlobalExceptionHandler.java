@@ -93,4 +93,33 @@ public class GlobalExceptionHandler {
         log.error("Unhandled error: {}", e.getMessage(), e);
         return Result.error(ErrorCode.SYSTEM_BUSY.getCode(), ErrorCode.SYSTEM_BUSY.getMessage());
     }
+
+    // 第8批 P1：补齐常见客户端/数据异常，避免误报 SYSTEM_BUSY 与污染 ERROR 日志
+    @ExceptionHandler(javax.validation.ConstraintViolationException.class)
+    public Result<Void> handleConstraintViolation(javax.validation.ConstraintViolationException e) {
+        String msg = e.getConstraintViolations().stream()
+                .map(v -> v.getPropertyPath() + ": " + v.getMessage())
+                .collect(Collectors.joining("; "));
+        log.warn("Constraint violation: {}", msg);
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), msg);
+    }
+
+    @ExceptionHandler(org.springframework.web.bind.ServletRequestBindingException.class)
+    public Result<Void> handleServletRequestBinding(org.springframework.web.bind.ServletRequestBindingException e) {
+        log.warn("Request binding failed: {}", e.getMessage());
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), "请求参数缺失或格式错误");
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
+    public Result<Void> handleMultipart(org.springframework.web.multipart.MultipartException e) {
+        log.warn("Multipart request invalid: {}", e.getMessage());
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), "上传请求格式错误");
+    }
+
+    @ExceptionHandler({org.springframework.dao.DuplicateKeyException.class,
+            org.springframework.dao.DataIntegrityViolationException.class})
+    public Result<Void> handleDataIntegrity(Exception e) {
+        log.warn("Data integrity violation: {}", e.getMessage());
+        return Result.error(ErrorCode.PARAM_ERROR.getCode(), "数据冲突或参数不合法，请检查后重试");
+    }
 }

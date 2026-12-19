@@ -32,10 +32,15 @@ public class SecurityHeadersFilter {
                              FilterChain chain) throws IOException, ServletException {
             HttpServletResponse httpResp = (HttpServletResponse) response;
             httpResp.setHeader("X-Content-Type-Options", "nosniff");
-            httpResp.setHeader("X-Frame-Options", "DENY");
+            httpResp.setHeader("X-Frame-Options", "SAMEORIGIN");
             httpResp.setHeader("X-XSS-Protection", "1; mode=block");
             // M11 修复：追加缺失的安全响应头
-            httpResp.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+            // 第8批 P2：仅在 HTTPS 请求下下发 HSTS，纯 HTTP 环境不下发
+            boolean httpsRequest = request.isSecure()
+                    || "https".equalsIgnoreCase(((HttpServletRequest) request).getHeader("X-Forwarded-Proto"));
+            if (httpsRequest) {
+                httpResp.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+            }
             httpResp.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
             httpResp.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
             // 安全修复：script-src 去除 'unsafe-inline'，降低 XSS 注入脚本执行面（Vue 构建产物为外部脚本，无需内联脚本）

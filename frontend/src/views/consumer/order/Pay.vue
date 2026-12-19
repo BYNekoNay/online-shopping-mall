@@ -35,18 +35,18 @@
         type="primary"
         size="large"
         :loading="paying"
-        :disabled="!!statusGuardText"
+        :disabled="!!statusGuardText || loading"
         class="pay-btn"
         @click="handlePay"
       >
-        {{ statusGuardText ? '当前订单不可支付' : '确认支付' }}
+        {{ loading ? '订单加载中…' : statusGuardText ? '当前订单不可支付' : '确认支付' }}
       </el-button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/order'
@@ -57,6 +57,32 @@ const orderDetail = ref({})
 const payType = ref(1)
 const paying = ref(false)
 const payResult = ref(null)
+const loading = ref(false)
+let loadSeq = 0
+
+async function loadOrder(id) {
+  // 第8批 P1：路由参数变化时清空旧订单并加请求序号，避免显示旧订单金额却支付新订单
+  const seq = ++loadSeq
+  orderDetail.value = {}
+  loading.value = true
+  try {
+    const data = await request.getOrderDetail(id)
+    if (seq !== loadSeq) return
+    orderDetail.value = data || {}
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+onMounted(() => loadOrder(route.params.id))
+watch(
+  () => route.params.id,
+  (id, oldId) => {
+    if (id && id !== oldId) loadOrder(id)
+  }
+)
 
 // 审计修复（P1-10）：status !== 0（待支付）时禁止支付
 const statusGuardText = computed(() => {
@@ -75,17 +101,9 @@ const statusGuardText = computed(() => {
   return map[Number(status)] || '当前订单状态不可支付'
 })
 
-onMounted(async () => {
-  try {
-    orderDetail.value = await request.getOrderDetail(route.params.id)
-  } catch {
-    ElMessage.error('加载订单失败')
-  }
-})
-
 async function handlePay() {
-  // 审计修复（P1-10）：状态守卫 + 防连点
-  if (paying.value || statusGuardText.value) return
+  // 审计修复（P1-10）：状态守卫 + 防连点；第8批：加载中禁止支付避免旧金额误导
+  if (paying.value || loading.value || statusGuardText.value) return
   paying.value = true
   try {
     const res = await request.payOrder(route.params.id, { payType: payType.value })

@@ -92,7 +92,9 @@ function findCategoryById(tree, id) {
   return null
 }
 
+let productsSeq = 0
 async function loadProducts(categoryId = selectedCategoryId.value) {
+  const seq = ++productsSeq
   try {
     const params = { pageNum: pageNum.value, pageSize: pageSize.value }
     // categoryId 一律传字符串（docs/08 §3.7）
@@ -100,10 +102,12 @@ async function loadProducts(categoryId = selectedCategoryId.value) {
       params.categoryId = String(categoryId)
     }
     const data = await request.getProducts(params)
+    if (seq !== productsSeq) return
     products.value = data.records || data || []
     // A1：取后端真实总数，缺失时回落当前页条数
     total.value = data.total ?? data.records?.length ?? 0
   } catch {
+    if (seq !== productsSeq) return
     products.value = []
     total.value = 0
   }

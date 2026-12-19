@@ -22,13 +22,13 @@
             <el-option :label="ProductStatusLabel[ProductStatus.PENDING]" :value="ProductStatus.PENDING" />
             <el-option :label="ProductStatusLabel[ProductStatus.REJECTED]" :value="ProductStatus.REJECTED" />
           </el-select>
-          <el-button v-if="selectedIds.length > 0" type="success" size="small" @click="batchOperate('on')"
+          <el-button v-if="selectedIds.length > 0" type="success" size="small" :loading="batchLoading" :disabled="batchLoading" @click="batchOperate('on')"
             >批量上架</el-button
           >
-          <el-button v-if="selectedIds.length > 0" type="warning" size="small" @click="batchOperate('off')"
+          <el-button v-if="selectedIds.length > 0" type="warning" size="small" :loading="batchLoading" :disabled="batchLoading" @click="batchOperate('off')"
             >批量下架</el-button
           >
-          <el-button v-if="selectedIds.length > 0" type="danger" size="small" @click="batchOperate('delete')"
+          <el-button v-if="selectedIds.length > 0" type="danger" size="small" :loading="batchLoading" :disabled="batchLoading" @click="batchOperate('delete')"
             >批量删除</el-button
           >
           <el-button type="primary" @click="$router.push('/merchant/products/edit')">发布商品</el-button>
@@ -85,7 +85,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/merchant'
 import { ProductStatus, ProductStatusLabel, ProductStatusTagType } from '@/constants/product'
 
@@ -97,6 +97,7 @@ const statusFilter = ref('')
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
+const batchLoading = ref(false)
 
 onMounted(async () => {
   loadProducts()
@@ -129,7 +130,18 @@ function handleSelectionChange(selection) {
 }
 
 async function batchOperate(action) {
+  if (batchLoading.value) return
   const actionName = { on: '上架', off: '下架', delete: '删除' }[action] || action
+  if (action === 'delete') {
+    try {
+      await ElMessageBox.confirm(`确认批量删除选中的 ${selectedIds.value.length} 个商品？`, '批量删除', {
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
+  }
+  batchLoading.value = true
   try {
     const res = await request.batchOperateProducts({ productIds: selectedIds.value, action })
     // 审计修复（P1-13）：后端返回 { success, failedCount, failed }，
@@ -153,6 +165,8 @@ async function batchOperate(action) {
     loadProducts()
   } catch {
     // 错误提示由拦截器统一弹出
+  } finally {
+    batchLoading.value = false
   }
 }
 

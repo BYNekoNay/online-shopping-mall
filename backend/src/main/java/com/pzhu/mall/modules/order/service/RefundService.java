@@ -115,16 +115,18 @@ public class RefundService {
         if (status != 1 && status != 2 && status != 3 && status != 4) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
-        // H-8 修复：同一订单已存在"待审核(0)/已通过(1)"的退款记录时拒绝再次申请。
-        // 积分扣回按订单维度全额执行，多笔退款会导致重复扣回；
-        // Redis 幂等键按 orderItemId 区分且 72h 过期，此处按 orderId 维度兜底
-        Long existing = refundMapper.selectCount(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
-                        .eq(Refund::getOrderId, dto.getOrderId())
-                        .in(Refund::getStatus, 0, 1)
-        );
+        // 第8批：仅拦截重复/并发退款——
+        // 1) 整单退款：订单存在任一待审核或已通过退款记录即拒绝；
+        // 2) 行级退款：同一订单行存在待审核或已通过记录即拒绝，其他行可在上一笔部分退款审核通过后继续申请。
+        var duplicateQw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
+                .eq(Refund::getOrderId, dto.getOrderId())
+                .in(Refund::getStatus, 0, 1);
+        if (dto.getOrderItemId() != null) {
+            duplicateQw.eq(Refund::getOrderItemId, dto.getOrderItemId());
+        }
+        Long existing = refundMapper.selectCount(duplicateQw);
         if (existing != null && existing > 0) {
-            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "该订单已有退款记录，请勿重复申请");
+            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "该订单或商品行已有退款记录，请勿重复申请");
         }
         if (dto.getAmount() == null || dto.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "退款金额必须大于 0");

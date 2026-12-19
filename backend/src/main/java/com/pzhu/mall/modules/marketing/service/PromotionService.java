@@ -60,7 +60,15 @@ public class PromotionService {
             java.util.Map<String, Object> rule = OBJECT_MAPPER.readValue(p.getRuleJson(), java.util.Map.class);
             discount = switch (p.getType()) {
                 case 1 -> { // 限时折扣：ruleJson={"discountPercent":0.8}
-                    double percent = ((Number) rule.getOrDefault("discountPercent", 1.0)).doubleValue();
+                    double percent;
+                    try {
+                        Object pctObj = rule.getOrDefault("discountPercent", 1.0);
+                        percent = pctObj instanceof Number n ? n.doubleValue()
+                                : Double.parseDouble(String.valueOf(pctObj).trim());
+                    } catch (Exception ex) {
+                        log.warn("[促销] 折扣比例格式异常 promotionId={} value={}", p.getId(), rule.get("discountPercent"));
+                        yield BigDecimal.ZERO;
+                    }
                     // M10 修复：校验折扣比例范围（0.01~0.99），防止异常配置
                     if (percent <= 0.0 || percent >= 1.0) {
                         log.warn("[促销] 折扣比例异常 promotionId={} discountPercent={}", p.getId(), percent);
@@ -305,9 +313,64 @@ public class PromotionService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 不能为空");
         }
         try {
+            java.util.Map<String, Object> rule = OBJECT_MAPPER.readValue(p.getRuleJson(), java.util.Map.class);
+            validateRuleFields(p, rule);
             OBJECT_MAPPER.readTree(p.getRuleJson());
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 必须是合法 JSON");
+        }
+    }
+
+    /** 第8批 P2：按促销类型校验 rule_json 必需字段与类型。 */
+    @SuppressWarnings("unchecked")
+    private void validateRuleFields(Promotion p, java.util.Map<String, Object> rule) {
+        if (rule == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 不能为空");
+        }
+        switch (p.getType()) {
+            case 1 -> {
+                Object v = rule.get("discountPercent");
+                if (v == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "限时折扣规则缺少 discountPercent");
+                }
+                try {
+                    double percent = v instanceof Number n ? n.doubleValue()
+                            : Double.parseDouble(String.valueOf(v).trim());
+                    if (percent <= 0.0 || percent >= 1.0) {
+                        throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣比例 discountPercent 必须在 (0,1) 之间");
+                    }
+                } catch (BusinessException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣比例 discountPercent 必须为数字");
+                }
+            }
+            case 2 -> {
+                if (rule.get("threshold") == null || rule.get("reduce") == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "满减规则缺少 threshold 或 reduce");
+                }
+                if (toDecimal(rule.get("reduce")).compareTo(BigDecimal.ZERO) <= 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "满减金额 reduce 必须大于 0");
+                }
+            }
+            case 3 -> {
+                if (rule.get("threshold") == null || rule.get("giftProductId") == null || rule.get("giftSkuId") == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "满赠规则缺少 threshold/giftProductId/giftSkuId");
+                }
+            }
+            case 4 -> {
+                if (rule.get("packagePrice") == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "组合套餐规则缺少 packagePrice");
+                }
+                if (toDecimal(rule.get("packagePrice")).compareTo(BigDecimal.ZERO) <= 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "套餐价 packagePrice 必须大于 0");
+                }
+            }
+            default -> {
+                // type 已在前面校验
+            }
         }
     }
 

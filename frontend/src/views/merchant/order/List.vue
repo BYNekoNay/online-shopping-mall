@@ -141,7 +141,7 @@ async function confirmShip() {
     // 刷新列表获取最新状态
     orders.value = await request.getMerchantOrders()
   } catch {
-    ElMessage.error('发货失败')
+    // 错误提示由拦截器统一弹出
   } finally {
     shipSubmitting.value = false
   }
@@ -157,7 +157,7 @@ async function loadOrderDetail() {
   try {
     selectedOrderDetail.value = await request.getMerchantOrderDetail(currentDetailOrderId.value)
   } catch {
-    ElMessage.error('加载订单详情失败')
+    // 错误提示由拦截器统一弹出
   }
 }
 

@@ -26,7 +26,7 @@
               </div>
             </div>
             <div class="coupon-right">
-              <el-button type="primary" size="small" @click="receive(coupon.id)">立即领取</el-button>
+              <el-button type="primary" size="small" :loading="receivingId === coupon.id" :disabled="receivingId !== null" @click="receive(coupon.id)">立即领取</el-button>
             </div>
           </div>
         </div>
@@ -73,6 +73,7 @@ import request from '@/api/coupon'
 import { formatCouponRule } from '@/utils/coupon'
 
 const activeStatus = ref('-1')
+const receivingId = ref(null)
 const coupons = ref([])
 const availableCoupons = ref([])
 const statusMap = { 0: '未使用', 1: '已使用', 2: '已过期' }
@@ -102,12 +103,16 @@ async function loadAvailableCoupons() {
 }
 
 async function receive(id) {
+  if (receivingId.value) return
+  receivingId.value = id
   try {
     await request.receiveCoupon(id)
     ElMessage.success('领取成功')
     await Promise.all([loadCoupons(), loadAvailableCoupons()])
   } catch {
     // error handled by interceptor
+  } finally {
+    receivingId.value = null
   }
 }
 

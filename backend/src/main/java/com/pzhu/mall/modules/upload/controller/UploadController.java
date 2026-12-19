@@ -21,11 +21,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Locale;
+import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Resource;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 
 /**
  * 图片上传接口（审计修复 P1-1）。
@@ -64,8 +68,19 @@ public class UploadController {
     @Value("${mall.upload.dir:./uploads}")
     private String uploadDir;
 
-    /** 第6批 P1-9：单用户图片上传频控（默认每 60 秒最多 20 次） */
+    /** 单用户图片上传频控（默认每 60 秒最多 20 次） */
     public static final int MAX_UPLOADS_PER_MINUTE = 20;
+
+    /** 图片最大像素数（防解码炸弹 OOM） */
+    public static final long MAX_IMAGE_PIXELS = 25_000_000L;
+    public static final int MAX_IMAGE_DIMENSION = 10_000;
+
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> RATE_LIMIT_SCRIPT =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "local c = redis.call('INCR', KEYS[1])\n"
+                            + "if c == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end\n"
+                            + "return c",
+                    Long.class);
 
     @Resource
     private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
@@ -136,10 +151,8 @@ public class UploadController {
         }
         String key = com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":rate:" + userId;
         try {
-            Long count = stringRedisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1L) {
-                stringRedisTemplate.expire(key, java.time.Duration.ofSeconds(60));
-            }
+            Long count = stringRedisTemplate.execute(RATE_LIMIT_SCRIPT,
+                    java.util.Collections.singletonList(key), "60");
             if (count != null && count > MAX_UPLOADS_PER_MINUTE) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "图片上传过于频繁，请 1 分钟后再试");
             }
@@ -187,9 +200,29 @@ public class UploadController {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "图片文件头校验失败，文件内容与扩展名不匹配");
         }
         if (decodable) {
-            try (ByteArrayInputStream in = new ByteArrayInputStream(content)) {
-                if (ImageIO.read(in) == null) {
+            try (ByteArrayInputStream in = new ByteArrayInputStream(content);
+                 ImageInputStream iis = ImageIO.createImageInputStream(in)) {
+                if (iis == null) {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "图片解码失败，请上传合法图片");
+                }
+                Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+                if (!readers.hasNext()) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "图片解码失败，请上传合法图片");
+                }
+                ImageReader reader = readers.next();
+                try {
+                    reader.setInput(iis, true, true);
+                    long width = reader.getWidth(0);
+                    long height = reader.getHeight(0);
+                    if (width <= 0 || height <= 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+                            || width * height > MAX_IMAGE_PIXELS) {
+                        throw new BusinessException(ErrorCode.PARAM_ERROR, "图片分辨率过大，宽高不得超过10000且总像素不超过2500万");
+                    }
+                    if (reader.read(0) == null) {
+                        throw new BusinessException(ErrorCode.PARAM_ERROR, "图片解码失败，请上传合法图片");
+                    }
+                } finally {
+                    reader.dispose();
                 }
             } catch (BusinessException e) {
                 throw e;

@@ -19,6 +19,9 @@ function getOrCreateSessionId() {
   return sid
 }
 
+// 第8批 P1：路由切换请求序号，防止慢返回的上一页 enter 结果覆盖当前页状态
+let pageViewSeq = 0
+
 // 路由跳转时上报页面进入
 function reportPageEnter(to, requestFn) {
   // 审计修复（P1-15）：管理端/商家端页面不参与 C 端流量统计（会污染 PV/UV/跳出率口径）
@@ -33,6 +36,7 @@ function reportPageEnter(to, requestFn) {
 
   // F-06 修复：userId 由后端强制取登录态（M-26），前端不再传参
   const enterTime = new Date().toISOString()
+  const seq = ++pageViewSeq
 
   requestFn({
     sessionId: getOrCreateSessionId(),
@@ -40,6 +44,7 @@ function reportPageEnter(to, requestFn) {
     referrerPage: sessionStorage.getItem('last_page_path') || ''
   })
     .then((id) => {
+      if (seq !== pageViewSeq) return
       // E2E 实测修复：匿名用户后端不落库（recordPageEnter 返回 null），
       // 不能再把 String(null)='null' 写进 sessionStorage，
       // 否则离开时会请求 PUT /api/behavior/page-view/null/leave → 后端 Long 转换失败 400（控制台报错）
@@ -90,6 +95,8 @@ function rememberTokenSnapshot() {
 
 // 页面离开时回填
 function reportPageLeave(_requestFn) {
+  // 离开即作废尚未返回的 enter 请求，防止旧页面 id 回写到新页面
+  pageViewSeq++
   // 雪花 ID 修复：current_page_view_id 为后端返回的 19 位 Long，必须保持字符串
   // 直接放入 URL；Number() 会丢精度导致 leave 接口 404。
   const id = sessionStorage.getItem('current_page_view_id')

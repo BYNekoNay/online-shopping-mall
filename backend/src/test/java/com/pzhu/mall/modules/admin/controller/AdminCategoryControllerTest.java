@@ -58,7 +58,7 @@ class AdminCategoryControllerTest {
         AdminCategoryController.CategoryDTO dto = new AdminCategoryController.CategoryDTO();
         dto.setParentId(0L);
         dto.setName("数码");
-        dto.setIcon("icon.png");
+        dto.setIcon("/icon.png");
         dto.setSort(1);
         dto.setStatus(1);
         Category saved = new Category();

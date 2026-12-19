@@ -36,7 +36,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { resolveImg } from '@/utils/image'
@@ -125,13 +125,16 @@ const isConsumer = computed(() => {
   }
 })
 
+const adding = ref(false)
 async function handleAddToCart() {
+  if (adding.value) return
   if (productId.value == null) return
   // 多规格商品：卡片无法选规格，直接跳详情页
   if (Array.isArray(props.item?.skuList) && props.item.skuList.length > 0) {
     router.push(`/product/${productId.value}`)
     return
   }
+  adding.value = true
   try {
     await addToCartApi({ productId: productId.value, skuId: null, quantity: 1 })
     ElMessage.success('已加入购物车')
@@ -142,6 +145,8 @@ async function handleAddToCart() {
     if (msg.includes('规格')) {
       router.push(`/product/${productId.value}`)
     }
+  } finally {
+    adding.value = false
   }
 }
 </script>

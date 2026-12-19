@@ -268,17 +268,26 @@ function handleImgError(event) {
   img.setAttribute('src', fallback)
 }
 
+let orderLoadSeq = 0
 async function loadOrder() {
+  const seq = ++orderLoadSeq
   try {
     const data = await request.getOrderDetail(route.params.id)
-    order.value = data
+    if (seq !== orderLoadSeq) return
+    order.value = data || {}
     loadReviewedState()
   } catch {
-    ElMessage.error('加载订单失败')
+    if (seq === orderLoadSeq) order.value = {}
   }
 }
 
 onMounted(loadOrder)
+watch(
+  () => route.params.id,
+  (id, oldId) => {
+    if (id && id !== oldId) loadOrder()
+  }
+)
 
 function statusText(status) {
   return statusMap[status] || '未知'

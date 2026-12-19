@@ -34,7 +34,8 @@ public interface OrderMapper extends BaseMapper<Order> {
      * 第6批 P1-5：商家对账查询（显式 SQL，不受 MP 全局逻辑删除 is_deleted=0 注入影响）。
      * 买家软删订单只影响买家侧展示，商家对账必须仍能看到订单流水。
      */
-    List<Order> selectByShopIdIncludeDeleted(@Param("shopId") Long shopId, @Param("status") Integer status);
+    List<Order> selectByShopIdIncludeDeleted(@Param("shopId") Long shopId, @Param("status") Integer status,
+                                               @Param("offset") int offset, @Param("limit") int limit);
 
     /** 第6批 P1-5：按 ID 查询订单（含买家已软删），供商家订单详情对账使用。 */
     Order selectByIdIncludeDeleted(@Param("id") Long id);
@@ -67,4 +68,15 @@ public interface OrderMapper extends BaseMapper<Order> {
             "GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d') " +
             "ORDER BY statDate")
     List<Map<String, Object>> selectDailySalesTrend(@Param("since") LocalDateTime since);
+
+    /** 第8批 P1：商家销售趋势下推 SQL 分组聚合（按日/周/月桶）。 */
+    List<Map<String, Object>> selectSalesBucketsByShop(@Param("shopId") Long shopId,
+                                                       @Param("start") LocalDateTime start,
+                                                       @Param("end") LocalDateTime end,
+                                                       @Param("granularity") String granularity);
+
+    /** 第8批 P1：管理员用户详情总消费金额下推到 SQL SUM，避免拉取用户全部订单进内存。 */
+    @Select("SELECT COALESCE(SUM(pay_amount), 0) FROM orders " +
+            "WHERE user_id = #{userId} AND is_deleted = 0 AND status IN (1, 2, 3, 4, 6)")
+    BigDecimal sumPayAmountByUserId(@Param("userId") Long userId);
 }

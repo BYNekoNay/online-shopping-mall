@@ -40,6 +40,9 @@ public class AdminCategoryController {
     @PostMapping
     public Result<Long> create(@Validated @RequestBody CategoryDTO dto) {
         // H-04 修复：使用 DTO 接收，禁止注入 id/isDeleted/createTime 等服务端字段（Mass Assignment）
+        if (dto.getIcon() != null) {
+            com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getIcon(), "分类图标");
+        }
         Category category = new Category();
         category.setParentId(dto.getParentId());
         category.setName(dto.getName());
@@ -60,12 +63,17 @@ public class AdminCategoryController {
         }
         // H-04 修复：仅覆盖允许编辑的字段，不触碰 id/isDeleted/createTime
         if (dto.getParentId() != null) {
+            // 第8批 P2：禁止分类把自己设为父分类（自环）
+            if (dto.getParentId().equals(id)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "父分类不能是当前分类自身");
+            }
             category.setParentId(dto.getParentId());
         }
         if (dto.getName() != null) {
             category.setName(dto.getName());
         }
         if (dto.getIcon() != null) {
+            com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getIcon(), "分类图标");
             category.setIcon(dto.getIcon());
         }
         if (dto.getSort() != null) {
@@ -80,6 +88,7 @@ public class AdminCategoryController {
 
     /** 分类编辑 DTO（仅包含允许客户端控制的字段）。 */
     public static class CategoryDTO {
+        @javax.validation.constraints.Min(value = 0, message = "父分类ID不能为负数")
         private Long parentId;
         @NotBlank(message = "分类名称不能为空")
         @Size(max = 50, message = "分类名称最长50字符")
@@ -87,6 +96,8 @@ public class AdminCategoryController {
         @Size(max = 255, message = "图标地址最长255字符")
         private String icon;
         private Integer sort;
+        @javax.validation.constraints.Min(value = 0, message = "状态仅支持 0/1")
+        @javax.validation.constraints.Max(value = 1, message = "状态仅支持 0/1")
         private Integer status;
 
         public Long getParentId() { return parentId; }

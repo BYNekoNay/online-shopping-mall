@@ -43,7 +43,7 @@ onMounted(async () => {
       email: data.email || ''
     }
   } catch {
-    ElMessage.error('加载个人信息失败')
+    // 错误提示由拦截器统一弹出
   }
 })
 

@@ -44,7 +44,8 @@
                 <el-button
                   type="warning"
                   style="width: 100%; margin-top: 10px"
-                  :disabled="g.stock <= 0"
+                  :disabled="g.stock <= 0 || exchangingId === g.id"
+                  :loading="exchangingId === g.id"
                   @click="exchange(g)"
                   >兑换</el-button
                 >
@@ -80,6 +81,7 @@ const activeTab = ref('goods')
 const goodsList = ref([])
 const logs = ref([])
 const myPoints = ref(0)
+const exchangingId = ref(null)
 
 /** 积分商品图兜底。 */
 function resolvedGoodsImage(g) {
@@ -122,18 +124,21 @@ async function loadMyPoints() {
 }
 
 async function exchange(goods) {
+  if (exchangingId.value) return
   try {
     await ElMessageBox.confirm(`确认用 ${goods.pointsCost} 积分兑换「${goods.name}」？`, '积分兑换', {
       type: 'warning'
     })
+    exchangingId.value = goods.id
     await exchangeGoods({ goodsId: goods.id, quantity: 1 })
     ElMessage.success('兑换成功')
     loadGoods()
     loadLogs()
-    // 审计修复（P2）：兑换成功后同步刷新积分余额（原实现余额停留在兑换前的旧值）
     loadMyPoints()
-  } catch (err) {
-    if (err !== 'cancel') ElMessage.error('兑换失败：积分不足或库存不足')
+  } catch {
+    // 取消/业务错误由拦截器提示
+  } finally {
+    exchangingId.value = null
   }
 }
 

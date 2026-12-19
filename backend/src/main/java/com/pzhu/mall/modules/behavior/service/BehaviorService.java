@@ -315,10 +315,17 @@ public class BehaviorService {
     /**
      * 记录页面进入。
      */
+    private static final int PAGE_VIEW_MAX_PER_WINDOW = 120;
+
     public Long recordPageEnter(PageViewDTO dto) {
         // 安全修复：匿名不落库（此前匿名请求可无限写入 page_view_log 刷库），直接返回 null
         Long currentUserId = LoginUserContext.getCurrentUserId();
         if (currentUserId == null) {
+            return null;
+        }
+        // 第8批 P1：页面进入埋点接入频率限制，防止脚本刷爆 page_view_log
+        if (isPageViewRateExceeded(currentUserId)) {
+            log.warn("[行为] 用户={} 页面进入埋点过于频繁，本次丢弃", currentUserId);
             return null;
         }
         PageViewLog log = new PageViewLog();
@@ -335,17 +342,33 @@ public class BehaviorService {
     /**
      * 回填页面离开信息。
      */
+    private boolean isPageViewRateExceeded(Long userId) {
+        try {
+            String key = RedisKeyPrefix.BEHAVIOR + ":rate:page:" + userId;
+            Long count = stringRedisTemplate.execute(RATE_LIMIT_SCRIPT,
+                    java.util.Collections.singletonList(key),
+                    String.valueOf(BEHAVIOR_WINDOW.getSeconds()));
+            return count != null && count > PAGE_VIEW_MAX_PER_WINDOW;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 回填页面离开信息。
+     */
     public void recordPageLeave(Long id, Integer stayDuration) {
+        Long currentUserId = LoginUserContext.getCurrentUserId();
+        // 第8批 P1：leave 必须登录且只能更新本人记录，禁止匿名改写 user_id IS NULL 的历史数据
+        if (currentUserId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
         PageViewLog log = pageViewLogMapper.selectById(id);
         if (log == null) {
             return;
         }
         // M-27 修复：校验日志归属，防止越权回填他人页面停留数据
-        Long currentUserId = LoginUserContext.getCurrentUserId();
-        boolean owned = currentUserId != null
-                ? currentUserId.equals(log.getUserId())
-                : log.getUserId() == null;
-        if (!owned) {
+        if (!currentUserId.equals(log.getUserId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         // M-27 修复：停留时长封顶（负数归零，上限 24h=86400 秒），防止脏数据/整型溢出

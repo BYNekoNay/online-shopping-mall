@@ -21,7 +21,7 @@
     </el-card>
 
     <!-- 创建/编辑弹窗 -->
-    <AppDialog v-model="dialogVisible" :title="editing ? '编辑优惠券' : '新建优惠券'" width="500px" @confirm="submit">
+    <AppDialog v-model="dialogVisible" :title="editing ? '编辑优惠券' : '新建优惠券'" width="500px" :loading="submitting" @confirm="submit">
       <el-form :model="form" label-width="100px">
         <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
         <el-form-item label="类型">
@@ -75,6 +75,7 @@ const categories = ref([])
 const shops = ref([])
 const dialogVisible = ref(false)
 const editing = ref(false)
+const submitting = ref(false)
 
 function emptyForm() {
   return {
@@ -164,6 +165,7 @@ function editRow(row) {
 }
 
 async function submit() {
+  if (submitting.value) return
   if (!form.value.name || !form.value.name.trim()) {
     ElMessage.warning('请填写优惠券名称')
     return
@@ -196,6 +198,7 @@ async function submit() {
   if (form.value.type !== 4) {
     payload.shopId = null
   }
+  submitting.value = true
   try {
     if (editing.value && form.value.id) {
       await request.updateCoupon(form.value.id, payload)
@@ -208,6 +211,8 @@ async function submit() {
     load()
   } catch {
     // 错误提示由拦截器统一弹出
+  } finally {
+    submitting.value = false
   }
 }
 

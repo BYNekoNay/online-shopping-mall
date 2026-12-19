@@ -95,9 +95,7 @@ onMounted(async () => {
   if (shopStatus.value === -1) {
     await merchantStore.fetchApplyStatus()
   }
-  if (shopStatus.value !== 1 && shopStatus.value !== -1) {
-    router.replace(redirectMap[shopStatus.value] || '/merchant/apply')
-  }
+  // 第8批 P2：状态跳转统一由下方 watch(shopStatus) 处理，避免首次挂载时重复 router.replace
 })
 
 watch(shopStatus, (newStatus) => {

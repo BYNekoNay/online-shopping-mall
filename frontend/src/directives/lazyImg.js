@@ -82,10 +82,17 @@ export default {
   updated(el) {
     // 第7批 P2-19：data-src 变化时重走懒加载；若新图为空/占位地址，立即清旧 src 并切到
     // data-seed 对应的本地兜底图，避免组件复用（换一批/筛选）残留上一张旧图
-    const newDataSrc = el.getAttribute('data-src')
+    const rawDataSrc = el.getAttribute('data-src')
+    // 第8批回归修复：真实图片加载完成后 applyUrl 会移除 data-src，后续组件重渲染读取到 null，
+    // 不得再误走兜底分支把已加载的真图覆盖成占位 SVG
+    if (rawDataSrc === null) return
+    const newDataSrc = rawDataSrc
     const normalizedNew = newDataSrc || ''
     const normalizedLast = el._lazyImgLastSrc || ''
     if (!normalizedNew || isPlaceholderUrl(normalizedNew)) {
+      // 已展示同一兜底图时直接返回，避免每次重渲染重复清空 src 造成闪烁
+      const fallback = buildFallbackUrl(getSeed(el), 400, 400)
+      if (normalizedNew === normalizedLast && el.getAttribute('src') === fallback) return
       el._lazyImgLastSrc = normalizedNew
       if (el._lazyImgObserver) {
         el._lazyImgObserver.disconnect()

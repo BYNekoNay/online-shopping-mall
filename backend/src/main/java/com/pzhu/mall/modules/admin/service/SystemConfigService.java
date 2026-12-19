@@ -40,7 +40,12 @@ public class SystemConfigService {
         java.util.Map<String, String> map = new java.util.HashMap<>();
         for (SystemConfig c : list) {
             if (c.getConfigKey() != null) {
-                map.put(c.getConfigKey(), c.getConfigValue());
+                // 第8批 P2：secret/token/password 类敏感配置在列表接口脱敏返回
+                String k = c.getConfigKey();
+                String lower = k.toLowerCase(java.util.Locale.ROOT);
+                boolean sensitive = lower.contains("secret") || lower.contains("token") || lower.contains("password");
+                map.put(k, sensitive && c.getConfigValue() != null && !c.getConfigValue().isEmpty()
+                        ? "******" : c.getConfigValue());
             }
         }
         return map;

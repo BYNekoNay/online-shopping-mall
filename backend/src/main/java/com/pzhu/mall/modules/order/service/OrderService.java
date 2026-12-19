@@ -418,8 +418,16 @@ public class OrderService {
      * 商家端：获取本店铺的订单列表。
      */
     public List<OrderVO> listByMerchant(Long shopId, Integer status) {
+        return listByMerchant(shopId, status, 1, 50);
+    }
+
+    /** 第8批 P1：商家订单列表分页（默认 50，最大 100），避免全量订单与明细一次性载入内存。 */
+    public List<OrderVO> listByMerchant(Long shopId, Integer status, Integer pageNum, Integer pageSize) {
+        int safePageNum = (pageNum == null || pageNum < 1) ? 1 : pageNum;
+        int safePageSize = (pageSize == null || pageSize <= 0) ? 50 : Math.min(pageSize, 100);
+        int offset = (safePageNum - 1) * safePageSize;
         // 第6批 P1-5：商家端对账订单不因买家软删而丢失，使用显式 SQL（不受全局逻辑删除注入影响）
-        List<Order> orders = orderMapper.selectByShopIdIncludeDeleted(shopId, status);
+        List<Order> orders = orderMapper.selectByShopIdIncludeDeleted(shopId, status, offset, safePageSize);
         return toVOList(orders);
     }
 

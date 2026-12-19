@@ -30,8 +30,16 @@ public class AdminConfigController {
     @Operation(summary = "获取指定配置")
     @GetMapping("/{key}")
     public Result<String> get(@PathVariable String key) {
+        validateKey(key);
         String value = systemConfigService.get(key);
         return Result.success(value);
+    }
+
+    private static void validateKey(String key) {
+        if (key == null || !key.matches("^[a-z][a-z0-9_.]{1,63}$")) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "配置 key 格式不合法");
+        }
     }
 
     @Operation(summary = "获取全部配置")
@@ -45,10 +53,7 @@ public class AdminConfigController {
     public Result<Void> update(@PathVariable String key, @org.springframework.validation.annotation.Validated @RequestBody ConfigDTO dto) {
         // 安全修复：配置 key 仅允许小写字母/数字/下划线/点（且以字母开头、总长 2~64），
         // 防止注入特殊字符用于日志伪造或路径/缓存键污染
-        if (key == null || !key.matches("^[a-z][a-z0-9_.]{1,63}$")) {
-            throw new com.pzhu.mall.common.exception.BusinessException(
-                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "配置 key 格式不合法");
-        }
+        validateKey(key);
         if (dto.getValue() != null && dto.getValue().length() > 500) {
             throw new com.pzhu.mall.common.exception.BusinessException(
                     com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "配置值最长500字符");

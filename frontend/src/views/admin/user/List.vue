@@ -189,7 +189,7 @@ async function showDetail(id) {
     detail.value = await request.getUserDetail(id)
     detailVisible.value = true
   } catch {
-    ElMessage.error('加载用户详情失败')
+    // 错误提示由拦截器统一弹出
   }
 }
 

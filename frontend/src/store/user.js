@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useCartStore } from './cart'
 import { useMerchantStore } from './merchant'
+import { useAppStore } from './app'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
@@ -12,9 +13,38 @@ export const useUserStore = defineStore('user', () => {
   const role = ref(Number(localStorage.getItem('role') || 0))
   const nickname = ref(localStorage.getItem('nickname') || '')
 
+  /** 第8批 P0：清理跨账号会话态（购物车/商家审核态/待支付订单/选中分类） */
+  function resetSessionState() {
+    try {
+      const cartStore = useCartStore()
+      if (typeof cartStore.clear === 'function') cartStore.clear()
+      else if (Array.isArray(cartStore.items)) cartStore.items = []
+    } catch {
+      // Pinia 未初始化（极早期调用）时忽略
+    }
+    try {
+      useMerchantStore().reset()
+    } catch {
+      // 同上
+    }
+    try {
+      useAppStore().setActiveCategory(0)
+    } catch {
+      // 同上
+    }
+    try {
+      sessionStorage.removeItem('pendingOrders')
+    } catch {
+      // 非浏览器环境忽略
+    }
+  }
+
   function setUser(data) {
+    const nextUserId = data.userId != null ? String(data.userId) : ''
+    const prevUserId = String(userId.value || '')
+    const accountChanged = !!prevUserId && !!nextUserId && prevUserId !== nextUserId
     token.value = data.token || ''
-    userId.value = data.userId != null ? String(data.userId) : ''
+    userId.value = nextUserId
     role.value = data.role || 0
     nickname.value = data.nickname || ''
     localStorage.setItem('token', token.value)
@@ -25,6 +55,10 @@ export const useUserStore = defineStore('user', () => {
       'user',
       JSON.stringify({ token: token.value, userId: userId.value, role: role.value, nickname: nickname.value })
     )
+    // 未点退出直接 /login 切换账号时，必须清理上一账号的购物车、商家状态与待支付缓存
+    if (accountChanged) {
+      resetSessionState()
+    }
   }
 
   function logout() {
@@ -37,18 +71,7 @@ export const useUserStore = defineStore('user', () => {
     localStorage.removeItem('role')
     localStorage.removeItem('nickname')
     localStorage.removeItem('user')
-    // 审计修复（P1-11）：统一重置购物车与商家状态，
-    // 避免上一账号的购物车条目/店铺审核状态残留到下一个登录用户。
-    try {
-      useCartStore().clear()
-    } catch {
-      // Pinia 未初始化（极早期调用）时忽略
-    }
-    try {
-      useMerchantStore().reset()
-    } catch {
-      // 同上
-    }
+    resetSessionState()
   }
 
   return { token, userId, role, nickname, setUser, logout }

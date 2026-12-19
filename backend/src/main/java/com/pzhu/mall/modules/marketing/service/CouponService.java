@@ -410,6 +410,18 @@ public class CouponService {
      */
     public void update(Coupon coupon) {
         validateCoupon(coupon);
+        if (coupon.getId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券ID不能为空");
+        }
+        Coupon existing = couponMapper.selectById(coupon.getId());
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "优惠券不存在");
+        }
+        if (coupon.getStock() != null && existing.getReceivedCount() != null
+                && coupon.getStock() < existing.getReceivedCount()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "优惠券库存不能小于已领取数量 " + existing.getReceivedCount());
+        }
         couponMapper.updateById(coupon);
         log.info("[优惠券] 管理员更新优惠券 id={}", coupon.getId());
     }

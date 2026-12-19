@@ -172,20 +172,21 @@ public class PlatformStatisticsService {
     public Map<String, Object> getStatisticsDetail(LocalDate startDate, LocalDate endDate) {
         log.info("[平台统计] 细项统计 range={}~{}", startDate, endDate);
         LocalDateTime start = startDate.atStartOfDay();
-        LocalDateTime end = endDate.atTime(23, 59, 59);
+        // 第8批 P2：统一半开区间 [start, endDate+1 00:00)
+        LocalDateTime end = endDate.plusDays(1).atStartOfDay();
 
         // PV / UV — 使用 selectCount 统计
         long pv = pageViewLogMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PageViewLog>()
                         .ge(PageViewLog::getEnterTime, start)
-                        .le(PageViewLog::getEnterTime, end)
+                        .lt(PageViewLog::getEnterTime, end)
         );
         // H-21 修复：UV 改为 SQL COUNT(DISTINCT) 聚合，不再全量加载日志进内存
         long uv = firstLong(pageViewLogMapper.selectObjs(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PageViewLog>()
                         .select("COUNT(DISTINCT user_id)")
                         .ge("enter_time", start)
-                        .le("enter_time", end)
+                        .lt("enter_time", end)
         ));
 
         // 跳出率：session 内仅有 1 条记录的会话数 / 总会话数
@@ -195,7 +196,7 @@ public class PlatformStatisticsService {
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PageViewLog>()
                         .select("session_id AS sessionId", "COUNT(*) AS cnt")
                         .ge("enter_time", start)
-                        .le("enter_time", end)
+                        .lt("enter_time", end)
                         .isNotNull("session_id")
                         .groupBy("session_id")
         );
@@ -210,7 +211,7 @@ public class PlatformStatisticsService {
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PageViewLog>()
                         .select("AVG(stay_duration)")
                         .ge("enter_time", start)
-                        .le("enter_time", end)
+                        .lt("enter_time", end)
         );
         double avgStay = (avgObjs == null || avgObjs.isEmpty() || avgObjs.get(0) == null)
                 ? 0.0 : ((Number) avgObjs.get(0)).doubleValue();
@@ -224,14 +225,14 @@ public class PlatformStatisticsService {
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserBehavior>()
                         .eq(UserBehavior::getBehaviorType, 1)
                         .ge(UserBehavior::getCreateTime, start)
-                        .le(UserBehavior::getCreateTime, end)
+                        .lt(UserBehavior::getCreateTime, end)
         );
 
         long orderCount = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
                         .eq(Order::getIsDeleted, 0)
                         .ge(Order::getCreateTime, start)
-                        .le(Order::getCreateTime, end)
+                        .lt(Order::getCreateTime, end)
         );
         long payCount = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
@@ -240,7 +241,7 @@ public class PlatformStatisticsService {
                         // 原实现仅判 pay_time 非空，已退款(7)/已取消(5)订单也会计入漏斗"已支付"层
                         .in(Order::getStatus, 1, 2, 3, 4, 6)
                         .ge(Order::getCreateTime, start)
-                        .le(Order::getCreateTime, end)
+                        .lt(Order::getCreateTime, end)
                         .isNotNull(Order::getPayTime)
         );
 
@@ -248,7 +249,7 @@ public class PlatformStatisticsService {
         long cartCount = cartMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Cart>()
                         .ge(Cart::getCreateTime, start)
-                        .le(Cart::getCreateTime, end)
+                        .lt(Cart::getCreateTime, end)
         );
 
         Map<String, Object> result = new HashMap<>();

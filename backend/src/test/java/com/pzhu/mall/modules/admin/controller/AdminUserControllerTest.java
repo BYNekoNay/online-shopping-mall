@@ -217,10 +217,7 @@ class AdminUserControllerTest {
         when(userMapper.selectById(5L)).thenReturn(user(5L, "user5", 1, 1));
         when(orderMapper.selectCount(any())).thenReturn(3L);
 
-        com.pzhu.mall.modules.order.entity.Order paid = new com.pzhu.mall.modules.order.entity.Order();
-        paid.setPayAmount(new java.math.BigDecimal("100.50"));
-        when(orderMapper.selectList(any())).thenReturn(
-                java.util.List.of(paid, paid));
+        when(orderMapper.sumPayAmountByUserId(5L)).thenReturn(new java.math.BigDecimal("201.00"));
 
         var behavior = new com.pzhu.mall.modules.behavior.entity.UserBehavior();
         behavior.setUserId(5L);

@@ -275,7 +275,10 @@ private PointsRecordMapper pointsRecordMapper;
         PointsRecord existing = (existings == null || existings.isEmpty()) ? null : existings.get(0);
         int already = existing != null && existing.getChangeAmount() != null
                 ? Math.abs(existing.getChangeAmount()) : 0;
-        int delta = target - already;
+        // 第8批：若获取记录已被到期任务清理（expired=1），剩余积分已通过过期扣减完成，
+        // 后续退款只更新扣回流水余额，不再重复扣减用户积分
+        boolean clearedByExpiry = Integer.valueOf(1).equals(record.getExpired());
+        int delta = clearedByExpiry ? 0 : target - already;
         if (delta > 0) {
             int updated = userMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
@@ -510,6 +513,11 @@ private PointsRecordMapper pointsRecordMapper;
                 continue;
             }
             int amount = r.getChangeAmount() != null ? Math.max(r.getChangeAmount(), 0) : 0;
+            // 第8批：部分退款已通过 type=3 扣回的积分不能再被到期任务重复过期扣减
+            if (amount > 0 && r.getRelatedOrderId() != null) {
+                int clawed = pointsRecordMapper.sumClawbackByOrderId(r.getRelatedOrderId());
+                amount = Math.max(0, amount - Math.max(0, clawed));
+            }
             if (amount > 0 && r.getUserId() != null) {
                 expiredByUser.merge(r.getUserId(), amount, Integer::sum);
             }

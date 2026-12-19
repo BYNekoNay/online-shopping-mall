@@ -117,7 +117,9 @@ const total = ref(0)
 // D-3 搜索历史
 const searchHistory = ref([])
 
+let searchSeq = 0
 async function doSearch() {
+  const seq = ++searchSeq
   searching.value = true
   try {
     const data = await request.searchProducts({
@@ -128,15 +130,17 @@ async function doSearch() {
       pageNum: pageNum.value,
       pageSize: pageSize.value
     })
+    if (seq !== searchSeq) return
     results.value = data.records || data || []
     // B：取后端真实总数，缺失时回落当前页条数
     total.value = data.total ?? data.records?.length ?? 0
     loadHistory()
   } catch {
+    if (seq !== searchSeq) return
     results.value = []
     total.value = 0
   } finally {
-    searching.value = false
+    if (seq === searchSeq) searching.value = false
   }
 }
 
