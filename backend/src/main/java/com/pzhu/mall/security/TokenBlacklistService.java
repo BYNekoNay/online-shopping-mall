@@ -55,15 +55,17 @@ public class TokenBlacklistService {
         }
     }
 
-    /** 记录用户改密时间（毫秒时间戳），并拒绝所有签发时间早于该时间的旧令牌。 */
+    /** 记录用户改密时间（按秒截断，对齐 JWT iat 的 RFC 7519 整秒精度），拒绝早于该时间的旧令牌。 */
     public void markPasswordChanged(Long userId) {
         if (userId == null || stringRedisTemplate == null) {
             return;
         }
         try {
+            // JWT iat 序列化为整秒，若存原始毫秒会导致改密同秒内重新登录的新令牌被误判为旧令牌
+            long nowSecMs = (System.currentTimeMillis() / 1000L) * 1000L;
             stringRedisTemplate.opsForValue().set(
                     PWD_CHANGED_PREFIX + userId,
-                    String.valueOf(System.currentTimeMillis()),
+                    String.valueOf(nowSecMs),
                     Math.max(1L, pwdChangedTtlSeconds), TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("[鉴权] 记录改密时间失败 userId={}（当前令牌仍会被单张吊销）", userId, e);
@@ -80,9 +82,10 @@ public class TokenBlacklistService {
             if (changedAt == null || changedAt.isBlank()) {
                 return false;
             }
-            long changedAtMs = Long.parseLong(changedAt.trim());
-            long issuedAtMs = issuedAt != null ? issuedAt.getTime() : 0L;
-            return issuedAtMs < changedAtMs;
+            // 统一按秒比较（issuedAt 毫秒位恒为 .000，历史存量毫秒值也兼容）
+            long changedAtSec = Long.parseLong(changedAt.trim()) / 1000L;
+            long issuedAtSec = issuedAt != null ? issuedAt.getTime() / 1000L : 0L;
+            return issuedAtSec < changedAtSec;
         } catch (Exception e) {
             log.warn("[鉴权] 查询改密时间失败 userId={}（降级放行）", userId, e);
             return false;

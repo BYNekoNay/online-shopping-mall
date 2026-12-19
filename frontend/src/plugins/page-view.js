@@ -25,6 +25,8 @@ let pageViewSeq = 0
 // 全局 beforeunload/pagehide 监听只绑定一次；保存最新 requestFn 供卸载回填
 let globalPageLeaveListenersBound = false
 let latestLeaveRequestFn = null
+// 防止同一 router 实例重复安装插件导致 afterEach 钩子重复注册
+const installedRouters = new WeakSet()
 
 // 路由跳转时上报页面进入
 function reportPageEnter(to, requestFn) {
@@ -167,6 +169,13 @@ function clearCurrentPageState() {
  * @param {import('axios').AxiosInstance|Function} requestFn
  */
 export default function pageViewPlugin(router, requestFn) {
+  if (router && typeof router === 'object') {
+    if (installedRouters.has(router)) {
+      latestLeaveRequestFn = requestFn
+      return
+    }
+    installedRouters.add(router)
+  }
   // 路由切换完成时：先回填上一页离开，再上报当前页进入，最后记录当前页作为下次进入的来源页
   router.afterEach((to) => {
     // M-29 修复：SPA 站内路由跳转时先回填上一页的离开信息（停留时长）。

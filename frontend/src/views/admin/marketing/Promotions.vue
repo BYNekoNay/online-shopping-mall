@@ -241,7 +241,7 @@ async function submit() {
   }
   if (form.value.type === 2) {
     if (!(Number(form.value.reduce) > 0)) {
-      ElMessage.warning('满减门槛与减免金额必须大于 0')
+      ElMessage.warning('减免金额必须大于 0')
       return
     }
   }
