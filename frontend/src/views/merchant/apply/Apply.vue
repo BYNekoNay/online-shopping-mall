@@ -17,16 +17,16 @@
 
       <el-form :model="form" label-width="120px" style="max-width: 600px; margin-top: 20px">
         <el-form-item label="店铺名称" required>
-          <el-input v-model="form.name" />
+          <el-input v-model="form.name" maxlength="100" show-word-limit />
         </el-form-item>
         <el-form-item label="联系人姓名" required>
-          <el-input v-model="form.contactName" />
+          <el-input v-model="form.contactName" maxlength="50" show-word-limit />
         </el-form-item>
         <el-form-item label="联系电话" required>
-          <el-input v-model="form.contactPhone" />
+          <el-input v-model="form.contactPhone" maxlength="11" placeholder="请输入11位手机号" />
         </el-form-item>
         <el-form-item label="营业执照编号" required>
-          <el-input v-model="form.licenseNo" />
+          <el-input v-model="form.licenseNo" maxlength="50" show-word-limit />
         </el-form-item>
         <el-form-item label="营业执照图片" required>
           <!-- 审计修复（P1-2）：补 Authorization 头（上传接口需登录，原实现必 401/403） -->
@@ -44,13 +44,15 @@
           <!-- 审计修复（P1-2）：上传失败时可手工填写图片 URL 兜底 -->
           <el-input
             v-model="form.licenseImage"
+            maxlength="255"
+            show-word-limit
             placeholder="或直接填写图片 URL"
             style="margin-top: 8px"
             clearable
           />
         </el-form-item>
         <el-form-item label="申请说明">
-          <el-input v-model="form.applyReason" type="textarea" rows="3" />
+          <el-input v-model="form.applyReason" type="textarea" rows="3" maxlength="500" show-word-limit />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="submitting" @click="submitApply">提交申请</el-button>
@@ -133,17 +135,30 @@ async function loadStatus() {
 }
 
 async function submitApply() {
-  if (!form.value.name || !form.value.contactName || !form.value.contactPhone || !form.value.licenseNo) {
+  if (submitting.value) return
+  const payload = {
+    name: String(form.value.name || '').trim(),
+    contactName: String(form.value.contactName || '').trim(),
+    contactPhone: String(form.value.contactPhone || '').trim(),
+    licenseNo: String(form.value.licenseNo || '').trim(),
+    licenseImage: String(form.value.licenseImage || '').trim(),
+    applyReason: String(form.value.applyReason || '').trim()
+  }
+  if (!payload.name || !payload.contactName || !payload.contactPhone || !payload.licenseNo) {
     ElMessage.warning('请填写必填项')
     return
   }
-  if (!form.value.licenseImage) {
+  if (!/^1[3-9]\d{9}$/.test(payload.contactPhone)) {
+    ElMessage.warning('请输入正确的11位手机号')
+    return
+  }
+  if (!payload.licenseImage) {
     ElMessage.warning('请上传营业执照图片或填写图片地址')
     return
   }
   submitting.value = true
   try {
-    await request.applyShop(form.value)
+    await request.applyShop(payload)
     ElMessage.success('申请已提交')
     status.value = 0
     rejectReason.value = ''

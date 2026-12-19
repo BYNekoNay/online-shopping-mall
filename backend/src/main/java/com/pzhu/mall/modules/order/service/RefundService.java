@@ -135,8 +135,16 @@ public class RefundService {
         if (dto.getAmount() == null || dto.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "退款金额必须大于 0");
         }
-        if (dto.getAmount().compareTo(order.getPayAmount()) > 0) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "退款金额不能超过订单实付金额");
+        // 第10批 P0：累计已通过退款不得超过订单实付，剩余可退金额对所有退款方式统一生效
+        BigDecimal payAmount = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
+        BigDecimal approvedTotal = sumApprovedRefundAmount(dto.getOrderId());
+        BigDecimal remainingRefundable = payAmount.subtract(approvedTotal);
+        if (remainingRefundable.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "订单已无可退金额");
+        }
+        if (dto.getAmount().compareTo(remainingRefundable) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "退款金额不能超过剩余可退金额 " + remainingRefundable.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + " 元");
         }
         // 退款类型只允许 1=仅退款 / 2=退货退款，缺省按 1 处理
         Integer refundType = dto.getType() == null ? 1 : dto.getType();
@@ -171,8 +179,7 @@ public class RefundService {
             BigDecimal lineAmount = (item.getPrice() != null && item.getQuantity() != null)
                     ? item.getPrice().multiply(new BigDecimal(item.getQuantity()))
                     : BigDecimal.ZERO;
-            BigDecimal payAmount = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
-            BigDecimal maxAllowed = lineAmount.min(payAmount);
+            BigDecimal maxAllowed = lineAmount.min(remainingRefundable);
             if (dto.getAmount().compareTo(maxAllowed) > 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
                         "行级退款金额不能超过该商品可退上限 " + maxAllowed.toPlainString() + " 元");
@@ -277,6 +284,8 @@ public class RefundService {
         }
 
         if (approved) {
+            // 第10批 P1：记录审核前是否已完成退款，防止赠品库存重复回滚
+            boolean wasFullyRefundedStatus = order.getStatus() != null && order.getStatus() == 7;
             boolean wholeOrderRefund = refund.getOrderItemId() == null;
             BigDecimal ratio = BigDecimal.ONE;
             boolean fullyRefunded = wholeOrderRefund;
@@ -311,16 +320,23 @@ public class RefundService {
                             refundId, order.getId(), order.getStatus());
                 }
                 // 行级追加退款不再受"同一订单只允许一笔审核中退款"之外的限制，释放幂等键允许继续申请
+                // 第10批 P1：事务提交后再删 Redis 幂等键，避免事务回滚/并发请求读到未提交状态
                 String applyKey = RedisKeyPrefix.ORDER + ":refund:apply:" + refund.getOrderId() + ":"
                         + refund.getOrderItemId();
-                try {
-                    stringRedisTemplate.delete(applyKey);
-                } catch (Exception e) {
-                    log.warn("[退款] 部分退款后释放幂等键失败 key={}（TTL 到期后自动释放）", applyKey, e);
-                }
+                com.pzhu.mall.common.util.AfterCommitExecutor.run(() -> {
+                    try {
+                        stringRedisTemplate.delete(applyKey);
+                    } catch (Exception e) {
+                        log.warn("[退款] 部分退款后释放幂等键失败 key={}（TTL 到期后自动释放）", applyKey, e);
+                    }
+                }, "部分退款后释放幂等键 key=" + applyKey);
             }
             // O-01 修复：退款审核通过后恢复库存（整单退全部；行级退款只恢复被退款行）
             restoreStock(order.getId(), refund.getOrderItemId());
+            // 第10批 P1：逐件全退赠品时不重复退款，所有非赠品行均已退完则自动回滚赠品库存（仅一次）
+            if (fullyRefunded && !wholeOrderRefund && !wasFullyRefundedStatus) {
+                restoreGiftStock(order.getId());
+            }
             // 积分结算：
             // - 整单退款 / 最终全部退完：走原有全额扣回与返还（带订单级幂等）
             // - 行级部分退款：按本次累计退款占比分摊，记录按订单聚合、目标值幂等（重复调用 delta=0）
@@ -356,12 +372,35 @@ public class RefundService {
             // （此前拒绝后幂等键仍保留 72h，用户被无故锁死无法再次提交）
             String idempotentKey = RedisKeyPrefix.ORDER + ":refund:apply:" + refund.getOrderId() + ":"
                     + (refund.getOrderItemId() != null ? refund.getOrderItemId() : "all");
-            try {
-                stringRedisTemplate.delete(idempotentKey);
-            } catch (Exception e) {
-                log.warn("[退款] 释放幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
+            // 第10批 P1：事务提交后再删除幂等键
+            com.pzhu.mall.common.util.AfterCommitExecutor.run(() -> {
+                try {
+                    stringRedisTemplate.delete(idempotentKey);
+                } catch (Exception e) {
+                    log.warn("[退款] 释放幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
+                }
+            }, "退款拒绝后释放幂等键 key=" + idempotentKey);
+        }
+    }
+
+    /**
+     * 第10批 P0：统计订单已审核通过（status=1）的退款总额。
+     */
+    private BigDecimal sumApprovedRefundAmount(Long orderId) {
+        List<Refund> approvedRefunds = refundMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
+                        .eq(Refund::getOrderId, orderId)
+                        .eq(Refund::getStatus, 1)
+        );
+        BigDecimal sum = BigDecimal.ZERO;
+        if (approvedRefunds != null) {
+            for (Refund r : approvedRefunds) {
+                if (r.getAmount() != null && r.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    sum = sum.add(r.getAmount());
+                }
             }
         }
+        return sum;
     }
 
     /**
@@ -486,12 +525,41 @@ public class RefundService {
                         .eq(OrderItem::getOrderId, orderId)
         );
         if (items == null) return;
-        List<Object[]> skuRestores = new ArrayList<>();
-        List<Object[]> productRestores = new ArrayList<>();
+        List<OrderItem> targets = new ArrayList<>();
         for (OrderItem item : items) {
             if (item.getQuantity() == null || item.getQuantity() <= 0) continue;
             // 行级退款仅恢复该订单行库存（防部分退款整单回补）
             if (refundOrderItemId != null && !refundOrderItemId.equals(item.getId())) continue;
+            targets.add(item);
+        }
+        restoreStockItems(targets);
+    }
+
+    /**
+     * 第10批 P1：逐件全退后自动回滚赠品行库存（仅赠品行 isGift=1）。
+     */
+    private void restoreGiftStock(Long orderId) {
+        List<OrderItem> items = orderItemMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<OrderItem>()
+                        .eq(OrderItem::getOrderId, orderId)
+        );
+        if (items == null) return;
+        List<OrderItem> gifts = new ArrayList<>();
+        for (OrderItem item : items) {
+            if (item.getQuantity() == null || item.getQuantity() <= 0) continue;
+            if (Integer.valueOf(1).equals(item.getIsGift())) {
+                gifts.add(item);
+            }
+        }
+        restoreStockItems(gifts);
+    }
+
+    private void restoreStockItems(List<OrderItem> targetItems) {
+        if (targetItems == null || targetItems.isEmpty()) return;
+        List<Object[]> skuRestores = new ArrayList<>();
+        List<Object[]> productRestores = new ArrayList<>();
+        for (OrderItem item : targetItems) {
+            if (item.getQuantity() == null || item.getQuantity() <= 0) continue;
             if (item.getSkuId() != null) {
                 skuMapper.restoreStock(item.getSkuId(), item.getQuantity());
                 skuRestores.add(new Object[]{item.getSkuId(), item.getQuantity()});

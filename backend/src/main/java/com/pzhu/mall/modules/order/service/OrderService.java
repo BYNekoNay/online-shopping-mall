@@ -76,6 +76,9 @@ public class OrderService {
     private OrderItemMapper orderItemMapper;
 
     @Resource
+    private com.pzhu.mall.modules.order.mapper.RefundMapper refundMapper;
+
+    @Resource
     private PaymentMapper paymentMapper;
 
     @Resource
@@ -310,13 +313,23 @@ public class OrderService {
                 groupOrders = orderGroupProcessor.processGroup(userId, shopId, groupItems, addressSnapshot, address.getProvince(), dto, applyPoints,
                         applyCoupon, groupCartIds.isEmpty() ? null : groupCartIds);
             } catch (Exception e) {
-                // 事务回滚后，归还 Redis 预扣减的库存
+                // 事务回滚后，归还 Redis 预扣减的库存（第10批 P1：逐条容错，单条失败不阻断其余回滚）
                 for (int i = 0; i < deductedSkus.size(); i++) {
-                    stockService.rollback(deductedSkus.get(i), deductedQtys.get(i));
+                    try {
+                        stockService.rollback(deductedSkus.get(i), deductedQtys.get(i));
+                    } catch (Exception rollbackEx) {
+                        log.error("[订单] 拆单异常回滚SKU库存失败 shopId={} skuId={} qty={}",
+                                shopId, deductedSkus.get(i), deductedQtys.get(i), rollbackEx);
+                    }
                 }
                 // H-4 修复：同步归还商品级预扣库存
                 for (int i = 0; i < deductedProducts.size(); i++) {
-                    stockService.rollbackProduct(deductedProducts.get(i), deductedProductQtys.get(i));
+                    try {
+                        stockService.rollbackProduct(deductedProducts.get(i), deductedProductQtys.get(i));
+                    } catch (Exception rollbackEx) {
+                        log.error("[订单] 拆单异常回滚商品库存失败 shopId={} productId={} qty={}",
+                                shopId, deductedProducts.get(i), deductedProductQtys.get(i), rollbackEx);
+                    }
                 }
                 // O-03 修复：记录异常栈，避免 processGroup 失败根因不可查（此前仅记"店铺xx下单失败"）
                 log.error("[订单] 分组下单异常 shopId={} groupSize={}", shopId, groupItems.size(), e);
@@ -328,8 +341,10 @@ public class OrderService {
             }
             allOrders.addAll(groupOrders);
 
-            // 标记积分已处理（仅第一个成功分组处理一次）
-            if (applyPoints) {
+            // 标记积分已处理（仅当该分组实际产生积分抵扣时才置位，避免首店无积分可用却抑制后续分组）
+            if (applyPoints && !groupOrders.isEmpty()
+                    && groupOrders.get(0).getPointsDeductAmount() != null
+                    && groupOrders.get(0).getPointsDeductAmount().compareTo(BigDecimal.ZERO) > 0) {
                 pointsProcessed = true;
             }
             // H-6 修复：标记优惠券已核销（仅第一个成功分组核销一次）
@@ -798,6 +813,34 @@ public class OrderService {
         }
     }
 
+    /** 第10批 P0：单订单已通过退款总额（refundMapper 为空时按 0 兜底）。 */
+    private BigDecimal sumApprovedRefundAmount(Long orderId) {
+        return sumApprovedRefundAmounts(java.util.Collections.singletonList(orderId))
+                .getOrDefault(orderId, BigDecimal.ZERO);
+    }
+
+    /** 第10批 P0：批量统计订单已审核通过（status=1）退款总额。 */
+    private java.util.Map<Long, BigDecimal> sumApprovedRefundAmounts(java.util.Collection<Long> orderIds) {
+        if (refundMapper == null || orderIds == null || orderIds.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        List<com.pzhu.mall.modules.order.entity.Refund> refunds = refundMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Refund>()
+                        .in(com.pzhu.mall.modules.order.entity.Refund::getOrderId, orderIds)
+                        .eq(com.pzhu.mall.modules.order.entity.Refund::getStatus, 1)
+        );
+        java.util.Map<Long, BigDecimal> sums = new java.util.HashMap<>();
+        if (refunds != null) {
+            for (com.pzhu.mall.modules.order.entity.Refund r : refunds) {
+                if (r.getOrderId() != null && r.getAmount() != null
+                        && r.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    sums.merge(r.getOrderId(), r.getAmount(), BigDecimal::add);
+                }
+            }
+        }
+        return sums;
+    }
+
     private OrderVO toVO(Order order) {
         OrderVO vo = new OrderVO();
         vo.setOrderId(order.getId());
@@ -810,6 +853,10 @@ public class OrderService {
         vo.setPointsDeductAmount(order.getPointsDeductAmount());
         vo.setDiscountAmount(order.getDiscountAmount());
         vo.setPayAmount(order.getPayAmount());
+        BigDecimal refunded = sumApprovedRefundAmount(order.getId());
+        BigDecimal pay = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
+        vo.setRefundedAmount(refunded);
+        vo.setRemainingRefundableAmount(pay.subtract(refunded).max(BigDecimal.ZERO));
         vo.setStatus(order.getStatus());
         vo.setStatusText(STATUS_MAP.getOrDefault(order.getStatus(), "未知"));
         vo.setAddressSnapshot(order.getAddressSnapshot());
@@ -921,6 +968,8 @@ public class OrderService {
             skuSpecMap = tmp;
         }
         final java.util.Map<Long, String> specMap = skuSpecMap;
+        // 第10批 P0：批量统计各订单已通过退款总额，回填剩余可退金额
+        java.util.Map<Long, BigDecimal> refundedByOrder = sumApprovedRefundAmounts(orderIds);
 
         return orders.stream().map(order -> {
             OrderVO vo = new OrderVO();
@@ -934,6 +983,10 @@ public class OrderService {
             vo.setPointsDeductAmount(order.getPointsDeductAmount());
             vo.setDiscountAmount(order.getDiscountAmount());
             vo.setPayAmount(order.getPayAmount());
+            BigDecimal refunded = refundedByOrder.getOrDefault(order.getId(), BigDecimal.ZERO);
+            BigDecimal pay = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
+            vo.setRefundedAmount(refunded);
+            vo.setRemainingRefundableAmount(pay.subtract(refunded).max(BigDecimal.ZERO));
             vo.setStatus(order.getStatus());
             vo.setStatusText(STATUS_MAP.getOrDefault(order.getStatus(), "未知"));
             vo.setAddressSnapshot(order.getAddressSnapshot());

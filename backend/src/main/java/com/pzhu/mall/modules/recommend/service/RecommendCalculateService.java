@@ -38,6 +38,10 @@ public class RecommendCalculateService {
 
     private static final Logger log = LoggerFactory.getLogger(RecommendCalculateService.class);
 
+    /** 第10批 P1：离线全量/增量刷新与实时单用户刷新互斥，避免并发覆盖推荐结果 */
+    public static final java.util.concurrent.locks.ReentrantLock REFRESH_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+
     /** UserCF 近邻数 K */
     private static final int USERCF_K = 20;
 
@@ -108,30 +112,10 @@ public class RecommendCalculateService {
         long start = System.currentTimeMillis();
         log.info("[推荐-全量计算] 开始全量推荐计算...");
 
-        // 1. 分页加载全量行为数据（避免 OOM）
-        List<UserBehavior> allBehaviors = new ArrayList<>();
-        int pageNum = 1;
-        int effectivePageSize = 1000;
-        List<UserBehavior> pageData;
+        // 1. 第10批 P1：主键游标分页加载全量行为数据（id > lastId，关闭 COUNT，消除深度 OFFSET 的 O(N²) 扫描）
         long maxRows = 500_000L; // R3: 50万条以上记录日志告警
-        do {
-            Page<UserBehavior> page = new Page<>(pageNum++, effectivePageSize);
-            pageData = userBehaviorMapper.selectPage(page,
-                    new LambdaQueryWrapper<UserBehavior>()
-                            .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-                            .orderByAsc(UserBehavior::getUserId)
-                            // 审计修复：LIMIT/OFFSET 分页必须有唯一排序键兜底，
-                            // 仅按 user_id 排序时同 user_id 的多行顺序不稳定，跨页可能漏行或重复读取
-                            .orderByAsc(UserBehavior::getId)
-            ).getRecords();
-            allBehaviors.addAll(pageData);
-            // E2E 实测修复：MyBatis-Plus 分页插件会把超大 pageSize 截断为 maxLimit（MyBatisPlusConfig=100），
-            // 若仍用"请求的 pageSize"判断是否还有下一页，第一页取回 100 条 ≠ 1000 会被误判为最后一页，
-            // 导致全量计算只覆盖前 100 条行为对应的极少数用户（实测 908 条行为仅算到 4 个用户、
-            // 推荐结果由 720 条骤降为 54 条）。改用实际生效的 page.getSize() 判断。
-            effectivePageSize = (int) page.getSize();
-        } while (!pageData.isEmpty() && pageData.size() >= effectivePageSize);
-        log.info("[推荐-全量计算] 加载行为数据 {} 条（分页加载）", allBehaviors.size());
+        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged(1000, maxRows);
+        log.info("[推荐-全量计算] 加载行为数据 {} 条（游标分页加载）", allBehaviors.size());
         if (allBehaviors.size() > maxRows) {
             log.warn("[推荐-全量计算] 行为数据量 {} 超过阈值 {}，可能导致 OOM 或长时间计算", allBehaviors.size(), maxRows);
         }
@@ -1139,17 +1123,25 @@ public class RecommendCalculateService {
      * 供在线/增量/相似商品等路径复用，避免 4 处无分页 selectList 拉全表。
      */
     private List<UserBehavior> loadAllBehaviorsPaged() {
+        return loadAllBehaviorsPaged(1000, 500_000L);
+    }
+
+    /**
+     * 第10批 P1：基于主键 id > lastId 的游标分页加载行为数据（关闭 COUNT(*)），
+     * 每批固定取第 1 页（OFFSET 恒为 0），彻底消除深度 OFFSET 的 O(N²) 扫描。
+     * 保留 selectPage 调用以兼容分页插件对 maxLimit 的截断，并用实际生效的 page.getSize() 判断续页。
+     */
+    private List<UserBehavior> loadAllBehaviorsPaged(int requestedPageSize, long maxRows) {
         List<UserBehavior> allBehaviors = new ArrayList<>();
-        int pageNum = 1;
-        int effectivePageSize = 1000;
-        long maxRows = 500_000L;
+        long lastId = 0L;
+        int effectivePageSize = requestedPageSize;
         List<UserBehavior> pageData;
         do {
-            Page<UserBehavior> page = new Page<>(pageNum++, 1000);
+            Page<UserBehavior> page = new Page<>(1, requestedPageSize, false);
             Page<UserBehavior> result = userBehaviorMapper.selectPage(page,
                     new LambdaQueryWrapper<UserBehavior>()
                             .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-                            .orderByAsc(UserBehavior::getUserId)
+                            .gt(UserBehavior::getId, lastId)
                             .orderByAsc(UserBehavior::getId)
             );
             pageData = result != null ? result.getRecords() : null;
@@ -1158,7 +1150,14 @@ public class RecommendCalculateService {
             }
             allBehaviors.addAll(pageData);
             long actualSize = result.getSize();
-            effectivePageSize = actualSize > 0 ? (int) actualSize : 1000;
+            effectivePageSize = actualSize > 0 ? (int) actualSize : requestedPageSize;
+            UserBehavior last = pageData.get(pageData.size() - 1);
+            Long lastRecordId = last != null ? last.getId() : null;
+            if (lastRecordId == null || lastRecordId <= lastId) {
+                // 测试桩/异常数据无主键时停止，避免死循环
+                break;
+            }
+            lastId = lastRecordId;
             if (allBehaviors.size() > maxRows) {
                 log.warn("[推荐-分页加载] 行为数据超过阈值 {}，提前终止加载", maxRows);
                 break;

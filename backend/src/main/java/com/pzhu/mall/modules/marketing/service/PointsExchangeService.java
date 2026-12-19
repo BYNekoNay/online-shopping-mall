@@ -108,11 +108,7 @@ public class PointsExchangeService {
                         .eq(User::getId, userId)
                         .ge(User::getPoints, cost)) > 0;
         if (!pointsOk) {
-            // 回滚库存（原子归还）
-            pointsGoodsMapper.update(null,
-                    new LambdaUpdateWrapper<PointsGoods>()
-                            .setSql("stock = stock + {0}", quantity)
-                            .eq(PointsGoods::getId, goodsId));
+            // 第10批 P1：方法带 @Transactional，抛出运行时异常会整体回滚已扣减的库存，无需手动回滚
             throw new BusinessException(ErrorCode.PARAM_ERROR, "积分不足");
         }
         // 3. 写积分流水（type=5 商城兑换）+ 兑换记录快照

@@ -67,15 +67,16 @@ public class OrderTimeoutTask {
                     // 游标推进：无论本单被锁跳过还是取消失败，都不再重复扫描
                     lastId = orderId;
                 }
-                // 使用 Redis SET NX 作幂等标记，避免同一订单被多个实例重复取消
-                String cancelKey = RedisKeyPrefix.ORDER + ":cancel:lock:" + orderId;
-                Boolean alreadyCancelling = stringRedisTemplate.opsForValue()
-                        .setIfAbsent(cancelKey, "1", CANCEL_LOCK_TTL_SECONDS, TimeUnit.SECONDS);
-                if (alreadyCancelling == null || !alreadyCancelling) {
-                    // 其他实例正在处理或已完成，跳过
-                    continue;
-                }
                 try {
+                    // 第10批 P1：Redis 抖动/不可用仅影响本单，不得中断整批超时关单
+                    // 使用 Redis SET NX 作幂等标记，避免同一订单被多个实例重复取消
+                    String cancelKey = RedisKeyPrefix.ORDER + ":cancel:lock:" + orderId;
+                    Boolean alreadyCancelling = stringRedisTemplate.opsForValue()
+                            .setIfAbsent(cancelKey, "1", CANCEL_LOCK_TTL_SECONDS, TimeUnit.SECONDS);
+                    if (alreadyCancelling == null || !alreadyCancelling) {
+                        // 其他实例正在处理或已完成，跳过
+                        continue;
+                    }
                     // H-16 修复：任务线程无登录上下文，使用系统级取消入口（不做用户归属校验，幂等跳过）
                     orderService.cancelOrderBySystem(orderId);
                 } catch (Exception e) {

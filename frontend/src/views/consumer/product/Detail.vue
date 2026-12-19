@@ -344,13 +344,16 @@ async function addToCart() {
 }
 
 // FRONT-10 修复：加载收藏状态（登录用户从收藏列表判断当前商品是否已收藏）
-async function loadFavoriteState() {
+async function loadFavoriteState(seq = productLoadSeq) {
   // 审计修复（P0-14）：仅消费者调用（商家/管理员调用收藏接口会被踢到 /403）
   if (!isConsumer.value || !productId.value) return
   try {
     const favorites = (await getFavorites()) || []
+    // 第10批 P1：商品切换后丢弃过期收藏响应，防止旧商品收藏状态覆盖新商品
+    if (seq !== productLoadSeq) return
     isFavorited.value = favorites.some((f) => String(f.productId ?? f.id ?? '') === productId.value)
   } catch {
+    if (seq !== productLoadSeq) return
     isFavorited.value = false
   }
 }
@@ -401,7 +404,7 @@ async function loadProduct() {
     reviews.value = reviewsRes?.records || []
     rating.value = ratingRes || null
     if (isConsumer.value) {
-      loadFavoriteState()
+      loadFavoriteState(seq)
     }
   } catch {
     // 错误提示由拦截器统一弹出

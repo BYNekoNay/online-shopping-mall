@@ -54,7 +54,7 @@ public class CouponController {
     public Result<java.util.Map<String, Long>> receive(@PathVariable Long id) {
         Long userId = LoginUserContext.getCurrentUserId();
         Long userCouponId = couponService.receive(userId, id);
-        return Result.success(java.util.Map.of("userCouponId", userCouponId));
+        return Result.success(java.util.Collections.singletonMap("userCouponId", userCouponId));
     }
 
     @Operation(summary = "我的优惠券列表（消费者）")
@@ -98,6 +98,7 @@ public class CouponController {
                 vo.setName(coupon.getName());
                 vo.setType(coupon.getType() != null ? coupon.getType().toString() : null);
                 vo.setDiscountRule(coupon.getDiscountRule());
+                vo.setShopId(coupon.getShopId());
                 vo.setValidFrom(coupon.getValidFrom());
                 vo.setValidTo(coupon.getValidTo());
             }

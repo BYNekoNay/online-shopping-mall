@@ -20,6 +20,9 @@ public class OrderVO {
     private BigDecimal couponDiscountAmount;
     private BigDecimal pointsDeductAmount;
     private BigDecimal payAmount;
+    /** 第10批 P0：已审核通过退款总额 / 剩余可退金额，供前端限制最大可退金额 */
+    private BigDecimal refundedAmount;
+    private BigDecimal remainingRefundableAmount;
     private Integer status;
     private String statusText;
     private String addressSnapshot;
@@ -51,6 +54,10 @@ public class OrderVO {
     public void setPointsDeductAmount(BigDecimal pointsDeductAmount) { this.pointsDeductAmount = pointsDeductAmount; }
     public BigDecimal getPayAmount() { return payAmount; }
     public void setPayAmount(BigDecimal payAmount) { this.payAmount = payAmount; }
+    public BigDecimal getRefundedAmount() { return refundedAmount; }
+    public void setRefundedAmount(BigDecimal refundedAmount) { this.refundedAmount = refundedAmount; }
+    public BigDecimal getRemainingRefundableAmount() { return remainingRefundableAmount; }
+    public void setRemainingRefundableAmount(BigDecimal remainingRefundableAmount) { this.remainingRefundableAmount = remainingRefundableAmount; }
     public Integer getStatus() { return status; }
     public void setStatus(Integer status) { this.status = status; }
     public String getStatusText() { return statusText; }

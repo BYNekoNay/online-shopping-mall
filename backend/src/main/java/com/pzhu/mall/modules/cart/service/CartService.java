@@ -171,6 +171,8 @@ public class CartService {
         if (cart.getQuantity() > stock) {
             throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
         }
+        // 第10批 P0：累加条件同时受购物车上限与当前库存约束
+        int maxAllowed = Math.min(MAX_CART_QUANTITY, Math.max(0, stock));
 
         // 审计修复（P1-7）：多规格商品必须先选择规格。
         // 原实现允许 skuId=null 直接按商品库存加购，多规格商品会绕过 SKU 库存与价格，
@@ -204,11 +206,10 @@ public class CartService {
             if (existingQty + addedQty > stock) {
                 throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
             }
-            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), addedQty);
+            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), addedQty, maxAllowed);
             if (updated == 0) {
-                // 并发累加后超限：显式报错，不再跌入 insert 产生重复行
-                throw new BusinessException(ErrorCode.PARAM_ERROR,
-                        "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY);
+                // 并发累加后超库存/超上限：按真实原因显式报错，不再跌入 insert 产生重复行
+                throw incrementConflictException(stock);
             }
             return;
         }
@@ -219,10 +220,10 @@ public class CartService {
         try {
             cartMapper.insert(cart);
         } catch (DuplicateKeyException e) {
-            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), cart.getQuantity());
+            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), cart.getQuantity(), maxAllowed);
             if (updated == 0) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR,
-                        "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY);
+                // 第10批 P0：唯一键冲突回退累加也必须校验库存，按库存不足/上限超限返回明确错误
+                throw incrementConflictException(stock);
             }
         }
     }
@@ -249,10 +250,21 @@ public class CartService {
      * 并发累加（如两次各加 60）无法超过 99 上限——超限时 UPDATE 影响 0 行返回 0，由调用方处理。</p>
      * <p>skuId 可为空，为空时使用 IS NULL 匹配，避免生成 {@code sku_id = NULL} 恒假条件。</p>
      */
-    private int incrementQuantity(Long userId, Long productId, Long skuId, int quantity) {
+    private BusinessException incrementConflictException(int stock) {
+        if (stock < MAX_CART_QUANTITY) {
+            return new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
+        }
+        return new BusinessException(ErrorCode.PARAM_ERROR,
+                "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY);
+    }
+
+    private int incrementQuantity(Long userId, Long productId, Long skuId, int quantity, int maxAllowed) {
+        if (quantity <= 0 || maxAllowed < quantity) {
+            return 0;
+        }
         LambdaUpdateWrapper<Cart> uw = new LambdaUpdateWrapper<Cart>()
                 .setSql("quantity = quantity + {0}", quantity)
-                .le(Cart::getQuantity, MAX_CART_QUANTITY - quantity)
+                .le(Cart::getQuantity, maxAllowed - quantity)
                 .eq(Cart::getUserId, userId)
                 .eq(Cart::getProductId, productId);
         if (skuId == null) {

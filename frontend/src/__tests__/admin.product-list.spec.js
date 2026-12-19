@@ -23,7 +23,8 @@ const { getProductsMock, messageMock } = vi.hoisted(() => ({
 }))
 
 vi.mock('element-plus', () => ({
-  ElMessage: { success: messageMock, error: messageMock, warning: messageMock }
+  ElMessage: { success: messageMock, error: messageMock, warning: messageMock },
+  ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') }
 }))
 
 vi.mock('@/api/admin', () => ({

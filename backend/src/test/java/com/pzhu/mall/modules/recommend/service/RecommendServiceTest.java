@@ -226,6 +226,8 @@ class RecommendServiceTest {
         Product p = product(500L, "ItemCF相似", 10);
         p.setStatus(1);
         when(productMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(p));
+        // 第10批 P1：similar() 入口校验目标商品可见
+        when(productMapper.selectById(1L)).thenReturn(product(1L, "当前商品", 1));
 
         List<RecommendVO> result = service.similar(1L, 5);
 
@@ -524,6 +526,7 @@ class RecommendServiceTest {
 
         Product p20 = product(20L, "相似缓存", 1);
         when(productMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(p20));
+        when(productMapper.selectById(10L)).thenReturn(product(10L, "当前商品", 1));
 
         List<RecommendVO> result = service.similar(10L, 5);
 
@@ -717,6 +720,7 @@ class RecommendServiceTest {
         pDeleted.setIsDeleted(1);
         when(productMapper.selectBatchIds(any()))
                 .thenReturn(List.of(product(500L, "相似商品", 10), pDeleted));
+        when(productMapper.selectById(1L)).thenReturn(product(1L, "当前商品", 1));
 
         List<RecommendVO> result = service.similar(1L, 5);
 
@@ -745,6 +749,7 @@ class RecommendServiceTest {
         pDeleted.setIsDeleted(1);
         when(productMapper.selectBatchIds(any()))
                 .thenReturn(List.of(product(500L, "A", 1), pDeleted, product(502L, "B", 1), product(503L, "C", 1)));
+        when(productMapper.selectById(1L)).thenReturn(product(1L, "当前商品", 1));
 
         List<RecommendVO> result = service.similar(1L, 3);
 

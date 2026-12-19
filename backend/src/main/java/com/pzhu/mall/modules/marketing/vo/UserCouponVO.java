@@ -20,6 +20,8 @@ public class UserCouponVO {
     private String name;
     private String type;
     private String discountRule;
+    /** 第10批 P1：店铺范围，供结算页禁用不满足店铺范围的优惠券 */
+    private Long shopId;
     private LocalDateTime validFrom;
     private LocalDateTime validTo;
 
@@ -41,6 +43,8 @@ public class UserCouponVO {
     public void setType(String type) { this.type = type; }
     public String getDiscountRule() { return discountRule; }
     public void setDiscountRule(String discountRule) { this.discountRule = discountRule; }
+    public Long getShopId() { return shopId; }
+    public void setShopId(Long shopId) { this.shopId = shopId; }
     public LocalDateTime getValidFrom() { return validFrom; }
     public void setValidFrom(LocalDateTime validFrom) { this.validFrom = validFrom; }
     public LocalDateTime getValidTo() { return validTo; }

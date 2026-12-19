@@ -14,6 +14,7 @@ import com.pzhu.mall.modules.order.entity.Order;
 import com.pzhu.mall.modules.order.entity.OrderItem;
 import com.pzhu.mall.modules.order.mapper.OrderItemMapper;
 import com.pzhu.mall.modules.order.mapper.OrderMapper;
+import com.pzhu.mall.modules.order.vo.OrderVO;
 import com.pzhu.mall.modules.product.entity.Product;
 import com.pzhu.mall.modules.product.entity.Sku;
 import com.pzhu.mall.modules.product.mapper.ProductMapper;
@@ -31,12 +32,15 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -571,7 +575,77 @@ class OrderServiceTest {
                 + ":idempotent:100:req-all-fail");
     }
 
-    // ==================== review（M-01 赠品拦截 + 评价行为） ====================
+    // ==================== 第10批 P1：拆单积分标记仅在实际抵扣时置位 ====================
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createOrder_pointsNotUsedByFirstShop_keepsPointsAvailableForLaterShop() {
+        LoginUserContext.set(100L, 1);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+                .thenReturn(true);
+
+        com.pzhu.mall.modules.order.service.OrderGroupProcessor processor =
+                mock(com.pzhu.mall.modules.order.service.OrderGroupProcessor.class);
+        inject(service, "orderGroupProcessor", processor);
+
+        com.pzhu.mall.modules.user.mapper.AddressMapper addressMapper =
+                mock(com.pzhu.mall.modules.user.mapper.AddressMapper.class);
+        inject(service, "addressMapper", addressMapper);
+        com.pzhu.mall.modules.user.entity.Address address = new com.pzhu.mall.modules.user.entity.Address();
+        address.setId(5L);
+        address.setUserId(100L);
+        address.setReceiver("张三");
+        address.setPhone("13800000000");
+        address.setProvince("四川省");
+        address.setCity("成都市");
+        address.setDistrict("武侯区");
+        address.setDetail("某某路 1 号");
+        when(addressMapper.selectById(5L)).thenReturn(address);
+
+        for (long pid = 10L; pid <= 12L; pid++) {
+            Product p = new Product();
+            p.setId(pid);
+            p.setShopId(pid - 9L); // 三个店铺 1/2/3
+            p.setStatus(1);
+            p.setIsDeleted(0);
+            when(productMapper.selectById(pid)).thenReturn(p);
+        }
+        when(skuMapper.selectCount(any())).thenReturn(0L);
+        when(stockService.deductProduct(anyLong(), anyInt())).thenReturn(true);
+
+        List<Boolean> applyPointsFlags = new java.util.ArrayList<>();
+        when(processor.processGroup(any(), any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any()))
+                .thenAnswer(inv -> {
+                    long shopId = inv.getArgument(1, Long.class);
+                    applyPointsFlags.add(inv.getArgument(6, Boolean.class));
+                    OrderVO vo = new OrderVO();
+                    // 首店无积分可抵扣（0），第二店实际抵扣 5 元，第三店不应再尝试积分
+                    vo.setPointsDeductAmount(shopId == 2L ? new BigDecimal("5.00") : BigDecimal.ZERO);
+                    return List.of(vo);
+                });
+
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-split-points");
+        dto.setAddressId(5L);
+        dto.setUsePoints(true);
+        List<ProductItemDTO> items = new java.util.ArrayList<>();
+        for (long pid = 10L; pid <= 12L; pid++) {
+            ProductItemDTO pi = new ProductItemDTO();
+            pi.setProductId(pid);
+            pi.setQuantity(1);
+            items.add(pi);
+        }
+        dto.setProductItems(items);
+
+        List<OrderVO> orders = service.createOrder(dto);
+
+        assertEquals(3, orders.size());
+        assertEquals(List.of(true, true, false), applyPointsFlags);
+    }
+
+// ==================== review（M-01 赠品拦截 + 评价行为） ====================
 
     @Test
     void review_giftItem_throwsParamError() {

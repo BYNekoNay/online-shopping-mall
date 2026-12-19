@@ -49,7 +49,8 @@
             <div class="cart-item-info">
               <div class="item-name">{{ item.productName }}</div>
               <div class="cart-item-spec" v-if="item.specText">{{ item.specText }}</div>
-              <div v-if="!item.stockEnough" class="stock-warning">库存不足</div>
+              <div v-if="item.stock != null && Number(item.stock) <= 0" class="stock-warning">已售罄，无法结算</div>
+              <div v-else-if="!item.stockEnough" class="stock-warning">库存不足</div>
             </div>
           </div>
           <div class="col-price">¥{{ item.price }}</div>
@@ -57,7 +58,8 @@
             <el-input-number
               v-model="item.quantity"
               :min="1"
-              :max="item.stock || 99"
+              :max="item.stock != null ? Math.max(1, Number(item.stock)) : 99"
+              :disabled="item.stock != null && Number(item.stock) <= 0"
               size="small"
               @change="(val, oldVal) => updateQuantity(item, oldVal)"
             />

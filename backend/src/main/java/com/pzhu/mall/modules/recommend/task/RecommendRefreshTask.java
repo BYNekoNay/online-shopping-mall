@@ -31,7 +31,7 @@ public class RecommendRefreshTask {
      * <p>原实现两者各用一把 {@code SET NX} 锁（refresh / incremental），2:00 全量与 2:30 增量
      * 任务可能因执行超时重叠运行，对同一批用户并发重算并互相覆盖推荐结果。</p>
      */
-    private static final String TASK_LOCK_KEY = RedisKeyPrefix.RECOMMEND + ":task:lock";
+    public static final String TASK_LOCK_KEY = RedisKeyPrefix.RECOMMEND + ":task:lock";
 
     /** 增量刷新游标分批大小 */
     private static final int BATCH_SIZE = 1000;
@@ -73,8 +73,14 @@ public class RecommendRefreshTask {
             return;
         }
         try {
-            recommendCalculateService.calculateForAll();
-            recommendService.cacheHotProducts();
+            // 第10批 P1：与实时单用户刷新共用本机互斥锁，避免并发重算覆盖推荐结果
+            RecommendCalculateService.REFRESH_LOCK.lock();
+            try {
+                recommendCalculateService.calculateForAll();
+                recommendService.cacheHotProducts();
+            } finally {
+                RecommendCalculateService.REFRESH_LOCK.unlock();
+            }
             // R-05 修复：全量重算后清理用户推荐 ZSet 缓存（mall:recommend:{userId}），
             // 否则旧缓存最长 24h 陈旧（"准实时"名不副实）。similar/hot 键不在此范围。
             evictUserRecommendCaches();
@@ -134,9 +140,13 @@ public class RecommendRefreshTask {
                 log.info("[推荐-增量任务] 无活跃用户，跳过");
                 return;
             }
-            // 审计修复（P1-2）：单次加载行为 + 一次构建全局相似度矩阵，逐用户短事务落库
-            // （原实现逐用户调用 calculateForUser，N 个用户要重复 N 次全表扫描并重建矩阵，O(N²)）
-            recommendCalculateService.calculateForUsers(userIds);
+            // 第10批 P1：与实时单用户刷新共用本机互斥锁
+            RecommendCalculateService.REFRESH_LOCK.lock();
+            try {
+                recommendCalculateService.calculateForUsers(userIds);
+            } finally {
+                RecommendCalculateService.REFRESH_LOCK.unlock();
+            }
             // 重算后清理用户推荐缓存（统一走 RecommendService，避免重复实现）
             for (Long uid : userIds) {
                 try {

@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS `user` (
   `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_username` (`username`),
-  KEY `idx_phone` (`phone`)
+  UNIQUE KEY `uk_phone` (`phone`),
+  UNIQUE KEY `uk_email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 
 CREATE TABLE IF NOT EXISTS `shop` (
@@ -451,18 +452,18 @@ INSERT IGNORE INTO `user` (`username`, `password`, `nickname`, `role`, `status`)
 ('admin', '$2a$10$UBi4W0ASv2kytcew8cYuqO.mCtIYMetRi3xlRwYItvSzDcEn8pYf6', '管理员', 3, 1);
 
 -- 商品分类初始数据
-INSERT INTO `category` (`parent_id`, `name`, `sort`) VALUES
-(0, '电子产品', 1),
-(0, '服装鞋帽', 2),
-(0, '食品饮料', 3),
-(0, '家居生活', 4),
-(0, '美妆个护', 5),
-(1, '手机', 1),
-(1, '电脑', 2),
-(1, '耳机音箱', 3),
-(2, '男装', 1),
-(2, '女装', 2),
-(2, '运动鞋', 3);
+INSERT IGNORE INTO `category` (`id`, `parent_id`, `name`, `sort`) VALUES
+(1, 0, '电子产品', 1),
+(2, 0, '服装鞋帽', 2),
+(3, 0, '食品饮料', 3),
+(4, 0, '家居生活', 4),
+(5, 0, '美妆个护', 5),
+(6, 1, '手机', 1),
+(7, 1, '电脑', 2),
+(8, 1, '耳机音箱', 3),
+(9, 2, '男装', 1),
+(10, 2, '女装', 2),
+(11, 2, '运动鞋', 3);
 
 -- 物流公司字典
 INSERT IGNORE INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES

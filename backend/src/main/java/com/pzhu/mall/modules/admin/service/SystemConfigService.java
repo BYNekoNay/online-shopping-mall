@@ -19,6 +19,16 @@ public class SystemConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(SystemConfigService.class);
 
+    /** 第10批 P0：敏感配置脱敏占位符 */
+    public static final String MASK_VALUE = "******";
+
+    /** 第10批 P0：统一敏感 key 判定（secret/token/password）。 */
+    public static boolean isSensitiveKey(String key) {
+        if (key == null) return false;
+        String lower = key.toLowerCase(Locale.ROOT);
+        return lower.contains("secret") || lower.contains("token") || lower.contains("password");
+    }
+
     @Resource
     private SystemConfigMapper systemConfigMapper;
 
@@ -33,6 +43,18 @@ public class SystemConfigService {
     }
 
     /**
+     * 第10批 P0：管理端单 key 查询，敏感配置非空时返回脱敏占位符。
+     * 内部业务读取统一调用 {@link #get(String)} 获取明文。
+     */
+    public String getMasked(String key) {
+        String value = get(key);
+        if (isSensitiveKey(key) && value != null && !value.isEmpty()) {
+            return MASK_VALUE;
+        }
+        return value;
+    }
+
+    /**
      * 获取全部配置（以 Map 形式）。
      */
     public java.util.Map<String, String> getAll() {
@@ -40,12 +62,10 @@ public class SystemConfigService {
         java.util.Map<String, String> map = new java.util.HashMap<>();
         for (SystemConfig c : list) {
             if (c.getConfigKey() != null) {
-                // 第8批 P2：secret/token/password 类敏感配置在列表接口脱敏返回
                 String k = c.getConfigKey();
-                String lower = k.toLowerCase(java.util.Locale.ROOT);
-                boolean sensitive = lower.contains("secret") || lower.contains("token") || lower.contains("password");
+                boolean sensitive = isSensitiveKey(k);
                 map.put(k, sensitive && c.getConfigValue() != null && !c.getConfigValue().isEmpty()
-                        ? "******" : c.getConfigValue());
+                        ? MASK_VALUE : c.getConfigValue());
             }
         }
         return map;
@@ -61,12 +81,21 @@ public class SystemConfigService {
                         .eq(SystemConfig::getConfigKey, key)
                         .last("LIMIT 1")
         );
+        boolean maskPlaceholder = isSensitiveKey(key) && MASK_VALUE.equals(value);
         if (exist != null) {
-            exist.setConfigValue(value);
+            // 第10批 P0：敏感配置提交脱敏占位符时保留原密钥，仅允许更新描述
+            if (!maskPlaceholder) {
+                exist.setConfigValue(value);
+            }
             exist.setDescription(description);
             exist.setUpdateTime(LocalDateTime.now());
             systemConfigMapper.updateById(exist);
         } else {
+            if (maskPlaceholder) {
+                throw new com.pzhu.mall.common.exception.BusinessException(
+                        com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR,
+                        "敏感配置不能设置为脱敏占位符");
+            }
             exist = new SystemConfig();
             exist.setConfigKey(key);
             exist.setConfigValue(value);

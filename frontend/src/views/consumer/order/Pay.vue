@@ -11,6 +11,14 @@
       </div>
       <!-- 审计修复（P1-10）：订单非"待支付"时给出状态提示，避免已支付/已取消订单重复提交支付 -->
       <el-alert
+        v-if="loadFailed"
+        title="订单加载失败，请返回重试"
+        type="error"
+        :closable="false"
+        show-icon
+        class="status-guard"
+      />
+      <el-alert
         v-if="statusGuardText"
         :title="statusGuardText"
         type="warning"
@@ -18,7 +26,7 @@
         show-icon
         class="status-guard"
       />
-      <div class="pay-methods" v-if="!statusGuardText">
+      <div class="pay-methods" v-if="!statusGuardText && !loadFailed">
         <div class="method-title">支付方式</div>
         <el-radio-group v-model="payType" class="method-group">
           <el-radio :value="1" class="method-item" border>
@@ -35,11 +43,11 @@
         type="primary"
         size="large"
         :loading="paying"
-        :disabled="!!statusGuardText || loading"
+        :disabled="!!statusGuardText || loading || loadFailed"
         class="pay-btn"
         @click="handlePay"
       >
-        {{ loading ? '订单加载中…' : statusGuardText ? '当前订单不可支付' : '确认支付' }}
+        {{ loading ? '订单加载中…' : loadFailed ? '订单加载失败' : statusGuardText ? '当前订单不可支付' : '确认支付' }}
       </el-button>
     </div>
   </div>
@@ -58,6 +66,7 @@ const payType = ref(1)
 const paying = ref(false)
 const payResult = ref(null)
 const loading = ref(false)
+const loadFailed = ref(false)
 let loadSeq = 0
 
 async function loadOrder(id) {
@@ -65,12 +74,16 @@ async function loadOrder(id) {
   const seq = ++loadSeq
   orderDetail.value = {}
   loading.value = true
+  loadFailed.value = false
   try {
     const data = await request.getOrderDetail(id)
     if (seq !== loadSeq) return
     orderDetail.value = data || {}
   } catch {
-    // 错误提示由拦截器统一弹出
+    if (seq !== loadSeq) return
+    // 第10批 P1：加载失败时清空详情并禁用支付，避免空订单被误认为待支付
+    loadFailed.value = true
+    orderDetail.value = {}
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -86,8 +99,10 @@ watch(
 
 // 审计修复（P1-10）：status !== 0（待支付）时禁止支付
 const statusGuardText = computed(() => {
+  if (loadFailed.value) return ''
   const status = orderDetail.value?.status
-  if (status === undefined || status === null) return ''
+  // 第10批 P1：仅在明确为待支付(0)时允许支付，防止加载中/数据异常空对象绕过守卫
+  if (status === undefined || status === null) return loading.value ? '' : '订单信息异常，无法支付'
   if (Number(status) === 0) return ''
   const map = {
     1: '该订单已支付，无需重复支付',
@@ -103,7 +118,8 @@ const statusGuardText = computed(() => {
 
 async function handlePay() {
   // 审计修复（P1-10）：状态守卫 + 防连点；第8批：加载中禁止支付避免旧金额误导
-  if (paying.value || loading.value || statusGuardText.value) return
+  if (paying.value || loading.value || loadFailed.value || statusGuardText.value) return
+  if (Number(orderDetail.value?.status) !== 0) return
   paying.value = true
   try {
     const res = await request.payOrder(route.params.id, { payType: payType.value })

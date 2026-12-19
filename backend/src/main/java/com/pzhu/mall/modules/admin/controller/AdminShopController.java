@@ -90,6 +90,41 @@ public class AdminShopController {
         return Result.success();
     }
 
+    @Operation(summary = "冻结/解冻店铺（1 正常 <-> 3 冻结）")
+    @PutMapping("/{id}/status")
+    public Result<Void> updateStatus(@PathVariable Long id,
+                                     @org.springframework.validation.annotation.Validated @RequestBody StatusDTO dto) {
+        Integer target = dto.getStatus();
+        if (target == null || (target != 1 && target != 3)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺状态仅支持 1=正常 / 3=冻结");
+        }
+        Shop shop = shopMapper.selectById(id);
+        if (shop == null || Integer.valueOf(1).equals(shop.getIsDeleted())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "店铺不存在");
+        }
+        int expected = target == 3 ? 1 : 3;
+        // 原子条件更新：仅允许 1 <-> 3 合法流转，防并发重复冻结/解冻
+        int rows = shopMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop>()
+                .set(Shop::getStatus, target)
+                .eq(Shop::getId, id)
+                .eq(Shop::getIsDeleted, 0)
+                .eq(Shop::getStatus, expected));
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    target == 3 ? "仅正常营业店铺可冻结" : "仅冻结店铺可解冻");
+        }
+        Long operatorId = LoginUserContext.getCurrentUserId();
+        operationLogService.record(operatorId, target == 3 ? "冻结店铺" : "解冻店铺", "店铺#" + id);
+        return Result.success();
+    }
+
+    public static class StatusDTO {
+        @javax.validation.constraints.NotNull(message = "status 不能为空")
+        private Integer status;
+        public Integer getStatus() { return status; }
+        public void setStatus(Integer status) { this.status = status; }
+    }
+
     @Operation(summary = "调整商家等级")
     @PutMapping("/{id}/level")
     public Result<Void> updateLevel(@PathVariable Long id,

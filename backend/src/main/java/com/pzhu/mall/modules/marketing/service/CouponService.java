@@ -172,7 +172,8 @@ public class CouponService {
             if (discount.compareTo(goodsAmount) > 0) {
                 discount = goodsAmount;
             }
-            return discount;
+            // 第10批 P1：出口金额统一两位小数 HALF_UP
+            return discount.setScale(2, java.math.RoundingMode.HALF_UP);
         } catch (Exception e) {
             log.warn("[优惠券] 解析 discount_rule 失败 {}", logTag, e);
         }
@@ -302,8 +303,13 @@ public class CouponService {
         if (ruleJson == null || ruleJson.isEmpty()) return null;
         try {
             java.util.Map<String, Object> rule = MAPPER.readValue(ruleJson, java.util.Map.class);
+            // 第10批 P0：兼容 Number 与非空数字字符串（雪花 ID 字符串化后不再强转 Number 失败）
             Object v = rule.get("categoryId");
-            return v == null ? null : Long.valueOf(((Number) v).longValue());
+            if (v == null) return null;
+            if (v instanceof Number n) return n.longValue();
+            String s = String.valueOf(v).trim();
+            if (s.isEmpty()) return null;
+            return Long.valueOf(s);
         } catch (Exception e) {
             log.warn("[优惠券] 解析品类券 categoryId 失败 rule={}", ruleJson, e);
             return null;
@@ -400,6 +406,8 @@ public class CouponService {
      */
     public void create(Coupon coupon) {
         validateCoupon(coupon);
+        coupon.setReceivedCount(0);
+        coupon.setIsDeleted(0);
         couponMapper.insert(coupon);
         log.info("[优惠券] 管理员创建优惠券 name={} type={}", coupon.getName(), coupon.getType());
     }
@@ -456,10 +464,48 @@ public class CouponService {
         if (coupon.getDiscountRule() == null || coupon.getDiscountRule().isBlank()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 不能为空");
         }
+        com.fasterxml.jackson.databind.JsonNode ruleNode;
         try {
-            MAPPER.readTree(coupon.getDiscountRule());
+            ruleNode = MAPPER.readTree(coupon.getDiscountRule());
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 必须是合法 JSON");
+        }
+        if (ruleNode == null || !ruleNode.isObject()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 必须是 JSON 对象");
+        }
+        // 第10批 P1：满减/折扣率数值范围校验（禁止 discount<=0、rate 不在 (0,1)）
+        boolean hasDiscount = ruleNode.has("discount");
+        boolean hasRate = ruleNode.has("rate");
+        if (!hasDiscount && !hasRate) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则需包含 discount 或 rate");
+        }
+        if (hasDiscount) {
+            BigDecimal discount = ruleNumber(ruleNode.get("discount"));
+            if (discount == null || discount.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "满减面额 discount 必须大于 0");
+            }
+        }
+        if (hasRate) {
+            BigDecimal rate = ruleNumber(ruleNode.get("rate"));
+            if (rate == null || rate.compareTo(BigDecimal.ZERO) <= 0
+                    || rate.compareTo(BigDecimal.ONE) >= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣率 rate 必须在 0 到 1 之间");
+            }
+        }
+        if (coupon.getType() == 4 && coupon.getShopId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺券必须指定适用店铺 shopId");
+        }
+        if (coupon.getType() == 3 && parseCategoryId(coupon.getDiscountRule()) == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "品类券必须指定合法的分类 categoryId");
+        }
+    }
+
+    private static BigDecimal ruleNumber(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        try {
+            return new BigDecimal(node.asText().trim());
+        } catch (Exception e) {
+            return null;
         }
     }
 

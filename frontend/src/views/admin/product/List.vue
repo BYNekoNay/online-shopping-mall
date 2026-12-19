@@ -34,7 +34,14 @@
     >
       <el-form :model="auditForm" label-width="100px">
         <el-form-item v-if="!auditForm.approved" label="拒绝原因" required>
-          <el-input v-model="auditForm.reason" type="textarea" :rows="3" placeholder="请输入拒绝原因" />
+          <el-input
+            v-model="auditForm.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="请输入拒绝原因（最多200字）"
+          />
         </el-form-item>
       </el-form>
     </AppDialog>
@@ -98,15 +105,21 @@ function auditProduct(row, approved) {
 }
 
 async function confirmAudit() {
-  if (!auditForm.value.approved && !auditForm.value.reason) {
+  if (auditSubmitting.value) return
+  const reason = String(auditForm.value.reason || '').trim()
+  if (!auditForm.value.approved && !reason) {
     ElMessage.warning('请填写拒绝原因')
+    return
+  }
+  if (reason.length > 200) {
+    ElMessage.warning('拒绝原因最长200字')
     return
   }
   auditSubmitting.value = true
   try {
     await request.auditProduct(currentProductId.value, {
       approved: auditForm.value.approved,
-      reason: auditForm.value.reason
+      reason
     })
     ElMessage.success(auditForm.value.approved ? '审核通过' : '已拒绝')
     auditDialogVisible.value = false

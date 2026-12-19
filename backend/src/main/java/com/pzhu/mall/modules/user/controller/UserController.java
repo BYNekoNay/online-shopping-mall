@@ -45,6 +45,44 @@ public class UserController {
     @Resource
     private com.pzhu.mall.modules.statistics.service.SearchHistoryService searchHistoryService;
 
+    @Resource
+    private com.pzhu.mall.security.TokenBlacklistService tokenBlacklistService;
+
+    @Operation(summary = "退出登录（吊销当前 JWT）")
+    @RequireRole({1, 2, 3})
+    @PostMapping("/auth/logout")
+    public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            tokenBlacklistService.revoke(authHeader.substring(7));
+        }
+        return Result.success();
+    }
+
+    @Operation(summary = "修改密码（校验旧密码并吊销旧令牌）")
+    @RequireRole({1, 2, 3})
+    @PutMapping("/user/password")
+    public Result<Void> changePassword(@Validated @RequestBody PasswordDTO dto,
+                                       @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        Long userId = LoginUserContext.getCurrentUserId();
+        userService.changePassword(userId, dto.getOldPassword(), dto.getNewPassword());
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            tokenBlacklistService.revoke(authHeader.substring(7));
+        }
+        return Result.success();
+    }
+
+    public static class PasswordDTO {
+        @javax.validation.constraints.NotBlank(message = "旧密码不能为空")
+        private String oldPassword;
+        @javax.validation.constraints.NotBlank(message = "新密码不能为空")
+        @javax.validation.constraints.Size(min = 8, max = 100, message = "新密码长度须为 8~100 位")
+        private String newPassword;
+        public String getOldPassword() { return oldPassword; }
+        public void setOldPassword(String oldPassword) { this.oldPassword = oldPassword; }
+        public String getNewPassword() { return newPassword; }
+        public void setNewPassword(String newPassword) { this.newPassword = newPassword; }
+    }
+
     @Operation(summary = "用户注册")
     @PostMapping("/auth/register")
     public Result<Void> register(@Validated @RequestBody RegisterDTO dto) {

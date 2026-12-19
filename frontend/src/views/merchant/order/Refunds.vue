@@ -44,7 +44,14 @@
       <el-dialog v-model="auditDialogVisible" :title="auditForm.approved ? '通过退款' : '拒绝退款'" width="500px">
         <el-form :model="auditForm" label-width="100px">
           <el-form-item label="处理备注" required>
-            <el-input v-model="auditForm.handleRemark" type="textarea" :rows="3" placeholder="请输入处理备注" />
+            <el-input
+              v-model="auditForm.handleRemark"
+              type="textarea"
+              :rows="3"
+              maxlength="255"
+              show-word-limit
+              placeholder="请输入处理备注（最多255字）"
+            />
           </el-form-item>
         </el-form>
         <template #footer>
@@ -106,13 +113,22 @@ function openAuditDialog(refund, approved) {
 }
 
 async function confirmAudit() {
-  if (!auditForm.value.handleRemark) {
+  if (auditSubmitting.value) return
+  const remark = String(auditForm.value.handleRemark || '').trim()
+  if (!remark) {
     ElMessage.warning('请填写处理备注')
+    return
+  }
+  if (remark.length > 255) {
+    ElMessage.warning('处理备注最长255字')
     return
   }
   auditSubmitting.value = true
   try {
-    await request.auditRefund(currentRefundId.value, auditForm.value)
+    await request.auditRefund(currentRefundId.value, {
+      approved: auditForm.value.approved,
+      handleRemark: remark
+    })
     ElMessage.success(auditForm.value.approved ? '已通过' : '已拒绝')
     auditDialogVisible.value = false
     const refund = refunds.value.find((r) => r.id === currentRefundId.value)

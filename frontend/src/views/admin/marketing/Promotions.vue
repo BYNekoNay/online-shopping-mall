@@ -33,7 +33,7 @@
       @confirm="submit"
     >
       <el-form :model="form" label-width="100px">
-        <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="50" show-word-limit /></el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type" placeholder="选择类型">
             <el-option label="限时折扣" :value="1" />
@@ -54,28 +54,28 @@
           </el-select>
         </el-form-item>
         <el-form-item label="折扣比例" v-if="form.type === 1">
-          <el-input-number v-model="form.discountPercent" :min="0.1" :max="1" :step="0.1" :precision="1" />
+          <el-input-number v-model="form.discountPercent" :min="0.01" :max="0.99" :step="0.1" :precision="2" />
           <span style="margin-left: 8px; color: #999">例：0.8 表示 8 折</span>
         </el-form-item>
         <el-form-item label="满减门槛" v-if="form.type === 2 || form.type === 3">
-          <el-input-number v-model="form.threshold" :min="0" :step="10" />
+          <el-input-number v-model="form.threshold" :min="0.01" :step="10" :precision="2" />
         </el-form-item>
         <el-form-item label="减免金额" v-if="form.type === 2">
-          <el-input-number v-model="form.reduce" :min="0" :step="1" />
+          <el-input-number v-model="form.reduce" :min="0.01" :step="1" :precision="2" />
         </el-form-item>
         <!-- 审计修复（P1-5）：满赠（type=3）规则此前未提供任何输入项，ruleJson 恒为空 {} -->
         <!-- 第8批 P0：19 位雪花 ID 必须用字符串输入，避免 el-input-number 的 JS Number 精度截断 -->
         <el-form-item label="赠品商品ID" v-if="form.type === 3">
-          <el-input v-model.trim="form.giftProductId" maxlength="19" placeholder="请输入赠品商品 ID（数字字符串）" />
+          <el-input v-model.trim="form.giftProductId" maxlength="19" inputmode="numeric" placeholder="请输入赠品商品 ID（数字字符串）" />
         </el-form-item>
         <el-form-item label="赠品SKU ID" v-if="form.type === 3">
-          <el-input v-model.trim="form.giftSkuId" maxlength="19" placeholder="请输入赠品 SKU ID（数字字符串）" />
+          <el-input v-model.trim="form.giftSkuId" maxlength="19" inputmode="numeric" placeholder="请输入赠品 SKU ID（数字字符串）" />
         </el-form-item>
         <el-form-item label="赠送数量" v-if="form.type === 3">
-          <el-input-number v-model="form.giftQuantity" :min="1" />
+          <el-input-number v-model="form.giftQuantity" :min="1" :max="99" />
         </el-form-item>
         <el-form-item label="套餐价" v-if="form.type === 4">
-          <el-input-number v-model="form.packagePrice" :min="0" :step="1" />
+          <el-input-number v-model="form.packagePrice" :min="0.01" :step="1" :precision="2" />
         </el-form-item>
         <el-form-item label="开始时间" required>
           <el-date-picker v-model="form.startTime" type="datetime" format="YYYY-MM-DD HH:mm:ss" value-format="YYYY-MM-DDTHH:mm:ss" />
@@ -94,6 +94,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
 import request from '@/api/admin'
+import { parseApiJsonSafe } from '@/utils/safeJson'
 
 const list = ref([])
 const shops = ref([])
@@ -173,7 +174,8 @@ function editRow(row) {
   editing.value = true
   form.value = { ...emptyForm(), ...row }
   try {
-    const rule = JSON.parse(row.ruleJson || '{}')
+    // 第10批 P0：保留雪花 ID 字符串精度，禁止原生 JSON.parse 将 19 位 ID 转 Number
+    const rule = parseApiJsonSafe(row.ruleJson || '{}')
     if (rule.discountPercent != null) form.value.discountPercent = rule.discountPercent
     if (rule.threshold != null) form.value.threshold = rule.threshold
     if (rule.reduce != null) form.value.reduce = rule.reduce
@@ -218,6 +220,27 @@ async function submit() {
   }
   if (!form.value.startTime || !form.value.endTime) {
     ElMessage.warning('请选择活动开始/结束时间')
+    return
+  }
+  if (new Date(form.value.endTime).getTime() <= new Date(form.value.startTime).getTime()) {
+    ElMessage.warning('活动结束时间必须晚于开始时间')
+    return
+  }
+  if (form.value.type === 1) {
+    const dp = Number(form.value.discountPercent)
+    if (!(dp > 0 && dp < 1)) {
+      ElMessage.warning('折扣比例必须在 0 到 1 之间（不含 1）')
+      return
+    }
+  }
+  if (form.value.type === 2) {
+    if (!(Number(form.value.threshold) > 0) || !(Number(form.value.reduce) > 0)) {
+      ElMessage.warning('满减门槛与减免金额必须大于 0')
+      return
+    }
+  }
+  if (form.value.type === 4 && !(Number(form.value.packagePrice) > 0)) {
+    ElMessage.warning('套餐价必须大于 0')
     return
   }
   if (form.value.type === 3) {

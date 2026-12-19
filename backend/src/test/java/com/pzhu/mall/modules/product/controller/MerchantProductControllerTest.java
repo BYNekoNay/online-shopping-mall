@@ -143,7 +143,7 @@ class MerchantProductControllerTest {
     @Test
     void create_validJsonArrayImages_kept() {
         MerchantProductController.CreateProductDTO dto = baseDto();
-        dto.setImages("[\"a.jpg\",\"b.jpg\"]");
+        dto.setImages("[\"https://cdn.example.com/a.jpg\",\"/b.jpg\"]");
 
         Product created = new Product();
         created.setId(4L);
@@ -153,7 +153,32 @@ class MerchantProductControllerTest {
         controller.create(dto);
 
         verify(productService).createWithSkus(
-                argThat(p -> "[\"a.jpg\",\"b.jpg\"]".equals(p.getImages())), any());
+                argThat(p -> "[\"https://cdn.example.com/a.jpg\",\"/b.jpg\"]".equals(p.getImages())), any());
+    }
+
+    @Test
+    void create_unsafeImageUrl_throwsParamError() {
+        // 第10批 P0：主图/图集/SKU 图片必须通过 ImageUrlValidator（拒绝 javascript: 与协议相对 //）
+        MerchantProductController.CreateProductDTO dto1 = baseDto();
+        dto1.setMainImage("javascript:alert(1)");
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> controller.create(dto1)).getCode());
+
+        MerchantProductController.CreateProductDTO dto2 = baseDto();
+        dto2.setImages("[\"//evil.com/x.jpg\"]");
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> controller.create(dto2)).getCode());
+
+        MerchantProductController.CreateProductDTO dto3 = baseDto();
+        MerchantProductController.SkuDTO sku = new MerchantProductController.SkuDTO();
+        sku.setSpecJson("颜色:红");
+        sku.setPrice(new BigDecimal("10"));
+        sku.setStock(5);
+        sku.setImage("javascript:alert(2)");
+        dto3.setSkus(java.util.List.of(sku));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> controller.create(dto3)).getCode());
+        verify(productService, never()).createWithSkus(any(), any());
     }
 
     @Test

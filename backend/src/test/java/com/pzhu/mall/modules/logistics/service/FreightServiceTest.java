@@ -47,7 +47,7 @@ class FreightServiceTest {
         // 未配置模板默认免运费
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.emptyList());
 
-        assertEquals(BigDecimal.ZERO, service.calculate(1L, "广东", new BigDecimal("100")));
+        assertEquals(new BigDecimal("0.00"), service.calculate(1L, "广东", new BigDecimal("100")));
     }
 
     @Test
@@ -60,7 +60,7 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("10"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(BigDecimal.ZERO, service.calculate(1L, "广东", new BigDecimal("100")));
+        assertEquals(new BigDecimal("0.00"), service.calculate(1L, "广东", new BigDecimal("100")));
     }
 
     @Test
@@ -72,7 +72,7 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("10"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("10"), service.calculate(1L, "广东", new BigDecimal("100")));
+        assertEquals(new BigDecimal("10.00"), service.calculate(1L, "广东", new BigDecimal("100")));
     }
 
     @Test
@@ -85,7 +85,7 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("15"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("8"), service.calculate(1L, "广东", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8.00"), service.calculate(1L, "广东", new BigDecimal("50")));
     }
 
     @Test
@@ -98,7 +98,7 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("15"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("15"), service.calculate(1L, "黑龙江", new BigDecimal("50")));
+        assertEquals(new BigDecimal("15.00"), service.calculate(1L, "黑龙江", new BigDecimal("50")));
     }
 
     @Test
@@ -111,7 +111,7 @@ class FreightServiceTest {
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
         // "未知省" 不在映射 → region=default → 无匹配 → 默认 12
-        assertEquals(new BigDecimal("12"), service.calculate(1L, "未知省", new BigDecimal("50")));
+        assertEquals(new BigDecimal("12.00"), service.calculate(1L, "未知省", new BigDecimal("50")));
     }
 
     @Test
@@ -123,7 +123,7 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("10"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("10"), service.calculate(1L, "广东", new BigDecimal("50")));
+        assertEquals(new BigDecimal("10.00"), service.calculate(1L, "广东", new BigDecimal("50")));
     }
 
     @Test
@@ -155,9 +155,9 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("15"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("8"), service.calculate(1L, "广东省", new BigDecimal("50")));
-        assertEquals(new BigDecimal("6"), service.calculate(1L, "北京市", new BigDecimal("50")));
-        assertEquals(new BigDecimal("8"), service.calculate(1L, " 广东 ", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8.00"), service.calculate(1L, "广东省", new BigDecimal("50")));
+        assertEquals(new BigDecimal("6.00"), service.calculate(1L, "北京市", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8.00"), service.calculate(1L, " 广东 ", new BigDecimal("50")));
     }
 
     @Test
@@ -170,11 +170,11 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("15"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("8"), service.calculate(1L, "广西壮族自治区", new BigDecimal("50")));
-        assertEquals(new BigDecimal("12"), service.calculate(1L, "新疆维吾尔自治区", new BigDecimal("50")));
-        assertEquals(new BigDecimal("12"), service.calculate(1L, "宁夏回族自治区", new BigDecimal("50")));
-        assertEquals(new BigDecimal("6"), service.calculate(1L, "内蒙古自治区", new BigDecimal("50")));
-        assertEquals(new BigDecimal("8"), service.calculate(1L, "香港特别行政区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8.00"), service.calculate(1L, "广西壮族自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("12.00"), service.calculate(1L, "新疆维吾尔自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("12.00"), service.calculate(1L, "宁夏回族自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("6.00"), service.calculate(1L, "内蒙古自治区", new BigDecimal("50")));
+        assertEquals(new BigDecimal("8.00"), service.calculate(1L, "香港特别行政区", new BigDecimal("50")));
     }
 
     @Test
@@ -188,7 +188,7 @@ class FreightServiceTest {
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
         assertDoesNotThrow(() -> service.calculate(1L, null, new BigDecimal("50")));
-        assertEquals(new BigDecimal("15"), service.calculate(1L, null, new BigDecimal("50")));
+        assertEquals(new BigDecimal("15.00"), service.calculate(1L, null, new BigDecimal("50")));
     }
 
     @Test
@@ -200,7 +200,7 @@ class FreightServiceTest {
         t.setDefaultFee(new BigDecimal("15"));
         when(freightTemplateMapper.selectList(any())).thenReturn(Collections.singletonList(t));
 
-        assertEquals(new BigDecimal("15"), service.calculate(1L, "   ", new BigDecimal("50")));
+        assertEquals(new BigDecimal("15.00"), service.calculate(1L, "   ", new BigDecimal("50")));
     }
 
     @Test

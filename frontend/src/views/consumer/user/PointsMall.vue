@@ -53,6 +53,17 @@
             </el-col>
           </el-row>
           <el-empty v-if="goodsList.length === 0" description="暂无可兑换商品" />
+          <div v-if="total > 0" style="display: flex; justify-content: flex-end; margin-top: 8px">
+            <el-pagination
+              v-model:current-page="pageNum"
+              v-model:page-size="pageSize"
+              :page-sizes="[8, 12, 24]"
+              :total="total"
+              layout="total, sizes, prev, pager, next"
+              @current-change="loadGoods"
+              @size-change="handleSizeChange"
+            />
+          </div>
         </el-tab-pane>
 
         <el-tab-pane label="兑换记录" name="logs">
@@ -82,6 +93,9 @@ const goodsList = ref([])
 const logs = ref([])
 const myPoints = ref(0)
 const exchangingId = ref(null)
+const pageNum = ref(1)
+const pageSize = ref(12)
+const total = ref(0)
 
 /** 积分商品图兜底。 */
 function resolvedGoodsImage(g) {
@@ -98,11 +112,19 @@ function handleImgError(event) {
 
 async function loadGoods() {
   try {
-    const data = await getPointsGoods(1, 12)
-    goodsList.value = data.records || []
+    const data = await getPointsGoods(pageNum.value, pageSize.value)
+    goodsList.value = data?.records || []
+    total.value = Number(data?.total ?? goodsList.value.length) || 0
   } catch {
     goodsList.value = []
+    total.value = 0
   }
+}
+
+function handleSizeChange(size) {
+  pageSize.value = size
+  pageNum.value = 1
+  loadGoods()
 }
 
 async function loadLogs() {

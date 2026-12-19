@@ -606,6 +606,57 @@ class RefundServiceTest {
         verify(refundMapper, never()).selectList(any());
     }
 
+    // ==================== 第10批 P0：累计退款上限 ====================
+
+    @Test
+    void apply_cumulativeApprovedRefund_exceedsRemaining_throws() {
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        OrderItem item = lineItem(30L, 5L, new BigDecimal("100.00"), 1);
+        when(orderItemMapper.selectById(30L)).thenReturn(item);
+        // 已同意退款 120，剩余可退 80；本行商品金额 100，但最多只能退 80
+        Refund approved = refund(90L, 5L, 1);
+        approved.setAmount(new BigDecimal("120.00"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(approved));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, 30L, new BigDecimal("80.01"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("剩余可退金额"));
+        verify(refundMapper, never()).insert(any(Refund.class));
+        verify(valueOperations, never()).setIfAbsent(anyString(), anyString(), anyLong(), any());
+    }
+
+    @Test
+    void apply_cumulativeApprovedRefund_withinRemaining_succeeds() {
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        OrderItem item = lineItem(30L, 5L, new BigDecimal("100.00"), 1);
+        when(orderItemMapper.selectById(30L)).thenReturn(item);
+        Refund approved = refund(90L, 5L, 1);
+        approved.setAmount(new BigDecimal("120.00"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(approved));
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+
+        service.apply(applyDto(5L, 30L, new BigDecimal("80.00")));
+
+        ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
+        verify(refundMapper).insert(captor.capture());
+        assertEquals(new BigDecimal("80.00"), captor.getValue().getAmount());
+    }
+
+    @Test
+    void apply_fullyRefunded_throwsNoRefundableAmount() {
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        Refund approved = refund(90L, 5L, 1);
+        approved.setAmount(new BigDecimal("200.00"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(approved));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, 30L, new BigDecimal("1.00"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("无可退金额"));
+        verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
     // ==================== helpers ====================
 
     private static RefundApplyDTO applyDto(Long orderId, Long orderItemId, BigDecimal amount) {

@@ -19,6 +19,7 @@ import com.pzhu.mall.security.LoginUserContext;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -68,7 +69,7 @@ public class OrderEstimateController {
 
     @Operation(summary = "订单估价（按店铺分组）")
     @PostMapping
-    public Result<List<OrderEstimateVO>> estimate(@RequestBody EstimateRequest request) {
+    public Result<List<OrderEstimateVO>> estimate(@Validated @RequestBody EstimateRequest request) {
         Long userId = LoginUserContext.getCurrentUserId();
 
         // 获取收货地址信息
@@ -200,7 +201,6 @@ public class OrderEstimateController {
             // 积分抵扣（FRONT-07 修复：仅首个分组应用一次，与下单侧 H-5 语义对齐）
             BigDecimal pointsDeduct = BigDecimal.ZERO;
             if (Boolean.TRUE.equals(request.getUsePoints()) && !pointsProcessed) {
-                pointsProcessed = true;
                 // 第7批 P2-1：积分抵扣上限按折后剩余应付钳制，与 OrderGroupProcessor 同口径
                 BigDecimal remaining = goodsAmount.add(freightAmount)
                         .subtract(promotionDiscount)
@@ -210,6 +210,11 @@ public class OrderEstimateController {
                 pointsDeduct = deductResult[0];
                 if (pointsDeduct.compareTo(remaining) > 0) {
                     pointsDeduct = remaining;
+                }
+                // 第10批 P1：金额先按分向下取整，避免浮点尾差多扣积分
+                pointsDeduct = pointsDeduct.setScale(2, java.math.RoundingMode.DOWN);
+                if (pointsDeduct.compareTo(BigDecimal.ZERO) > 0) {
+                    pointsProcessed = true;
                 }
             }
 
@@ -241,6 +246,7 @@ public class OrderEstimateController {
 
     public static class EstimateRequest {
         private Long addressId;
+        @javax.validation.Valid
         private List<ProductItemDTO> productItems;
         private Long couponId;
         private Boolean usePoints;

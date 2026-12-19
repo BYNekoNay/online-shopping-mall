@@ -15,8 +15,8 @@
     "test:e2e": "playwright test -c e2e/playwright.config.js",
     "test:e2e:headed": "playwright test -c e2e/playwright.config.js --headed",
     "test:all": "npm test && npm run test:api && npm run test:e2e",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "lint": "cross-env ESLINT_USE_FLAT_CONFIG=true eslint .",
+    "lint:fix": "cross-env ESLINT_USE_FLAT_CONFIG=true eslint . --fix",
     "format": "prettier --write src/",
     "format:check": "prettier --check src/"
   },
@@ -37,6 +37,7 @@
     "@playwright/test": "^1.62.1",
     "@vitejs/plugin-vue": "^5.0.4",
     "@vue/test-utils": "^2.4.5",
+    "cross-env": "^7.0.3",
     "eslint": "^8.57.1",
     "eslint-plugin-vue": "^9.33.0",
     "jsdom": "^24.0.0",

@@ -242,6 +242,8 @@ public class OrderGroupProcessor {
             if (pointsDeduct.compareTo(remaining) > 0) {
                 pointsDeduct = remaining;
             }
+            // 第10批 P1：按分向下取整后再换算积分，防止浮点尾差多扣
+            pointsDeduct = pointsDeduct.setScale(2, java.math.RoundingMode.DOWN);
             // 按钳制后的金额反算实际扣除积分（100 积分 = 1 元），避免多扣
             pointsUsed = pointsDeduct.multiply(BigDecimal.valueOf(100)).intValue();
         }

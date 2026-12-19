@@ -74,6 +74,38 @@ public class MerchantProductController {
         return trimmed;
     }
 
+    /**
+     * 第10批 P0：商品主图、图集 JSON 数组元素、SKU 图片统一走 ImageUrlValidator，
+     * 阻断 javascript:、data: 与协议相对 //evil.com 等危险地址。
+     */
+    private String validateAndNormalizeImages(CreateProductDTO dto) {
+        com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getMainImage(), "商品主图");
+        String normalized = normalizeImagesJson(dto.getImages());
+        if (normalized != null) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode node = JSON_MAPPER.readTree(normalized);
+                for (com.fasterxml.jackson.databind.JsonNode item : node) {
+                    if (!item.isTextual()) {
+                        throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图集 images 元素必须为图片地址字符串");
+                    }
+                    com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(item.asText(), "商品图集图片");
+                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图集 images 解析失败");
+            }
+        }
+        if (dto.getSkus() != null) {
+            for (SkuDTO skuDto : dto.getSkus()) {
+                if (skuDto != null) {
+                    com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(skuDto.getImage(), "SKU图片");
+                }
+            }
+        }
+        return normalized;
+    }
+
     @Resource
     private ProductService productService;
 
@@ -88,6 +120,20 @@ public class MerchantProductController {
      * <p>StockService 的库存 key（mall:stock:{skuId} / mall:stock:product:{productId}）
      * 由 DB 懒加载，此处删除 key 触发下次扣减时从 DB 重新加载，避免 Redis/DB 库存永久漂移。</p>
      */
+    private void evictSimilarCache(Long productId) {
+        if (stringRedisTemplate == null || productId == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.delete(com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND
+                    + ":similar:" + productId);
+            stringRedisTemplate.delete(com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND
+                    + ":similar:empty:" + productId);
+        } catch (Exception e) {
+            log.warn("[商品] 清理相似推荐缓存失败 productId={}（24h TTL 兜底）", productId, e);
+        }
+    }
+
     private void evictStockRedisKey(Long skuId, Long productId) {
         try {
             if (skuId != null) {
@@ -127,7 +173,7 @@ public class MerchantProductController {
 
     /** 第7批 P2-11：由 SKU 列表汇总商品级库存（SUM）与最低价（MIN）。 */
     private void applySkuSummaryToProduct(Product product, List<SkuDTO> skus) {
-        int totalStock = 0;
+        long totalStock = 0L;
         java.math.BigDecimal minPrice = null;
         for (SkuDTO s : skus) {
             if (s == null) {
@@ -135,12 +181,16 @@ public class MerchantProductController {
             }
             if (s.getStock() != null) {
                 totalStock += s.getStock();
+                // 第10批 P1：long 累加并校验不超 Integer.MAX_VALUE，防止 int 溢出变负数
+                if (totalStock > Integer.MAX_VALUE) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "SKU 库存合计超过系统上限");
+                }
             }
             if (s.getPrice() != null && (minPrice == null || s.getPrice().compareTo(minPrice) < 0)) {
                 minPrice = s.getPrice();
             }
         }
-        product.setStock(totalStock);
+        product.setStock((int) totalStock);
         if (minPrice != null) {
             product.setPrice(minPrice);
         }
@@ -152,12 +202,13 @@ public class MerchantProductController {
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);
 
+        String normalizedImages = validateAndNormalizeImages(dto);
         Product product = new Product();
         product.setShopId(shopId);
         product.setCategoryId(dto.getCategoryId());
         product.setName(dto.getName());
         product.setMainImage(dto.getMainImage());
-        product.setImages(normalizeImagesJson(dto.getImages()));
+        product.setImages(normalizedImages);
         product.setDetail(dto.getDetail());
         product.setPrice(dto.getPrice());
         product.setOriginalPrice(dto.getOriginalPrice());
@@ -201,10 +252,11 @@ public class MerchantProductController {
             throw new BusinessException(ErrorCode.PRODUCT_NOT_FOUND);
         }
 
+        String normalizedImages = validateAndNormalizeImages(dto);
         product.setCategoryId(dto.getCategoryId());
         product.setName(dto.getName());
         product.setMainImage(dto.getMainImage());
-        product.setImages(normalizeImagesJson(dto.getImages()));
+        product.setImages(normalizedImages);
         product.setDetail(dto.getDetail());
         product.setPrice(dto.getPrice());
         product.setOriginalPrice(dto.getOriginalPrice());
@@ -336,8 +388,14 @@ public class MerchantProductController {
                     productService.getProductMapper().updateById(product);
                 }
 
-                if ("delete".equals(action)) {
-                    // 审计修复（P1-6）：删除商品必须级联软删其全部 SKU，
+                // 第10批 P1：商品下架/删除后清理相似推荐缓存，防止下架商品继续被推荐
+                if ("off".equals(action) || "delete".equals(action)) {
+                    Long evictPid = productId;
+                    com.pzhu.mall.common.util.AfterCommitExecutor.run(
+                            () -> evictSimilarCache(evictPid),
+                            "商品下架/删除后清理相似推荐缓存 productId=" + evictPid);
+                    if ("delete".equals(action)) {
+                        // 审计修复（P1-6）：删除商品必须级联软删其全部 SKU，
                     // 否则 SKU 仍可被加购/下单；并在事务提交后失效商品与各 SKU 的库存缓存
                     List<Sku> skus = productService.getSkuMapper().selectList(
                             new LambdaQueryWrapper<Sku>()
@@ -356,6 +414,7 @@ public class MerchantProductController {
                     com.pzhu.mall.common.util.AfterCommitExecutor.run(
                             () -> evictStockRedisKey(null, evictProductId),
                             "商品删除后失效商品库存 key productId=" + evictProductId);
+                    }
                 }
                 successCount++;
             } catch (Exception e) {

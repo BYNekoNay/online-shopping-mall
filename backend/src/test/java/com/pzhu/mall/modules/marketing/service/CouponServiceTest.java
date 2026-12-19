@@ -55,9 +55,9 @@ class CouponServiceTest {
     @Test
     void calculateDiscount_meetsThreshold_returnsDiscount() {
         when(couponMapper.selectById(1L)).thenReturn(coupon("{\"threshold\":100,\"discount\":20}"));
-        assertEquals(new BigDecimal(20), service.calculateDiscount(1L, new BigDecimal("150")));
+        assertEquals(new BigDecimal("20.00"), service.calculateDiscount(1L, new BigDecimal("150")));
         // 恰好等于门槛也可用
-        assertEquals(new BigDecimal(20), service.calculateDiscount(1L, new BigDecimal("100")));
+        assertEquals(new BigDecimal("20.00"), service.calculateDiscount(1L, new BigDecimal("100")));
     }
 
     @Test
@@ -82,7 +82,7 @@ class CouponServiceTest {
 
     @Test
     void calculateDiscount_stringRule_noDbAccess() {
-        assertEquals(new BigDecimal(30),
+        assertEquals(new BigDecimal("30.00"),
                 service.calculateDiscount("{\"threshold\":200,\"discount\":30}", new BigDecimal("250")));
         assertEquals(BigDecimal.ZERO,
                 service.calculateDiscount("{\"threshold\":200,\"discount\":30}", new BigDecimal("100")));
@@ -258,7 +258,7 @@ class CouponServiceTest {
         when(userCouponMapper.selectById(7L)).thenReturn(userCoupon(7L, 100L));
         when(couponMapper.selectById(1L)).thenReturn(c);
 
-        assertEquals(new BigDecimal(20),
+        assertEquals(new BigDecimal("20.00"),
                 service.calculateDiscountByUserCoupon(7L, new BigDecimal("150"), 100L, 10L, List.of(1L)));
     }
 
@@ -282,7 +282,7 @@ class CouponServiceTest {
         when(userCouponMapper.selectById(7L)).thenReturn(userCoupon(7L, 100L));
         when(couponMapper.selectById(1L)).thenReturn(c);
 
-        assertEquals(new BigDecimal(20),
+        assertEquals(new BigDecimal("20.00"),
                 service.calculateDiscountByUserCoupon(7L, new BigDecimal("150"), 100L, null, List.of(1L, 5L)));
     }
 
@@ -472,6 +472,35 @@ class CouponServiceTest {
         service.create(c);
 
         verify(couponMapper).insert(c);
+    }
+
+    // ==================== 第10批 P0：品类券字符串 categoryId 兼容 ====================
+
+    @Test
+    void calculateByUserCoupon_categoryCouponStringCategoryId_returnsDiscount() {
+        // 雪花 ID 以字符串形式存入规则 JSON，仍需正确命中品类
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20,\"categoryId\":\"500000000000000005\"}");
+        c.setType(3);
+        when(userCouponMapper.selectById(7L)).thenReturn(userCoupon(7L, 100L));
+        when(couponMapper.selectById(1L)).thenReturn(c);
+
+        assertEquals(new BigDecimal("20.00"),
+                service.calculateDiscountByUserCoupon(7L, new BigDecimal("150"), 100L, null,
+                        List.of(1L, 500000000000000005L)));
+    }
+
+    @Test
+    void create_categoryCouponInvalidCategoryId_throws() {
+        // 非法 categoryId 必须在保存阶段即拦截，避免结算时静默变成 0 折扣
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20,\"categoryId\":\"not-a-number\"}");
+        c.setName("非法品类券");
+        c.setType(3);
+        c.setValidFrom(LocalDateTime.now().minusDays(1));
+        c.setValidTo(LocalDateTime.now().plusDays(7));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(c));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).insert(any());
     }
 
     // ==================== helpers ====================

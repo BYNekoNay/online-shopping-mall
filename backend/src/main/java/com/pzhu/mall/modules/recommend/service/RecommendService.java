@@ -170,6 +170,12 @@ public class RecommendService {
      */
     public List<RecommendVO> similar(Long productId, Integer num) {
         int limit = num != null ? num : DEFAULT_RECOMMEND_NUM;
+        // 第10批 P1：入口校验目标商品存在且可见（ONLINE 且未软删），下架/删除商品不再返回相似推荐
+        Product current = productId != null ? productMapper.selectById(productId) : null;
+        if (current == null || !isVisible(current)) {
+            log.info("[推荐-相似商品] 商品={} 不存在或已下架，返回空列表", productId);
+            return List.of();
+        }
 
         // 1. 优先读 Redis 缓存
         List<RecommendVO> cached = readSimilarFromRedis(productId, limit);
@@ -215,7 +221,6 @@ public class RecommendService {
         }
 
         // 3. 兜底：同分类热门商品
-        Product current = productMapper.selectById(productId);
         if (current != null) {
             log.info("[推荐-相似商品] 商品={} 无相似结果，使用同分类热门兜底", productId);
             Page<Product> similarHotPage = new Page<>(1, limit);

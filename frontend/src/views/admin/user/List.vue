@@ -18,13 +18,20 @@
             :model-value="row.role"
             size="small"
             style="width: 100px; margin-right: 6px"
+            :disabled="updatingUserId === row.id"
             @change="(val) => changeRole(row, val)"
           >
             <el-option label="消费者" :value="1" />
             <el-option label="商家" :value="2" />
             <el-option label="管理员" :value="3" />
           </el-select>
-          <el-button size="small" :type="row.status === 1 ? 'warning' : 'success'" @click="toggleStatus(row)">
+          <el-button
+            size="small"
+            :type="row.status === 1 ? 'warning' : 'success'"
+            :loading="updatingUserId === row.id"
+            :disabled="updatingUserId === row.id"
+            @click="toggleStatus(row)"
+          >
             {{ row.status === 1 ? '禁用' : '启用' }}
           </el-button>
           <el-button size="small" type="primary" plain @click="showDetail(row.id)">详情</el-button>
@@ -83,6 +90,7 @@ const pageSize = ref(10)
 const total = ref(0)
 const roleMap = { 1: '消费者', 2: '商家', 3: '管理员' }
 const filters = ref({ role: null, status: null, keyword: '' })
+const updatingUserId = ref(null)
 
 const searchFields = [
   {
@@ -154,28 +162,46 @@ function handlePageChange(page) {
 }
 
 async function toggleStatus(row) {
+  if (updatingUserId.value != null) return
   const action = row.status === 1 ? '禁用' : '启用'
   try {
     await ElMessageBox.confirm(`确认${action}用户 ${row.username}？`, '提示', { type: 'warning' })
+  } catch {
+    return
+  }
+  updatingUserId.value = row.id
+  try {
     await request.updateUserStatus(row.id, { status: row.status === 1 ? 0 : 1 })
     ElMessage.success(`${action}成功`)
     load()
-  } catch {}
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    updatingUserId.value = null
+  }
 }
 
 async function changeRole(row, role) {
+  if (updatingUserId.value != null) return
   const original = row.role
   if (Number(original) === Number(role)) return
   try {
     await ElMessageBox.confirm(`确认将用户 ${row.username} 的角色改为「${roleMap[role]}」？`, '提示', {
       type: 'warning'
     })
+  } catch {
+    return
+  }
+  updatingUserId.value = row.id
+  try {
     await request.updateUserRole(row.id, { role })
     // 审计修复（P1-7）：接口成功后手动回写，单向绑定下不会自动更新
     row.role = role
     ElMessage.success('角色修改成功，该用户需重新登录后生效')
   } catch {
-    // 取消/失败：下拉保持原值（单向绑定，无需回滚数据）
+    // 失败：下拉保持原值（单向绑定，无需回滚数据）
+  } finally {
+    updatingUserId.value = null
   }
 }
 

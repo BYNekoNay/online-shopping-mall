@@ -4,7 +4,7 @@
       <h3>{{ isEdit ? '编辑商品' : '发布商品' }}</h3>
       <el-form :model="form" label-width="120px" style="max-width: 800px; margin-top: 20px">
         <el-form-item label="商品名称" required>
-          <el-input v-model="form.name" placeholder="请输入商品名称" />
+          <el-input v-model="form.name" maxlength="200" show-word-limit placeholder="请输入商品名称" />
         </el-form-item>
         <el-form-item label="分类" required>
           <!-- 审计修复（P1-1）：原 el-select 只平铺一级分类，15 个二级分类全部不可选 -->
@@ -18,19 +18,19 @@
           />
         </el-form-item>
         <el-form-item label="价格" required>
-          <el-input-number v-model="form.price" :min="0" :step="0.01" :precision="2" />
+          <el-input-number v-model="form.price" :min="0.01" :step="0.01" :precision="2" />
         </el-form-item>
         <el-form-item label="原价">
-          <el-input-number v-model="form.originalPrice" :min="0" :step="0.01" :precision="2" />
+          <el-input-number v-model="form.originalPrice" :min="0.01" :step="0.01" :precision="2" />
         </el-form-item>
         <el-form-item label="库存" required>
           <el-input-number v-model="form.stock" :min="0" />
         </el-form-item>
         <el-form-item label="商品主图">
-          <el-input v-model="form.mainImage" placeholder="请输入图片URL" />
+          <el-input v-model="form.mainImage" maxlength="255" show-word-limit placeholder="请输入图片URL" />
         </el-form-item>
         <el-form-item label="商品图片">
-          <el-input v-model="form.images" placeholder="多张图片用逗号分隔" />
+          <el-input v-model="form.images" maxlength="4000" placeholder="多张图片用逗号分隔" />
         </el-form-item>
         <el-form-item label="商品详情">
           <!-- C-3：富文本编辑器替换 textarea -->
@@ -61,10 +61,16 @@
         <!-- SKU 列表 -->
         <el-form-item label="规格 SKU">
           <div v-for="(sku, idx) in form.skus" :key="idx" class="sku-row">
-            <el-input v-model="sku.specJson" placeholder="规格描述，如：颜色:红色;尺码:M" style="width: 220px" />
-            <el-input-number v-model="sku.price" :min="0" :step="0.01" :precision="2" placeholder="价格" />
+            <el-input
+              v-model="sku.specJson"
+              maxlength="500"
+              show-word-limit
+              placeholder="规格描述，如：颜色:红色;尺码:M"
+              style="width: 220px"
+            />
+            <el-input-number v-model="sku.price" :min="0.01" :step="0.01" :precision="2" placeholder="价格" />
             <el-input-number v-model="sku.stock" :min="0" placeholder="库存" />
-            <el-input v-model="sku.image" placeholder="SKU图片URL" style="width: 180px" />
+            <el-input v-model="sku.image" maxlength="255" placeholder="SKU图片URL" style="width: 180px" />
             <el-button type="danger" size="small" @click="removeSku(idx)">删除</el-button>
           </div>
           <el-button type="primary" size="small" @click="addSku">添加规格</el-button>
@@ -116,7 +122,7 @@ onBeforeUnmount(() => {
 const form = ref({
   name: '',
   categoryId: null,
-  price: 0,
+  price: 0.01,
   originalPrice: null,
   stock: 0,
   mainImage: '',
@@ -130,7 +136,7 @@ function resetForm() {
   form.value = {
     name: '',
     categoryId: null,
-    price: 0,
+    price: 0.01,
     originalPrice: null,
     stock: 0,
     mainImage: '',
@@ -189,7 +195,7 @@ watch(
 )
 
 function addSku() {
-  form.value.skus.push({ specJson: '', price: 0, stock: 0, image: '' })
+  form.value.skus.push({ specJson: '', price: 0.01, stock: 0, image: '' })
 }
 
 function removeSku(idx) {
@@ -234,29 +240,58 @@ function parseImagesToText(images) {
 }
 
 async function handleSubmit() {
-  if (!form.value.name || !form.value.categoryId) {
+  if (submitting.value) return
+  const name = String(form.value.name || '').trim()
+  if (!name || !form.value.categoryId) {
     ElMessage.warning('请填写必填项')
     return
+  }
+  if (name.length > 200) {
+    ElMessage.warning('商品名称最长200字符')
+    return
+  }
+  const price = Number(form.value.price)
+  if (!Number.isFinite(price) || price < 0.01) {
+    ElMessage.warning('商品价格必须大于等于 0.01')
+    return
+  }
+  if (form.value.originalPrice != null && Number(form.value.originalPrice) < 0.01) {
+    ElMessage.warning('原价必须大于等于 0.01')
+    return
+  }
+  const normalizedSkus = []
+  for (const s of form.value.skus || []) {
+    const specJson = String(s.specJson || '').trim()
+    if (!specJson) {
+      ElMessage.warning('请填写规格描述，或删除空白规格行')
+      return
+    }
+    const skuPrice = Number(s.price)
+    if (!Number.isFinite(skuPrice) || skuPrice < 0.01) {
+      ElMessage.warning('SKU 价格必须大于等于 0.01')
+      return
+    }
+    normalizedSkus.push({
+      id: s.id ?? null,
+      specJson,
+      price: skuPrice,
+      stock: Number(s.stock) || 0,
+      image: String(s.image || '').trim()
+    })
   }
   submitting.value = true
   try {
     const payload = {
-      name: form.value.name,
+      name,
       categoryId: form.value.categoryId,
-      price: form.value.price,
+      price,
       originalPrice: form.value.originalPrice,
       stock: form.value.stock,
-      mainImage: form.value.mainImage,
-      images: buildImagesJson(form.value.images),
+      mainImage: String(form.value.mainImage || '').trim(),
+      images: buildImagesJson(String(form.value.images || '').trim()),
       detail: form.value.detail,
       // 审计修复（P1-1）：把已有 SKU 的 id 一并回传，服务端原地更新而非软删重建
-      skus: form.value.skus.map((s) => ({
-        id: s.id ?? null,
-        specJson: s.specJson,
-        price: s.price,
-        stock: s.stock,
-        image: s.image
-      }))
+      skus: normalizedSkus
     }
     if (isEdit.value) {
       await request.updateProduct(route.query.id, payload)

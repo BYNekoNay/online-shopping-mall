@@ -179,4 +179,34 @@ public class UserService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "该手机号或邮箱已被他人使用");
         }
     }
+
+    /**
+     * 第10批 P1：修改密码（校验旧密码 + 新密码强度 + BCrypt 更新）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void changePassword(Long userId, String oldPassword, String newPassword) {
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        if (oldPassword == null || oldPassword.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "旧密码不能为空");
+        }
+        if (newPassword == null || newPassword.length() < 8 || newPassword.length() > 100) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "新密码长度须为 8~100 位");
+        }
+        User user = userMapper.selectById(userId);
+        if (user == null || Integer.valueOf(1).equals(user.getIsDeleted())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "用户不存在");
+        }
+        if (!ENCODER.matches(oldPassword, user.getPassword())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "旧密码不正确");
+        }
+        if (ENCODER.matches(newPassword, user.getPassword())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "新密码不能与旧密码相同");
+        }
+        userMapper.update(null, new LambdaUpdateWrapper<User>()
+                .set(User::getPassword, ENCODER.encode(newPassword))
+                .eq(User::getId, userId)
+                .eq(User::getIsDeleted, 0));
+    }
 }

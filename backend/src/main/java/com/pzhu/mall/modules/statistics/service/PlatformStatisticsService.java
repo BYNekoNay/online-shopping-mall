@@ -181,10 +181,10 @@ public class PlatformStatisticsService {
                         .ge(PageViewLog::getEnterTime, start)
                         .lt(PageViewLog::getEnterTime, end)
         );
-        // H-21 修复：UV 改为 SQL COUNT(DISTINCT) 聚合，不再全量加载日志进内存
+        // 第10批 P1：UV 纳入匿名访客（session_id），与同方法 PV/跳出率口径对齐
         long uv = firstLong(pageViewLogMapper.selectObjs(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PageViewLog>()
-                        .select("COUNT(DISTINCT user_id)")
+                        .select("COUNT(DISTINCT COALESCE(CONCAT('u:', user_id), CONCAT('s:', session_id)))")
                         .ge("enter_time", start)
                         .lt("enter_time", end)
         ));

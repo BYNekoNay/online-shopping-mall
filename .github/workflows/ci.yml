@@ -104,4 +104,9 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - run: docker compose config -q
+      - name: Validate compose file
+        env:
+          MYSQL_ROOT_PASSWORD: ci-placeholder-mysql-password
+          REDIS_PASSWORD: ci-placeholder-redis-password
+          JWT_SECRET: ci-placeholder-jwt-secret-at-least-32-bytes-long
+        run: docker compose config -q

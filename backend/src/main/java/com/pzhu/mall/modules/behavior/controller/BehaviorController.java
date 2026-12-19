@@ -144,6 +144,10 @@ public class BehaviorController {
                 .map(UserBehavior::getProductId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
+        // 第10批 P1：全部收藏记录 productId 为空时避免 selectBatchIds(空集合) 生成 IN () 报 500
+        if (productIds.isEmpty()) {
+            return Result.success(java.util.Collections.emptyList());
+        }
         List<Product> products = productMapper.selectBatchIds(productIds);
         // 按收藏顺序返回，过滤已删除商品（F-04 修复：返回轻量 FavoriteVO，避免 Product 大字段透出）
         Map<Long, Product> productMap = products.stream()

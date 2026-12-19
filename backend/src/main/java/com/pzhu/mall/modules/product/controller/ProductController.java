@@ -35,6 +35,21 @@ public class ProductController {
     @Resource
     private ReviewService reviewService;
 
+    @Resource
+    private com.pzhu.mall.modules.product.mapper.ProductMapper productMapper;
+
+    /** 第10批 P1：评价/评分仅允许访问存在且已上架的可见商品。 */
+    private void requireOnlineProduct(Long id) {
+        Product product = id == null ? null : productMapper.selectById(id);
+        if (product == null
+                || Integer.valueOf(1).equals(product.getIsDeleted())
+                || com.pzhu.mall.common.enums.ProductStatus.of(product.getStatus())
+                        != com.pzhu.mall.common.enums.ProductStatus.ONLINE) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.NOT_FOUND, "商品不存在或已下架");
+        }
+    }
+
     @Operation(summary = "商品列表/搜索（search 参数由 ProductQueryDTO.keyword 传递）")
     @GetMapping
     public Result<PageResult<ProductVO>> list(ProductQueryDTO query) {
@@ -101,6 +116,7 @@ public class ProductController {
         if (pageNum < 1) {
             pageNum = 1;
         }
+        requireOnlineProduct(id);
         // FRONT-04 修复：返回 ReviewVO（含 userNickname），评价人昵称真实展示
         return Result.success(reviewService.listByProduct(id, pageNum, pageSize));
     }
@@ -108,6 +124,7 @@ public class ProductController {
     @Operation(summary = "商品评分统计（平均分+评价数）")
     @GetMapping("/{id}/rating")
     public Result<ProductRatingVO> rating(@PathVariable Long id) {
+        requireOnlineProduct(id);
         return Result.success(reviewService.getProductRating(id));
     }
 }

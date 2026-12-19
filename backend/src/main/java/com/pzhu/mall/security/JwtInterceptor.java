@@ -12,6 +12,10 @@ public class JwtInterceptor implements HandlerInterceptor {
     private final JwtUtil jwtUtil;
     private final AccountStatusService accountStatusService;
 
+    /** 第10批 P1：JWT 黑名单（字段注入，保持既有构造函数签名兼容单测） */
+    @javax.annotation.Resource
+    private TokenBlacklistService tokenBlacklistService;
+
     private static final String[] WHITE_LIST = {
             "/api/auth/register",
             "/api/auth/login",
@@ -57,7 +61,8 @@ public class JwtInterceptor implements HandlerInterceptor {
                 if (authHeader != null && authHeader.startsWith("Bearer ")) {
                     String token = authHeader.substring(7);
                     try {
-                        if (!jwtUtil.isExpired(token)) {
+                        if (!jwtUtil.isExpired(token)
+                                && (tokenBlacklistService == null || !tokenBlacklistService.isRevoked(token))) {
                             var claims = jwtUtil.parseToken(token);
                             Long userId = Long.parseLong(claims.getSubject());
                             // 安全修复：角色以数据库/缓存中的最新值为准，不再信任 token 中的 role 声明
@@ -81,6 +86,10 @@ public class JwtInterceptor implements HandlerInterceptor {
             }
 
             String token = authHeader.substring(7);
+            // 第10批 P1：已登出/改密吊销的令牌立即失效
+            if (tokenBlacklistService != null && tokenBlacklistService.isRevoked(token)) {
+                throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);
+            }
             try {
                 if (jwtUtil.isExpired(token)) {
                     throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);

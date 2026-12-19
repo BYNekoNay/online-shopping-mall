@@ -259,6 +259,11 @@ public class PromotionService {
     @Transactional(rollbackFor = Exception.class)
     public void create(Promotion promotion) {
         validatePromotion(promotion);
+        // 第10批 P1：显式初始化状态与软删标记，避免依赖数据库默认值/请求体透传
+        if (promotion.getStatus() == null) {
+            promotion.setStatus(1);
+        }
+        promotion.setIsDeleted(0);
         promotionMapper.insert(promotion);
         log.info("[促销] 管理员创建促销 name={} type={} scope={}", promotion.getName(), promotion.getType(), promotion.getScope());
     }

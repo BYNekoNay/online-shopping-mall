@@ -52,6 +52,25 @@ public class BehaviorService {
     @Resource
     private com.pzhu.mall.modules.recommend.service.RecommendService recommendService;
 
+    /** 第10批 P1：离线刷新分布式互斥客户端（单测/未配置时可为 null，降级为 JVM 锁） */
+    @Resource
+    private org.redisson.api.RedissonClient redissonClient;
+
+    /**
+     * 第10批 P1：推荐准实时刷新独立有界线程池。
+     * 原实现使用 ForkJoinPool.commonPool()（公共池无界排队且与业务计算抢占），行为洪峰可能拖垮全局。
+     */
+    private static final java.util.concurrent.ThreadPoolExecutor RECOMMEND_REFRESH_EXECUTOR =
+            new java.util.concurrent.ThreadPoolExecutor(
+                    2, 4, 60L, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(200),
+                    r -> {
+                        Thread t = new Thread(r, "recommend-realtime-refresh");
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+
     /** 安全修复：单用户行为上报频率上限（10 分钟 300 条），防止脚本刷行为污染推荐矩阵 */
     private static final int BEHAVIOR_MAX_PER_WINDOW = 300;
     private static final Duration BEHAVIOR_WINDOW = Duration.ofMinutes(10);
@@ -175,16 +194,59 @@ public class BehaviorService {
             Boolean acquired = stringRedisTemplate.opsForValue()
                     .setIfAbsent(throttleKey, "1", Duration.ofMinutes(10));
             if (Boolean.TRUE.equals(acquired)) {
-                CompletableFuture.runAsync(() -> {
+                try {
+                    RECOMMEND_REFRESH_EXECUTOR.execute(() -> {
+                        // 第10批 P1：与离线全量/增量刷新互斥（先尝试同一把 Redisson 分布式锁，再取 JVM 锁）
+                        org.redisson.api.RLock distributedLock = null;
+                        boolean distributedAcquired = true;
+                        if (redissonClient != null) {
+                            try {
+                                distributedLock = redissonClient.getLock(
+                                        com.pzhu.mall.modules.recommend.task.RecommendRefreshTask.TASK_LOCK_KEY);
+                                distributedAcquired = distributedLock.tryLock(0, -1, java.util.concurrent.TimeUnit.SECONDS);
+                            } catch (Exception lockEx) {
+                                log.warn("[推荐-准实时] 获取分布式锁异常，降级仅使用本机锁", lockEx);
+                            }
+                        }
+                        if (!distributedAcquired) {
+                            log.info("[推荐-准实时] 离线刷新任务正在执行，用户={} 本次刷新跳过", userId);
+                            try {
+                                stringRedisTemplate.delete(throttleKey);
+                            } catch (Exception ignored) {
+                                // 失败等待 TTL 自动释放
+                            }
+                            return;
+                        }
+                        com.pzhu.mall.modules.recommend.service.RecommendCalculateService.REFRESH_LOCK.lock();
+                        try {
+                            recommendCalculateService.calculateForUser(userId);
+                            // 重算后清理该用户推荐 ZSet 缓存，使新结果立即生效（否则最多 24h 后才可见）
+                            recommendService.evictUserRecommendCache(userId);
+                        } catch (Exception e) {
+                            log.warn("[推荐-准实时] 用户={} 异步刷新失败（定时任务兜底）", userId, e);
+                        } finally {
+                            com.pzhu.mall.modules.recommend.service.RecommendCalculateService.REFRESH_LOCK.unlock();
+                            if (distributedLock != null) {
+                                try {
+                                    if (distributedLock.isHeldByCurrentThread()) {
+                                        distributedLock.unlock();
+                                    }
+                                } catch (Exception ignored) {
+                                    // watchdog 到期自动释放
+                                }
+                            }
+                        }
+                    });
+                    log.info("[推荐-准实时] 用户={} 已提交异步推荐刷新", userId);
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    // 有界队列已满：释放节流键，允许后续行为再次尝试
                     try {
-                        recommendCalculateService.calculateForUser(userId);
-                        // 重算后清理该用户推荐 ZSet 缓存，使新结果立即生效（否则最多 24h 后才可见）
-                        recommendService.evictUserRecommendCache(userId);
-                    } catch (Exception e) {
-                        log.warn("[推荐-准实时] 用户={} 异步刷新失败（定时任务兜底）", userId, e);
+                        stringRedisTemplate.delete(throttleKey);
+                    } catch (Exception ignored) {
+                        // ignore
                     }
-                });
-                log.info("[推荐-准实时] 用户={} 已提交异步推荐刷新", userId);
+                    log.warn("[推荐-准实时] 用户={} 刷新队列已满，本次丢弃（定时任务兜底）", userId);
+                }
             } else {
                 log.debug("[推荐-准实时] 用户={} 10分钟内已刷新过，跳过", userId);
             }

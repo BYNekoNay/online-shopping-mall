@@ -23,7 +23,7 @@
     <!-- 创建/编辑弹窗 -->
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑优惠券' : '新建优惠券'" width="500px" :loading="submitting" @confirm="submit">
       <el-form :model="form" label-width="100px">
-        <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="50" show-word-limit /></el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type" placeholder="选择类型">
             <el-option label="新人券" :value="1" />
@@ -43,11 +43,11 @@
             <el-option v-for="s in shops" :key="s.id" :label="`${s.name}（ID: ${s.id}）`" :value="s.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="满减门槛">
-          <el-input-number v-model="form.threshold" :min="0" :step="10" />
+        <el-form-item label="满减门槛" required>
+          <el-input-number v-model="form.threshold" :min="0.01" :step="10" :precision="2" />
         </el-form-item>
-        <el-form-item label="减免金额">
-          <el-input-number v-model="form.discount" :min="0" :step="1" />
+        <el-form-item label="减免金额" required>
+          <el-input-number v-model="form.discount" :min="0.01" :step="1" :precision="2" />
         </el-form-item>
         <el-form-item label="库存">
           <el-input-number v-model="form.stock" :min="0" :step="10" />
@@ -69,6 +69,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
 import request from '@/api/admin'
+import { parseApiJsonSafe } from '@/utils/safeJson'
 
 const list = ref([])
 const categories = ref([])
@@ -130,7 +131,7 @@ function showCreateDialog() {
 
 // 分类下拉：扁平列表 + 父分类前缀，便于区分同名二级分类
 function categoryLabel(c) {
-  const parent = categories.value.find((x) => x.id === c.parentId)
+  const parent = categories.value.find((x) => String(x.id) === String(c.parentId))
   return parent ? `${parent.name} / ${c.name}` : c.name
 }
 
@@ -151,9 +152,9 @@ async function loadOptions() {
 function editRow(row) {
   editing.value = true
   form.value = { ...emptyForm(), ...row }
-  // 解析 discountRule 为表单字段
+  // 解析 discountRule 为表单字段（第10批 P0：保留雪花 ID 字符串精度）
   try {
-    const rule = JSON.parse(row.discountRule || '{}')
+    const rule = parseApiJsonSafe(row.discountRule || '{}')
     if (rule.threshold != null) form.value.threshold = rule.threshold
     if (rule.discount != null) form.value.discount = rule.discount
     // 第7批 P2-21：保留原始值（字符串雪花 ID），禁止 Number() 强转导致 19 位分类 ID 丢精度
@@ -172,6 +173,14 @@ async function submit() {
   }
   if (!form.value.validFrom || !form.value.validTo) {
     ElMessage.warning('请选择有效期开始/结束时间')
+    return
+  }
+  if (new Date(form.value.validTo).getTime() <= new Date(form.value.validFrom).getTime()) {
+    ElMessage.warning('有效期结束时间必须晚于开始时间')
+    return
+  }
+  if (!(Number(form.value.discount) > 0)) {
+    ElMessage.warning('减免金额必须大于 0')
     return
   }
   if (form.value.type === 3 && !form.value.categoryId) {

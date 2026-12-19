@@ -42,8 +42,9 @@
             <el-option
               v-for="c in availableCoupons"
               :key="c.id"
-              :label="`${c.name}（${formatCouponRule(c.discountRule)}）`"
+              :label="couponOptionLabel(c)"
               :value="c"
+              :disabled="!!couponDisabledReason(c)"
             />
           </el-select>
         </div>
@@ -105,7 +106,16 @@
       <span class="submit-total"
         >实付金额：<strong>¥{{ totalPayAmount.toFixed(2) }}</strong></span
       >
-      <el-button type="primary" size="large" :loading="submitting" @click="submitOrder"> 提交订单 </el-button>
+      <span v-if="submitDisabledHint" class="submit-hint">{{ submitDisabledHint }}</span>
+      <el-button
+        type="primary"
+        size="large"
+        :loading="submitting || estimating"
+        :disabled="submitDisabled"
+        @click="submitOrder"
+      >
+        提交订单
+      </el-button>
     </div>
   </div>
 </template>
@@ -119,7 +129,7 @@ import request from '@/api/order'
 import userRequest from '@/api/user'
 import couponRequest from '@/api/coupon'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
-import { formatCouponRule } from '@/utils/coupon'
+import { formatCouponRule, parseCouponRule } from '@/utils/coupon'
 
 const router = useRouter()
 const cartStore = useCartStore()
@@ -132,6 +142,8 @@ const selectedCoupon = ref(null)
 const usePoints = ref(false)
 const userPoints = ref(0)
 const estimateResult = ref([])
+const estimateFailed = ref(false)
+const estimating = ref(false)
 
 // 明细金额
 const totalGoodsAmount = computed(() => estimateResult.value.reduce((s, g) => s + (g.goodsAmount || 0), 0))
@@ -153,16 +165,67 @@ const maxPointsDeduct = computed(() => {
   if (usePoints.value && estimateUsed > 0) {
     return estimateUsed
   }
-  const balance = (Number(userPoints.value) || 0) / 100
-  const remaining = Math.max(0, totalGoodsAmount.value - totalPromotionDiscount.value - totalCouponDiscount.value)
-  // 第7批 P2-18：积分抵扣上限同步纳入首个店铺分组的 50% 商品金额上限，
-  // 与后端估价/下单钳制口径一致，避免勾选前后展示金额跳变
-  const firstGroupGoodsAmount = Number(
-    estimateResult.value[0]?.goodsAmount ?? orderGroups.value[0]?.goodsAmount ?? 0
-  )
+  const balance = Math.floor(((Number(userPoints.value) || 0) / 100) * 100) / 100
+  // 第10批 P1：与后端估价首店分组口径完全一致——
+  // 积分仅作用于首个分组，上限 = min(积分余额, 首店商品金额×50%, 首店剩余应付(含运费))
+  const first = estimateResult.value[0]
+  if (first) {
+    const goods = Math.max(0, Number(first.goodsAmount) || 0)
+    const freight = Math.max(0, Number(first.freightAmount) || 0)
+    const promotion = Math.max(0, Number(first.promotionDiscountAmount) || 0)
+    const coupon = Math.max(0, Number(first.couponDiscountAmount) || 0)
+    const byAmount = Math.floor(goods * 0.5 * 100) / 100
+    const remaining = Math.max(0, goods + freight - promotion - coupon)
+    return Math.max(0, Math.min(balance, byAmount, remaining))
+  }
+  const firstGroupGoodsAmount = Number(orderGroups.value[0]?.goodsAmount ?? 0)
   const firstGroupCap = Math.floor(Math.max(0, firstGroupGoodsAmount) * 0.5 * 100) / 100
-  return Math.max(0, Math.min(balance, remaining, firstGroupCap))
+  return Math.max(0, Math.min(balance, firstGroupCap))
 })
+
+/** 优惠券是否适用于当前订单分组：店铺券校验店铺范围，普通/品类券校验门槛。 */
+function couponDisabledReason(c) {
+  if (!c) return ''
+  const type = String(c.type ?? '')
+  let groups = orderGroups.value || []
+  if (type === '4') {
+    if (c.shopId == null) return '未配置适用店铺'
+    groups = groups.filter((g) => g.shopId != null && String(g.shopId) === String(c.shopId))
+    if (groups.length === 0) return '不适用于当前店铺'
+  }
+  // 品类券门槛按命中品类小计计算，前端缺少购物车品类字段时不误禁用
+  if (type !== '3') {
+    const rule = parseCouponRule(c.discountRule)
+    const threshold = Number(rule.threshold || 0)
+    const maxAmount = groups.reduce((m, g) => Math.max(m, Number(g.goodsAmount) || 0), 0)
+    if (threshold > 0 && maxAmount < threshold) {
+      return `未满${threshold}元`
+    }
+  }
+  return ''
+}
+
+function couponOptionLabel(c) {
+  const base = `${c.name || '优惠券'}（${formatCouponRule(c.discountRule)}）`
+  const reason = couponDisabledReason(c)
+  return reason ? `${base} - ${reason}` : base
+}
+
+const submitDisabledHint = computed(() => {
+  if (!selectedAddressId.value) return '请先选择收货地址'
+  if (estimateFailed.value) return '金额试算失败，请重试'
+  if (estimating.value) return '正在试算金额…'
+  if (estimateResult.value.length === 0) return '暂无可结算金额，请检查购物车或稍后重试'
+  return ''
+})
+const submitDisabled = computed(
+  () =>
+    submitting.value ||
+    estimating.value ||
+    !selectedAddressId.value ||
+    estimateFailed.value ||
+    estimateResult.value.length === 0
+)
 
 /** 商品图兜底。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图恒为占位图）。 */
@@ -279,8 +342,11 @@ async function estimateOrder() {
   const seq = ++estimateSeq
   if (!selectedAddressId.value || orderGroups.value.length === 0) {
     estimateResult.value = []
+    estimateFailed.value = false
+    estimating.value = false
     return
   }
+  estimating.value = true
   try {
     const allItems = orderGroups.value.flatMap((g) =>
       g.items.map((item) => ({
@@ -300,17 +366,25 @@ async function estimateOrder() {
     // 第8批 P1：只采纳最后一次请求的结果，防止慢返回的旧估价覆盖新筛选/地址
     if (seq !== estimateSeq) return
     estimateResult.value = data || []
+    estimateFailed.value = false
     // FRONT-06/07 修复：估价结果回填分组（运费/金额以后端为准，显示金额=实付金额）
     mergeEstimateToGroups(estimateResult.value)
   } catch {
     if (seq !== estimateSeq) return
     // 审计修复（P0-12）：原实现静默吞错，实付金额显示 ¥0.00 且无任何提示
     estimateResult.value = []
+    estimateFailed.value = true
     ElMessage.error('订单金额估算失败，请重试或重新选择收货地址')
+  } finally {
+    if (seq === estimateSeq) estimating.value = false
   }
 }
 
 async function submitOrder() {
+  if (submitDisabled.value) {
+    if (submitDisabledHint.value) ElMessage.warning(submitDisabledHint.value)
+    return
+  }
   if (!selectedAddressId.value) {
     ElMessage.warning('请选择收货地址')
     return
@@ -520,5 +594,9 @@ function generateRequestId() {
 .submit-total strong {
   font-size: 24px;
   color: #ef4444;
+}
+.submit-hint {
+  color: #f59e0b;
+  font-size: 13px;
 }
 </style>

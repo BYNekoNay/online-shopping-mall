@@ -31,7 +31,8 @@ public class AdminConfigController {
     @GetMapping("/{key}")
     public Result<String> get(@PathVariable String key) {
         validateKey(key);
-        String value = systemConfigService.get(key);
+        // 第10批 P0：单 key 接口同样脱敏敏感配置，内部服务读取走未脱敏 get()
+        String value = systemConfigService.getMasked(key);
         return Result.success(value);
     }
 

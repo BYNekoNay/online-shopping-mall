@@ -42,7 +42,7 @@
             </el-select>
           </el-form-item>
           <el-form-item label="物流单号" required>
-            <el-input v-model="shipForm.trackingNo" placeholder="请输入物流单号" />
+            <el-input v-model="shipForm.trackingNo" maxlength="50" show-word-limit placeholder="请输入物流单号" />
           </el-form-item>
         </el-form>
         <template #footer>
@@ -140,6 +140,7 @@ async function loadOrders() {
     }
   } catch {
     orders.value = []
+    total.value = 0
   }
 }
 
@@ -163,13 +164,20 @@ function openShipDialog(order) {
 }
 
 async function confirmShip() {
-  if (!shipForm.value.logisticsCompany || !shipForm.value.trackingNo) {
+  if (shipSubmitting.value) return
+  const logisticsCompany = String(shipForm.value.logisticsCompany || '').trim()
+  const trackingNo = String(shipForm.value.trackingNo || '').trim()
+  if (!logisticsCompany || !trackingNo) {
     ElMessage.warning('请填写完整物流信息')
+    return
+  }
+  if (trackingNo.length > 50) {
+    ElMessage.warning('物流单号最长50字符')
     return
   }
   shipSubmitting.value = true
   try {
-    await request.shipOrder(currentOrderId.value, shipForm.value)
+    await request.shipOrder(currentOrderId.value, { logisticsCompany, trackingNo })
     ElMessage.success('发货成功')
     shipDialogVisible.value = false
     // 刷新当前页获取最新状态

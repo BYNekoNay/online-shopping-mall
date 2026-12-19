@@ -434,16 +434,21 @@ const refundMaxAmount = ref(0)
 function openRefundDialog() {
   // 可退款商品：非赠品行
   refundableItems.value = (order.value.items || []).filter((i) => !i.isGift)
+  const payAmount = Number(order.value.payAmount || 0)
+  const remaining = Math.max(
+    0,
+    Number(order.value.remainingRefundableAmount ?? payAmount - Number(order.value.refundedAmount || 0))
+  )
   const first = refundableItems.value[0]
   if (first) {
     const itemAmount = Number(first.price) * first.quantity
-    const maxAmount = Math.min(itemAmount, Number(order.value.payAmount || 0))
+    const maxAmount = Math.min(itemAmount, remaining)
     refundForm.value = { orderItemId: first.id, type: 1, reason: '', amount: maxAmount }
     refundMaxAmount.value = maxAmount
   } else {
     // 无可退商品行时退化为整单退款
-    refundForm.value = { orderItemId: WHOLE_ORDER, type: 1, reason: '', amount: Number(order.value.payAmount || 0) }
-    refundMaxAmount.value = Number(order.value.payAmount || 0)
+    refundForm.value = { orderItemId: WHOLE_ORDER, type: 1, reason: '', amount: remaining }
+    refundMaxAmount.value = remaining
   }
   refundDialogVisible.value = true
 }
@@ -457,15 +462,24 @@ watch(
       return
     }
     if (id === WHOLE_ORDER) {
-      // 整单退款：必须等于订单实付金额（后端强制校验）
+      // 整单退款：按剩余可退金额（第10批 P0）
       const payAmount = Number(order.value.payAmount || 0)
-      refundMaxAmount.value = payAmount
-      refundForm.value.amount = payAmount
+      const remaining = Math.max(
+        0,
+        Number(order.value.remainingRefundableAmount ?? payAmount - Number(order.value.refundedAmount || 0))
+      )
+      refundMaxAmount.value = remaining
+      refundForm.value.amount = remaining
       return
     }
     const item = refundableItems.value.find((i) => i.id === id)
     if (item) {
-      const maxAmount = Math.min(Number(item.price) * item.quantity, Number(order.value.payAmount || 0))
+      const payAmount = Number(order.value.payAmount || 0)
+      const remaining = Math.max(
+        0,
+        Number(order.value.remainingRefundableAmount ?? payAmount - Number(order.value.refundedAmount || 0))
+      )
+      const maxAmount = Math.min(Number(item.price) * item.quantity, remaining)
       refundMaxAmount.value = maxAmount
       refundForm.value.amount = maxAmount
     }

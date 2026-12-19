@@ -136,6 +136,23 @@ class CartServiceTest {
         req.setQuantity(2);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
+        // stock=50 < 99，冲突回退累加失败应按库存不足返回（第10批 P0）
+        assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
+    }
+
+    @Test
+    void add_duplicateKeyConflict_incrementOverCartLimit_throwsParamError() {
+        // 第10批 P0：库存充足但并发累加超过购物车上限 99 时返回 PARAM_ERROR
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 500));
+        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.update(isNull(), any())).thenReturn(0);
+        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku"));
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(2);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
     }
 

@@ -74,6 +74,11 @@ public class FreightService {
      * <p>LG-01 修复：多模板时按 id 升序取最先创建的模板（原 LIMIT 1 无排序结果不确定）。</p>
      */
     public BigDecimal calculate(Long shopId, String province, BigDecimal goodsAmount) {
+        BigDecimal fee = doCalculate(shopId, province, goodsAmount);
+        return (fee == null ? BigDecimal.ZERO : fee).setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal doCalculate(Long shopId, String province, BigDecimal goodsAmount) {
         List<FreightTemplate> templates = freightTemplateMapper.selectList(
             new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<FreightTemplate>()
                 .eq(FreightTemplate::getShopId, shopId)

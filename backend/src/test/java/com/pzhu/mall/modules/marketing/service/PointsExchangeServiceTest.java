@@ -87,8 +87,8 @@ class PointsExchangeServiceTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.exchange(100L, 1L, 1));
         assertTrue(ex.getMessage().contains("积分不足"));
-        // 回滚库存：第二次 update 调用（参数同扣减）
-        verify(pointsGoodsMapper, times(2)).update(isNull(), any());
+        // 第10批 P1：方法处于事务中，抛错后依赖事务回滚扣减的库存，不再手动二次回滚
+        verify(pointsGoodsMapper, times(1)).update(isNull(), any());
         verify(pointsRecordMapper, never()).insert(any());
     }
 
