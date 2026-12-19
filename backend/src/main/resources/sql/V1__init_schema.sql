@@ -11,14 +11,12 @@
 
 -- M-35 修复：移除 DROP DATABASE（误执行即删库）；CREATE 改为 IF NOT EXISTS 保证幂等
 -- （docker-entrypoint 场景下 mall 库已由 MYSQL_DATABASE 环境变量创建）
-CREATE DATABASE IF NOT EXISTS mall CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
-USE mall;
 
 -- ============================================================
 -- 2.1 用户与店铺
 -- ============================================================
 
-CREATE TABLE `user` (
+CREATE TABLE IF NOT EXISTS `user` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `username` VARCHAR(50) NOT NULL COMMENT '登录名',
   `password` VARCHAR(100) NOT NULL COMMENT 'BCrypt加密后的密码',
@@ -37,7 +35,7 @@ CREATE TABLE `user` (
   KEY `idx_phone` (`phone`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 
-CREATE TABLE `shop` (
+CREATE TABLE IF NOT EXISTS `shop` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `merchant_user_id` BIGINT UNSIGNED NOT NULL COMMENT '关联user.id（角色=商家）',
   `name` VARCHAR(100) NOT NULL COMMENT '店铺名称',
@@ -64,7 +62,7 @@ CREATE TABLE `shop` (
 -- 2.2 商品
 -- ============================================================
 
-CREATE TABLE `category` (
+CREATE TABLE IF NOT EXISTS `category` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `parent_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '父分类ID，0表示顶级分类',
   `name` VARCHAR(50) NOT NULL,
@@ -78,7 +76,7 @@ CREATE TABLE `category` (
   KEY `idx_parent_id` (`parent_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商品分类表';
 
-CREATE TABLE `product` (
+CREATE TABLE IF NOT EXISTS `product` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `shop_id` BIGINT UNSIGNED NOT NULL,
   `category_id` BIGINT UNSIGNED NOT NULL,
@@ -100,7 +98,7 @@ CREATE TABLE `product` (
   KEY `idx_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商品表';
 
-CREATE TABLE `sku` (
+CREATE TABLE IF NOT EXISTS `sku` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `product_id` BIGINT UNSIGNED NOT NULL,
   `spec_json` VARCHAR(500) NOT NULL COMMENT '规格组合，如{"颜色":"红色","尺码":"L"}',
@@ -114,7 +112,7 @@ CREATE TABLE `sku` (
   KEY `idx_product_id` (`product_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商品SKU规格表';
 
-CREATE TABLE `freight_template` (
+CREATE TABLE IF NOT EXISTS `freight_template` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `shop_id` BIGINT UNSIGNED NOT NULL,
   `name` VARCHAR(50) NOT NULL,
@@ -139,7 +137,7 @@ CREATE TABLE `freight_template` (
 --   1) 加购前按 user_id + product_id + sku_id IS NULL 匹配已有行并合并数量；
 --   2) 并发加购命中唯一键时捕获 DuplicateKeyException 回退为合并更新。
 -- 故不改表结构（将 sku_id 改为非空或函数索引会破坏无 SKU 商品的加购语义）。
-CREATE TABLE `cart` (
+CREATE TABLE IF NOT EXISTS `cart` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
@@ -153,7 +151,7 @@ CREATE TABLE `cart` (
   KEY `idx_user_id` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='购物车表';
 
-CREATE TABLE `orders` (
+CREATE TABLE IF NOT EXISTS `orders` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_no` VARCHAR(32) NOT NULL COMMENT '订单号',
   `user_id` BIGINT UNSIGNED NOT NULL,
@@ -180,7 +178,7 @@ CREATE TABLE `orders` (
   KEY `idx_status_create_time` (`status`,`create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单表';
 
-CREATE TABLE `order_item` (
+CREATE TABLE IF NOT EXISTS `order_item` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
@@ -196,7 +194,7 @@ CREATE TABLE `order_item` (
   KEY `idx_product_id` (`product_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单明细表';
 
-CREATE TABLE `address` (
+CREATE TABLE IF NOT EXISTS `address` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `receiver` VARCHAR(50) NOT NULL,
@@ -213,7 +211,7 @@ CREATE TABLE `address` (
   KEY `idx_user_id` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='收货地址表';
 
-CREATE TABLE `review` (
+CREATE TABLE IF NOT EXISTS `review` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_item_id` BIGINT UNSIGNED NOT NULL,
   `user_id` BIGINT UNSIGNED NOT NULL,
@@ -227,7 +225,7 @@ CREATE TABLE `review` (
   KEY `idx_product_id` (`product_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商品评价表';
 
-CREATE TABLE `refund` (
+CREATE TABLE IF NOT EXISTS `refund` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` BIGINT UNSIGNED NOT NULL,
   `order_item_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '为空表示整单售后',
@@ -247,7 +245,7 @@ CREATE TABLE `refund` (
 -- 2.4 营销、支付、物流
 -- ============================================================
 
-CREATE TABLE `coupon` (
+CREATE TABLE IF NOT EXISTS `coupon` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(50) NOT NULL,
   `type` TINYINT NOT NULL COMMENT '1-新人券，2-满减券，3-品类券，4-店铺券',
@@ -264,7 +262,7 @@ CREATE TABLE `coupon` (
   KEY `idx_shop_id` (`shop_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='优惠券模板表';
 
-CREATE TABLE `user_coupon` (
+CREATE TABLE IF NOT EXISTS `user_coupon` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `coupon_id` BIGINT UNSIGNED NOT NULL,
@@ -279,7 +277,7 @@ CREATE TABLE `user_coupon` (
   UNIQUE KEY `uk_user_coupon` (`user_id`,`coupon_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户领取的优惠券表';
 
-CREATE TABLE `promotion` (
+CREATE TABLE IF NOT EXISTS `promotion` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(100) NOT NULL,
   `type` TINYINT NOT NULL COMMENT '1-限时折扣，2-满减，3-满赠，4-组合套餐',
@@ -296,7 +294,7 @@ CREATE TABLE `promotion` (
   KEY `idx_scope` (`scope`,`scope_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='促销活动表';
 
-CREATE TABLE `points_record` (
+CREATE TABLE IF NOT EXISTS `points_record` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `change_amount` INT NOT NULL COMMENT '变动数量，正数为获取，负数为消耗',
@@ -313,7 +311,7 @@ CREATE TABLE `points_record` (
   UNIQUE KEY `uk_order_type` (`related_order_id`,`type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分记录表';
 
-CREATE TABLE `payment` (
+CREATE TABLE IF NOT EXISTS `payment` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` BIGINT UNSIGNED NOT NULL,
   `pay_no` VARCHAR(32) NOT NULL COMMENT '支付流水号',
@@ -327,7 +325,7 @@ CREATE TABLE `payment` (
   KEY `idx_order_id` (`order_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='支付记录表';
 
-CREATE TABLE `logistics` (
+CREATE TABLE IF NOT EXISTS `logistics` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` BIGINT UNSIGNED NOT NULL,
   `company` VARCHAR(50) NOT NULL COMMENT '物流公司名称',
@@ -346,7 +344,7 @@ CREATE TABLE `logistics` (
 -- 2.5 用户行为、推荐与统计
 -- ============================================================
 
-CREATE TABLE `user_behavior` (
+CREATE TABLE IF NOT EXISTS `user_behavior` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
@@ -359,7 +357,7 @@ CREATE TABLE `user_behavior` (
   KEY `idx_user_type_time` (`user_id`,`behavior_type`,`create_time`) COMMENT 'E-4 行为推荐/浏览历史按行为类型+时间排序'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户行为表';
 
-CREATE TABLE `user_score` (
+CREATE TABLE IF NOT EXISTS `user_score` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
@@ -369,7 +367,7 @@ CREATE TABLE `user_score` (
   UNIQUE KEY `uk_user_product` (`user_id`,`product_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户-商品评分矩阵表';
 
-CREATE TABLE `recommend_result` (
+CREATE TABLE IF NOT EXISTS `recommend_result` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '为空表示全局热门兜底结果',
   `product_id` BIGINT UNSIGNED NOT NULL,
@@ -382,7 +380,7 @@ CREATE TABLE `recommend_result` (
   KEY `idx_user_id_sort` (`user_id`,`sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='推荐结果缓存表';
 
-CREATE TABLE `search_history` (
+CREATE TABLE IF NOT EXISTS `search_history` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `keyword` VARCHAR(100) NOT NULL,
@@ -391,7 +389,7 @@ CREATE TABLE `search_history` (
   KEY `idx_user_id_create_time` (`user_id`,`create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户搜索历史表';
 
-CREATE TABLE `page_view_log` (
+CREATE TABLE IF NOT EXISTS `page_view_log` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '未登录访客为空',
   `session_id` VARCHAR(64) NOT NULL,
@@ -410,7 +408,7 @@ CREATE TABLE `page_view_log` (
 -- 2.6 系统管理
 -- ============================================================
 
-CREATE TABLE `operation_log` (
+CREATE TABLE IF NOT EXISTS `operation_log` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `operator_id` BIGINT UNSIGNED NOT NULL,
   `operator_role` TINYINT NOT NULL COMMENT '操作人角色',
@@ -423,7 +421,7 @@ CREATE TABLE `operation_log` (
   KEY `idx_create_time` (`create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='操作日志表';
 
-CREATE TABLE `dict` (
+CREATE TABLE IF NOT EXISTS `dict` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `dict_type` VARCHAR(50) NOT NULL COMMENT '字典类型',
   `dict_key` VARCHAR(50) NOT NULL,
@@ -436,7 +434,7 @@ CREATE TABLE `dict` (
   UNIQUE KEY `uk_type_key` (`dict_type`,`dict_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据字典表';
 
-CREATE TABLE `system_config` (
+CREATE TABLE IF NOT EXISTS `system_config` (
   `config_key` VARCHAR(100) NOT NULL COMMENT '配置键',
   `config_value` VARCHAR(500) DEFAULT NULL COMMENT '配置值',
   `description` VARCHAR(200) DEFAULT NULL COMMENT '配置说明',
@@ -449,7 +447,7 @@ CREATE TABLE `system_config` (
 -- ============================================================
 
 -- 默认管理员账号（H-11 修复：密码由 admin123 轮换为 Admin@2026，原哈希已随调试文件泄露作废）
-INSERT INTO `user` (`username`, `password`, `nickname`, `role`, `status`) VALUES
+INSERT IGNORE INTO `user` (`username`, `password`, `nickname`, `role`, `status`) VALUES
 ('admin', '$2a$10$UBi4W0ASv2kytcew8cYuqO.mCtIYMetRi3xlRwYItvSzDcEn8pYf6', '管理员', 3, 1);
 
 -- 商品分类初始数据
@@ -467,7 +465,7 @@ INSERT INTO `category` (`parent_id`, `name`, `sort`) VALUES
 (2, '运动鞋', 3);
 
 -- 物流公司字典
-INSERT INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
+INSERT IGNORE INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
 ('LOGISTICS_COMPANY', 'SF', '顺丰速运', 1),
 ('LOGISTICS_COMPANY', 'YTO', '圆通速递', 2),
 ('LOGISTICS_COMPANY', 'ZTO', '中通快递', 3),
@@ -476,7 +474,7 @@ INSERT INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
 ('LOGISTICS_COMPANY', 'HTKY', '百世快递', 6);
 
 -- 订单状态字典
-INSERT INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
+INSERT IGNORE INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
 ('ORDER_STATUS', '0', '待付款', 1),
 ('ORDER_STATUS', '1', '待发货', 2),
 ('ORDER_STATUS', '2', '已发货', 3),
@@ -489,9 +487,9 @@ INSERT INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
 -- ==================== BE-02：推荐位曝光/点击日志（CTR 真实统计） ====================
 CREATE TABLE IF NOT EXISTS `recommend_exposure_log` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `user_id` BIGINT NULL COMMENT '曝光用户（未登录为 NULL）',
+  `user_id` BIGINT UNSIGNED NULL COMMENT '曝光用户（未登录为 NULL）',
   `source` VARCHAR(32) NOT NULL DEFAULT 'home-guess' COMMENT '推荐位来源：home-guess / product-similar',
-  `product_id` BIGINT NOT NULL COMMENT '曝光/点击商品',
+  `product_id` BIGINT UNSIGNED NOT NULL COMMENT '曝光/点击商品',
   `clicked` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否被点击：0-仅曝光，1-点击',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -500,7 +498,7 @@ CREATE TABLE IF NOT EXISTS `recommend_exposure_log` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='推荐位曝光/点击日志（CTR 统计）';
 
 -- ============ C-1 积分商城 ============
-CREATE TABLE `points_goods` (
+CREATE TABLE IF NOT EXISTS `points_goods` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(100) NOT NULL COMMENT '兑换商品名称',
   `image` VARCHAR(500) DEFAULT NULL COMMENT '商品图URL',
@@ -514,7 +512,7 @@ CREATE TABLE `points_goods` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分兑换商品表';
 
-CREATE TABLE `points_exchange_log` (
+CREATE TABLE IF NOT EXISTS `points_exchange_log` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `goods_id` BIGINT UNSIGNED NOT NULL,
@@ -526,12 +524,13 @@ CREATE TABLE `points_exchange_log` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分兑换记录表';
 
 -- ============ C-4 物流公司字典 ============
-CREATE TABLE `logistics_company` (
+CREATE TABLE IF NOT EXISTS `logistics_company` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(50) NOT NULL COMMENT '公司名称（顺丰/圆通/中通等）',
   `code` VARCHAR(20) NOT NULL COMMENT '公司编码（对接物流API用）',
   `sort` INT NOT NULL DEFAULT 0 COMMENT '排序权重',
   `status` TINYINT NOT NULL DEFAULT 1 COMMENT '1-启用，0-停用',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物流公司字典表';

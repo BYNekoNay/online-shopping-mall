@@ -380,10 +380,13 @@ const algorithmOption = computed(() => {
 
 // ---------------- 数据加载 ----------------
 async function loadDashboard() {
+  const fallback = { gmv: '0', orderCount: 0, newUserCount: 0, conversionRate: 0, recommendCtr: '0%' }
   try {
-    dashboard.value = await request.getDashboard()
+    const data = await request.getDashboard()
+    // 第9批 P2：接口返回 null/缺字段时兜底，避免模板访问 undefined
+    dashboard.value = data && typeof data === 'object' ? { ...fallback, ...data } : fallback
   } catch {
-    dashboard.value = { gmv: '0', orderCount: 0, newUserCount: 0, conversionRate: 0, recommendCtr: '0%' }
+    dashboard.value = fallback
   }
 }
 

@@ -125,16 +125,24 @@ export default [
     response: () => ({
       code: 0,
       message: 'success',
-      data: [
-        {
-          id: 1,
-          orderNo: '20260706153000000001',
-          status: 1,
-          payAmount: 299.0,
-          createTime: '2026-07-07 10:00:00',
-          items: [{ id: 1, productName: 'Mock 商品 A', price: 99.0, quantity: 2, isGift: 0 }]
-        }
-      ]
+      data: {
+        records: [
+          {
+            id: 1,
+            orderId: 1,
+            orderNo: '20260706153000000001',
+            status: 1,
+            statusText: '待发货',
+            payAmount: 299.0,
+            createTime: '2026-07-07 10:00:00',
+            items: [{ id: 1, productName: 'Mock 商品 A', price: 99.0, quantity: 2, isGift: 0 }]
+          }
+        ],
+        total: 1,
+        pageNum: 1,
+        pageSize: 10,
+        pages: 1
+      }
     })
   },
   {

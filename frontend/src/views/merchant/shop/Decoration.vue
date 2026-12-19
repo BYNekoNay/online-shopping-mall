@@ -57,7 +57,7 @@ const validateBannerUrl = (_rule, value, callback) => {
     return
   }
   const v = String(value).trim()
-  if (!/^(https?:\/\/|\/).+/.test(v)) {
+  if (!/^(https?:\/\/|\/[^/]).*/.test(v)) {
     callback(new Error('Banner 仅支持 http(s):// 或 / 开头的图片地址'))
     return
   }

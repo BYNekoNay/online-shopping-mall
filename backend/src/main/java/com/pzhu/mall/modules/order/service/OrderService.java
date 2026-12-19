@@ -421,6 +421,10 @@ public class OrderService {
         return listByMerchant(shopId, status, 1, 50);
     }
 
+    public long countByMerchant(Long shopId, Integer status) {
+        return orderMapper.countByShopIdIncludeDeleted(shopId, status);
+    }
+
     /** 第8批 P1：商家订单列表分页（默认 50，最大 100），避免全量订单与明细一次性载入内存。 */
     public List<OrderVO> listByMerchant(Long shopId, Integer status, Integer pageNum, Integer pageSize) {
         int safePageNum = (pageNum == null || pageNum < 1) ? 1 : pageNum;

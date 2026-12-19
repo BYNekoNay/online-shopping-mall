@@ -184,7 +184,8 @@ describe('merchant', () => {
       await api('GET', '/merchant/orders', { token: merchant.session.token }),
       '商家订单列表'
     )
-    expect(merchantOrders.some((o) => String(o.orderId) === String(orderId))).toBe(true)
+    expect(Array.isArray(merchantOrders.records)).toBe(true)
+    expect(merchantOrders.records.some((o) => String(o.orderId) === String(orderId))).toBe(true)
     // 发货
     const ship = await api('PUT', `/merchant/orders/${orderId}/ship`, {
       token: merchant.session.token,

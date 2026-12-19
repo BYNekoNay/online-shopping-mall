@@ -84,10 +84,12 @@ const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageS
 async function load() {
   try {
     const data = await getPointsGoodsList(pageNum.value, pageSize.value)
-    goodsList.value = data.records || []
-    total.value = data.total || 0
+    // 第9批 P2：空响应/非数组兜底
+    goodsList.value = Array.isArray(data?.records) ? data.records : []
+    total.value = Number(data?.total ?? 0) || 0
   } catch {
     goodsList.value = []
+    total.value = 0
   }
 }
 

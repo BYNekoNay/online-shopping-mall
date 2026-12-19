@@ -24,6 +24,17 @@
         <el-table-column prop="createTime" label="时间" />
       </el-table>
       <el-empty v-if="records.length === 0" description="暂无积分记录" />
+      <el-pagination
+        v-if="total > 0"
+        v-model:current-page="pageNum"
+        v-model:page-size="pageSize"
+        :page-sizes="[10, 20, 50]"
+        :total="total"
+        layout="total, sizes, prev, pager, next"
+        style="margin-top: 16px; justify-content: flex-end"
+        @size-change="handleSizeChange"
+        @current-change="loadRecords"
+      />
     </el-card>
   </div>
 </template>
@@ -34,18 +45,36 @@ import request from '@/api/coupon'
 
 const points = ref(0)
 const records = ref([])
-// 审计修复（P2）：补齐退款返还(type=4)与积分商城兑换(type=5)类型文案（原实现直接显示数字 4/5）
-const typeMap = { 1: '下单获取', 2: '订单抵扣', 3: '兑换', 4: '退款返还', 5: '积分兑换' }
+const pageNum = ref(1)
+const pageSize = ref(10)
+const total = ref(0)
+// 第9批 P2：对齐后端积分流水类型（3=退款扣回，4=退款返还，5=积分商城兑换）
+const typeMap = { 1: '下单获取', 2: '订单抵扣', 3: '退款扣回', 4: '退款返还', 5: '积分兑换' }
+
+async function loadRecords() {
+  try {
+    const recordsRes = await request.getPointsRecords({ pageNum: pageNum.value, pageSize: pageSize.value })
+    records.value = Array.isArray(recordsRes?.records) ? recordsRes.records : []
+    total.value = Number(recordsRes?.total ?? records.value.length)
+  } catch {
+    records.value = []
+    total.value = 0
+  }
+}
+
+function handleSizeChange() {
+  pageNum.value = 1
+  loadRecords()
+}
 
 onMounted(async () => {
   try {
     const data = await request.getPoints()
-    points.value = data.points || 0
-    const recordsRes = await request.getPointsRecords({ pageNum: 1, pageSize: 50 })
-    records.value = recordsRes.records || []
+    points.value = Number(data?.points ?? 0)
   } catch {
     // error handled
   }
+  await loadRecords()
 })
 </script>
 

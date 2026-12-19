@@ -32,12 +32,19 @@ public class MerchantOrderController {
 
     @Operation(summary = "店铺订单列表")
     @GetMapping
-    public Result<List<OrderVO>> list(@RequestParam(required = false) Integer status,
-                                      @RequestParam(required = false) Integer pageNum,
-                                      @RequestParam(required = false) Integer pageSize) {
+    public Result<com.pzhu.mall.common.result.PageResult<OrderVO>> list(
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) Integer pageNum,
+            @RequestParam(required = false) Integer pageSize) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(userId);
-        return Result.success(orderService.listByMerchant(shopId, status, pageNum, pageSize));
+        int safePageNum = (pageNum == null || pageNum < 1) ? 1 : pageNum;
+        int safePageSize = (pageSize == null || pageSize <= 0) ? 50 : Math.min(pageSize, 100);
+        java.util.List<OrderVO> records = orderService.listByMerchant(shopId, status, safePageNum, safePageSize);
+        long total = orderService.countByMerchant(shopId, status);
+        long pages = (total + safePageSize - 1) / safePageSize;
+        return Result.success(new com.pzhu.mall.common.result.PageResult<>(
+                total, safePageNum, safePageSize, pages, records));
     }
 
     @Operation(summary = "订单详情")

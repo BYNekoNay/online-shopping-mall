@@ -33,7 +33,9 @@ const favorites = ref([])
 
 async function loadFavorites() {
   try {
-    favorites.value = await request.getFavorites()
+    const data = await request.getFavorites()
+    // 第9批 P2：接口空值/非数组兜底，避免模板 .length 报错
+    favorites.value = Array.isArray(data) ? data : []
   } catch {
     favorites.value = []
   }

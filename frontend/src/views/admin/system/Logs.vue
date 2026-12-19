@@ -6,7 +6,7 @@
       </div>
       <AppTable :columns="logColumns" :data="logs" :pagination="pagination" @page-change="handlePageChange">
         <template #operatorRole="{ row }">
-          <el-tag>{{ roleMap[row.operatorRole] }}</el-tag>
+          <el-tag>{{ roleMap[row.operatorRole] ?? row.operatorRole ?? '-' }}</el-tag>
         </template>
       </AppTable>
     </el-card>
@@ -38,8 +38,11 @@ const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageS
 async function load() {
   try {
     const data = await request.getLogs({ pageNum: pageNum.value, pageSize: pageSize.value })
-    logs.value = data.records || data.list || []
-    total.value = data.total || 0
+    // 第9批 P2：records/list 空值与总数字符串兜底
+    if (Array.isArray(data?.records)) logs.value = data.records
+    else if (Array.isArray(data?.list)) logs.value = data.list
+    else logs.value = []
+    total.value = Number(data?.total ?? 0) || 0
   } catch {
     logs.value = []
     total.value = 0

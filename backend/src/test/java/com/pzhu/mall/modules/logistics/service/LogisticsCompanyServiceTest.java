@@ -74,7 +74,8 @@ class LogisticsCompanyServiceTest {
 
     @Test
     void update_validCompany_updates() {
-        // L-01：更新
+        // L-01：更新（第9批：先校验存在性）
+        when(mapper.selectById(1L)).thenReturn(company(1L, "中通", "ZTO", 1));
         service.update(company(1L, "中通", "ZTO", 1));
         verify(mapper).updateById(any(LogisticsCompany.class));
     }

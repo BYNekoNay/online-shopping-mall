@@ -270,6 +270,14 @@ public class PromotionService {
     @Transactional(rollbackFor = Exception.class)
     public void update(Promotion promotion) {
         validatePromotion(promotion);
+        if (promotion.getId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "促销ID不能为空");
+        }
+        // 第9批 P1：更新前校验记录存在且未软删，禁止更新不存在/已删除活动
+        Promotion existing = promotionMapper.selectById(promotion.getId());
+        if (existing == null || Integer.valueOf(1).equals(existing.getIsDeleted())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "促销活动不存在");
+        }
         promotionMapper.updateById(promotion);
         log.info("[促销] 管理员更新促销 id={}", promotion.getId());
     }
@@ -351,26 +359,64 @@ public class PromotionService {
                 if (rule.get("threshold") == null || rule.get("reduce") == null) {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "满减规则缺少 threshold 或 reduce");
                 }
-                if (toDecimal(rule.get("reduce")).compareTo(BigDecimal.ZERO) <= 0) {
-                    throw new BusinessException(ErrorCode.PARAM_ERROR, "满减金额 reduce 必须大于 0");
-                }
+                // 第9批 P1：严格解析数字，禁止非数字字符串经 toDecimal 静默变 0 通过校验
+                requirePositiveDecimal(rule.get("threshold"), "满减门槛 threshold");
+                requirePositiveDecimal(rule.get("reduce"), "满减金额 reduce");
             }
             case 3 -> {
                 if (rule.get("threshold") == null || rule.get("giftProductId") == null || rule.get("giftSkuId") == null) {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "满赠规则缺少 threshold/giftProductId/giftSkuId");
+                }
+                requirePositiveDecimal(rule.get("threshold"), "满赠门槛 threshold");
+                requirePositiveLong(rule.get("giftProductId"), "赠品商品ID giftProductId");
+                requirePositiveLong(rule.get("giftSkuId"), "赠品SKU ID giftSkuId");
+                if (rule.get("giftQuantity") != null) {
+                    long quantity = requirePositiveLong(rule.get("giftQuantity"), "赠送数量 giftQuantity");
+                    if (quantity > 99) {
+                        throw new BusinessException(ErrorCode.PARAM_ERROR, "赠送数量 giftQuantity 不能超过99");
+                    }
                 }
             }
             case 4 -> {
                 if (rule.get("packagePrice") == null) {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "组合套餐规则缺少 packagePrice");
                 }
-                if (toDecimal(rule.get("packagePrice")).compareTo(BigDecimal.ZERO) <= 0) {
-                    throw new BusinessException(ErrorCode.PARAM_ERROR, "套餐价 packagePrice 必须大于 0");
-                }
+                requirePositiveDecimal(rule.get("packagePrice"), "套餐价 packagePrice");
             }
             default -> {
                 // type 已在前面校验
             }
+        }
+    }
+
+    /** 第9批 P1：规则数字字段严格解析（拒绝非数字并校验正数）。 */
+    private static BigDecimal requirePositiveDecimal(Object value, String label) {
+        try {
+            BigDecimal decimal = value instanceof BigDecimal bd ? bd : new BigDecimal(String.valueOf(value).trim());
+            if (decimal.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, label + "必须大于 0");
+            }
+            return decimal;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "必须为数字");
+        }
+    }
+
+    /** 第9批 P1：规则 ID / 数量字段严格解析为正整数。 */
+    private static long requirePositiveLong(Object value, String label) {
+        try {
+            BigDecimal decimal = new BigDecimal(String.valueOf(value).trim());
+            long parsed = decimal.longValueExact();
+            if (parsed <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, label + "必须为正整数");
+            }
+            return parsed;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "必须为正整数");
         }
     }
 

@@ -66,8 +66,20 @@ public class MerchantStatisticsService {
         List<Map<String, Object>> trend = new ArrayList<>();
         if (rows != null) {
             for (Map<String, Object> row : rows) {
-                BigDecimal amount = row.get("amount") instanceof BigDecimal bd
-                        ? bd : BigDecimal.valueOf(row.get("amount") == null ? 0L : ((Number) row.get("amount")).longValue());
+                // 第9批 P2：非 BigDecimal 金额用 String 构造，避免 longValue() 截断小数
+                Object rawAmount = row.get("amount");
+                BigDecimal amount;
+                if (rawAmount instanceof BigDecimal bd) {
+                    amount = bd;
+                } else if (rawAmount == null) {
+                    amount = BigDecimal.ZERO;
+                } else {
+                    try {
+                        amount = new BigDecimal(String.valueOf(rawAmount));
+                    } catch (NumberFormatException e) {
+                        amount = BigDecimal.ZERO;
+                    }
+                }
                 int orders = row.get("orders") == null ? 0 : ((Number) row.get("orders")).intValue();
                 totalAmount = totalAmount.add(amount);
                 totalOrders += orders;

@@ -182,11 +182,9 @@ class PlatformStatisticsServiceTest {
         java.time.LocalDate end = java.time.LocalDate.of(2026, 8, 15);
         when(pageViewLogMapper.selectCount(any())).thenReturn(1000L);        // PV
         when(pageViewLogMapper.selectObjs(any())).thenReturn(Collections.singletonList(300L)); // UV
-        // 会话 50，其中跳出（cnt=1）20
-        java.util.List<java.util.Map<String, Object>> sessions = new java.util.ArrayList<>();
-        for (int i = 0; i < 30; i++) sessions.add(java.util.Map.of("cnt", 1L));
-        for (int i = 0; i < 20; i++) sessions.add(java.util.Map.of("cnt", 5L));
-        when(pageViewLogMapper.selectMaps(any())).thenReturn(sessions);
+        // 会话 50，其中跳出（cnt=1）30
+        when(pageViewLogMapper.selectSessionBounceStats(any(), any()))
+                .thenReturn(java.util.Map.of("totalSessions", 50L, "bounceSessions", 30L));
         when(userBehaviorMapper.selectCount(any())).thenReturn(800L);
         when(orderMapper.selectCount(any())).thenReturn(200L);
 
@@ -206,7 +204,8 @@ class PlatformStatisticsServiceTest {
         java.time.LocalDate end = java.time.LocalDate.of(2026, 8, 15);
         when(pageViewLogMapper.selectCount(any())).thenReturn(0L);
         when(pageViewLogMapper.selectObjs(any())).thenReturn(Collections.singletonList(0L));
-        when(pageViewLogMapper.selectMaps(any())).thenReturn(Collections.emptyList());
+        when(pageViewLogMapper.selectSessionBounceStats(any(), any()))
+                .thenReturn(java.util.Map.of("totalSessions", 0L, "bounceSessions", 0L));
         when(userBehaviorMapper.selectCount(any())).thenReturn(0L);
         when(orderMapper.selectCount(any())).thenReturn(0L);
 

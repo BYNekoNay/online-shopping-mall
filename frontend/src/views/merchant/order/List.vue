@@ -20,6 +20,18 @@
         </el-table-column>
       </el-table>
 
+      <el-pagination
+        v-if="total > 0"
+        v-model:current-page="pageNum"
+        v-model:page-size="pageSize"
+        :page-sizes="[10, 20, 50]"
+        :total="total"
+        layout="total, sizes, prev, pager, next"
+        style="margin-top: 16px; justify-content: flex-end"
+        @size-change="handleSizeChange"
+        @current-change="loadOrders"
+      />
+
       <!-- 发货对话框 -->
       <el-dialog v-model="shipDialogVisible" title="发货" width="500px">
         <el-form :model="shipForm" label-width="100px">
@@ -102,6 +114,9 @@ import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
 const orders = ref([])
+const pageNum = ref(1)
+const pageSize = ref(10)
+const total = ref(0)
 const shipDialogVisible = ref(false)
 const shipSubmitting = ref(false)
 const currentOrderId = ref(null)
@@ -112,10 +127,29 @@ const currentDetailOrderId = ref(null)
 // C-4：物流公司下拉选项
 const logisticsCompanies = ref([])
 
-onMounted(async () => {
+async function loadOrders() {
   try {
-    orders.value = await request.getMerchantOrders()
-  } catch {}
+    const data = await request.getMerchantOrders({ pageNum: pageNum.value, pageSize: pageSize.value })
+    // 兼容分页对象与旧数组响应，避免接口升级期间白屏
+    if (Array.isArray(data)) {
+      orders.value = data
+      total.value = data.length
+    } else {
+      orders.value = Array.isArray(data?.records) ? data.records : []
+      total.value = Number(data?.total ?? orders.value.length)
+    }
+  } catch {
+    orders.value = []
+  }
+}
+
+function handleSizeChange() {
+  pageNum.value = 1
+  loadOrders()
+}
+
+onMounted(async () => {
+  await loadOrders()
   // C-4：加载启用中的物流公司（下拉选项）
   try {
     logisticsCompanies.value = (await request.getLogisticsCompanies()) || []
@@ -138,8 +172,8 @@ async function confirmShip() {
     await request.shipOrder(currentOrderId.value, shipForm.value)
     ElMessage.success('发货成功')
     shipDialogVisible.value = false
-    // 刷新列表获取最新状态
-    orders.value = await request.getMerchantOrders()
+    // 刷新当前页获取最新状态
+    await loadOrders()
   } catch {
     // 错误提示由拦截器统一弹出
   } finally {

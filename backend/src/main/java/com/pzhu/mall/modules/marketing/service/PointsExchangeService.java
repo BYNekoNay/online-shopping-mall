@@ -181,10 +181,15 @@ public class PointsExchangeService {
     /** 软删除。 */
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long goodsId) {
-        pointsGoodsMapper.update(null,
+        int updated = pointsGoodsMapper.update(null,
                 new LambdaUpdateWrapper<PointsGoods>()
                         .set(PointsGoods::getIsDeleted, 1)
-                        .eq(PointsGoods::getId, goodsId));
+                        .eq(PointsGoods::getId, goodsId)
+                        .eq(PointsGoods::getIsDeleted, 0));
+        // 第9批 P2：检查影响行数，重复删除/不存在 ID 不再静默成功
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "兑换商品不存在");
+        }
     }
 
     private void validateGoods(PointsGoods g) {
@@ -204,6 +209,8 @@ public class PointsExchangeService {
         if (g.getImage() != null && g.getImage().length() > 500) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图片地址最长500字符");
         }
+        // 第9批 P1：图片地址走统一安全校验，禁止 javascript: / 协议相对 URL
+        com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(g.getImage(), "商品图片");
         if (g.getDescription() != null && g.getDescription().length() > 500) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "商品描述最长500字符");
         }

@@ -90,8 +90,12 @@ onMounted(() => {
   try {
     const stored = sessionStorage.getItem('pendingOrders')
     if (stored) {
-      orders.value = JSON.parse(stored)
-      return
+      const parsed = JSON.parse(stored)
+      // 第9批 P1：仅接受非空数组，避免 [] / {} / null 停留在异常空态
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        orders.value = parsed
+        return
+      }
     }
   } catch {
     // 存储数据损坏，按无数据处理

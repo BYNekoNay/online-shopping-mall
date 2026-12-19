@@ -122,7 +122,11 @@ public class RefundService {
                 .eq(Refund::getOrderId, dto.getOrderId())
                 .in(Refund::getStatus, 0, 1);
         if (dto.getOrderItemId() != null) {
-            duplicateQw.eq(Refund::getOrderItemId, dto.getOrderItemId());
+            // 第9批 P2：行级查重同时兜底 orderItemId 为 NULL 的历史整单退款记录
+            Long orderItemId = dto.getOrderItemId();
+            duplicateQw.and(w -> w.eq(Refund::getOrderItemId, orderItemId)
+                    .or()
+                    .isNull(Refund::getOrderItemId));
         }
         Long existing = refundMapper.selectCount(duplicateQw);
         if (existing != null && existing > 0) {

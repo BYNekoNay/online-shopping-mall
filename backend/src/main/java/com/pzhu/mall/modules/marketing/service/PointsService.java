@@ -279,7 +279,7 @@ private PointsRecordMapper pointsRecordMapper;
         // 后续退款只更新扣回流水余额，不再重复扣减用户积分
         boolean clearedByExpiry = Integer.valueOf(1).equals(record.getExpired());
         int delta = clearedByExpiry ? 0 : target - already;
-        if (delta > 0) {
+        if (!clearedByExpiry && delta > 0) {
             int updated = userMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
                             .setSql("points = points - {0}", delta)
@@ -289,6 +289,10 @@ private PointsRecordMapper pointsRecordMapper;
                 log.warn("[积分] 部分退款扣回失败：用户不存在 userId={} amount={}", record.getUserId(), delta);
                 return;
             }
+        }
+        // 第9批 P1：即使获取记录已被过期任务清理（不再重复扣用户积分），
+        // 仍需补齐或更新 type=3 扣回流水，保证退款对账余额完整
+        if (target > already) {
             if (existing != null) {
                 pointsRecordMapper.update(null,
                         new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
@@ -308,8 +312,8 @@ private PointsRecordMapper pointsRecordMapper;
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "该订单积分已扣回，请勿重复操作");
                 }
             }
-            log.info("[积分] 订单={} 部分退款扣回积分增量={} 累计={} 用户={}",
-                    orderId, delta, target, record.getUserId());
+            log.info("[积分] 订单={} 部分退款扣回积分增量={} 累计={} 用户={} 已过期清理={}",
+                    orderId, delta, target, record.getUserId(), clearedByExpiry);
         }
         if (finalSettle) {
             pointsRecordMapper.update(null,

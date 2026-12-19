@@ -1357,9 +1357,32 @@ def build():
     schema = parse_schema(SCHEMA_SQL)
     sql_problems, insert_checked = verify_sql(sql, schema)
     problems.extend(sql_problems)
+    rec_per_user = {}
+    for r in recommend_rows:
+        if r[1] is not None:
+            rec_per_user[r[1]] = rec_per_user.get(r[1], 0) + 1
+    short_users = [(uid, cnt) for uid, cnt in rec_per_user.items() if cnt < RECOMMEND_NUM]
+    if short_users:
+        problems.append('推荐结果不足 %d 条的用户：%s' % (RECOMMEND_NUM, short_users))
 
-    with open(OUT_SQL, 'w', encoding='utf-8', newline='\n') as f:
+    # 第9批 P1：先完成全部静态校验，失败时不覆盖既有 SQL；成功后写临时文件再原子替换
+    if problems:
+        print('!! 数据完整性问题:')
+        for p in problems[:20]:
+            print('   - ' + p)
+    else:
+        print('数据完整性校验: 通过')
+    print('图片引用 %d 个，缺失 %d 个 %s' % (len(img_refs), len(missing), missing if missing else ''))
+    print('表结构静态校验：%d 张表 / %d 条 INSERT，字段全部来自 V1__init_schema.sql'
+          % (len(schema), insert_checked))
+    if missing or problems:
+        print('!! 校验失败，未写入输出文件: %s' % OUT_SQL)
+        sys.exit(1)
+
+    tmp_sql = OUT_SQL + '.tmp'
+    with open(tmp_sql, 'w', encoding='utf-8', newline='\n') as f:
         f.write(sql)
+    os.replace(tmp_sql, OUT_SQL)
 
     print('== 生成完成 ==')
     print('输出文件: %s (%.1f KB)' % (OUT_SQL, os.path.getsize(OUT_SQL) / 1024.0))
@@ -1379,29 +1402,11 @@ def build():
           % (len(coupons), len(user_coupons), len(promotions), len(points_goods)))
     print('曝光日志 %d / 搜索 %d / 页面 %d / 操作 %d / 推荐结果 %d'
           % (len(exposure_rows), len(search_rows), len(page_rows), len(op_rows), len(recommend_rows)))
-    rec_per_user = {}
-    for r in recommend_rows:
-        if r[1] is not None:
-            rec_per_user[r[1]] = rec_per_user.get(r[1], 0) + 1
     print('推荐结果分布：%d 个登录用户（每用户目标 %d 条）+ 未登录全局热门 %d 条'
           % (len(rec_per_user), RECOMMEND_NUM, len(recommend_rows) - sum(rec_per_user.values())))
     demo_names = {c[0]: c[1] for c in CONSUMERS if c[4] in ('demo', 'cold', 'new')}
     print('  演示用户预置条数：' + ' / '.join(
         '%s=%d' % (name, rec_per_user.get(uid, 0)) for uid, name in sorted(demo_names.items())))
-    short_users = [(uid, cnt) for uid, cnt in rec_per_user.items() if cnt < RECOMMEND_NUM]
-    if short_users:
-        problems.append('推荐结果不足 %d 条的用户：%s' % (RECOMMEND_NUM, short_users))
-    print('图片引用 %d 个，缺失 %d 个 %s' % (len(img_refs), len(missing), missing if missing else ''))
-    print('表结构静态校验：%d 张表 / %d 条 INSERT，字段全部来自 V1__init_schema.sql'
-          % (len(schema), insert_checked))
-    if problems:
-        print('!! 数据完整性问题:')
-        for p in problems[:20]:
-            print('   - ' + p)
-    else:
-        print('数据完整性校验: 通过')
-    if missing or problems:
-        sys.exit(1)
 
 
 if __name__ == '__main__':

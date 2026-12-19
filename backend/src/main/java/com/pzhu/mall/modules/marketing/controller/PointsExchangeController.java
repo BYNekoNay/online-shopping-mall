@@ -46,6 +46,8 @@ public class PointsExchangeController {
 
     @Operation(summary = "我的兑换记录（需登录）")
     @GetMapping("/exchange-logs")
+    // 第9批 P1：与 exchange 保持一致，仅消费者角色可访问
+    @RequireRole(1)
     public Result<List<PointsExchangeLog>> myLogs(@RequestParam(defaultValue = "10") Integer limit) {
         Long userId = LoginUserContext.getCurrentUserId();
         return Result.success(pointsExchangeService.listMyLogs(userId, limit));

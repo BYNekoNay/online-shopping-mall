@@ -159,8 +159,10 @@ export default [
   {
     url: '/api/admin/system/config/:path(.*)',
     method: 'get',
-    response: (uri) => {
-      const key = uri.replace('/api/admin/system/config/', '')
+    response: ({ url = '' } = {}) => {
+      // 第9批 P0：vite-plugin-mock v3 入参为请求对象，需从 url 中截取配置键并去掉查询串
+      const path = String(url).split('?')[0]
+      const key = decodeURIComponent(path.replace('/api/admin/system/config/', ''))
       const map = {
         'mall.name': '智能推荐网络商城',
         'order.timeout': '30',

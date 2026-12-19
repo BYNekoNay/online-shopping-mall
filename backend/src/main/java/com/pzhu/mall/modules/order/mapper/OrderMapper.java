@@ -37,6 +37,9 @@ public interface OrderMapper extends BaseMapper<Order> {
     List<Order> selectByShopIdIncludeDeleted(@Param("shopId") Long shopId, @Param("status") Integer status,
                                                @Param("offset") int offset, @Param("limit") int limit);
 
+    /** 第9批 P1：商家订单分页总数（含买家软删订单）。 */
+    long countByShopIdIncludeDeleted(@Param("shopId") Long shopId, @Param("status") Integer status);
+
     /** 第6批 P1-5：按 ID 查询订单（含买家已软删），供商家订单详情对账使用。 */
     Order selectByIdIncludeDeleted(@Param("id") Long id);
 

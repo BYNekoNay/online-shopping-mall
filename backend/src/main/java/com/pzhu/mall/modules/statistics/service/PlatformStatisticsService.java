@@ -189,21 +189,12 @@ public class PlatformStatisticsService {
                         .lt("enter_time", end)
         ));
 
-        // 跳出率：session 内仅有 1 条记录的会话数 / 总会话数
-        // H-21 修复：改为 GROUP BY session_id 聚合（返回行数=会话数，远小于日志总行数），
-        // 同时避免原 groupingBy 在 sessionId 为 null 时抛 NPE
-        List<Map<String, Object>> sessionRows = pageViewLogMapper.selectMaps(
-                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PageViewLog>()
-                        .select("session_id AS sessionId", "COUNT(*) AS cnt")
-                        .ge("enter_time", start)
-                        .lt("enter_time", end)
-                        .isNotNull("session_id")
-                        .groupBy("session_id")
-        );
-        long totalSessions = sessionRows.size();
-        long bounceSessions = sessionRows.stream()
-                .filter(m -> m.get("cnt") != null && ((Number) m.get("cnt")).longValue() == 1)
-                .count();
+        // 第9批 P2：跳出率会话统计下推 SQL 子查询，仅返回两列聚合结果
+        Map<String, Object> sessionStats = pageViewLogMapper.selectSessionBounceStats(start, end);
+        long totalSessions = sessionStats == null || sessionStats.get("totalSessions") == null
+                ? 0L : ((Number) sessionStats.get("totalSessions")).longValue();
+        long bounceSessions = sessionStats == null || sessionStats.get("bounceSessions") == null
+                ? 0L : ((Number) sessionStats.get("bounceSessions")).longValue();
         double bounceRate = totalSessions == 0 ? 0 : (double) bounceSessions / totalSessions;
 
         // 平均停留时长（秒）— H-21 修复：改为 SQL AVG 聚合（自动忽略 NULL，与原过滤语义一致）

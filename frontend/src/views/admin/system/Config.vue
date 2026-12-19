@@ -37,8 +37,14 @@ const form = ref({
   logisticsTimeout: 3
 })
 
-// 审计修复（P2）：必填/范围校验（原实现可把空名称或 NaN 经 String(null) 写成 "null" 落库）
-const isInRange = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
+// 第9批 P2：要求整数，避免小数通过校验后又被静默取整
+const isIntInRange = (v, min, max) =>
+  typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= min && v <= max
+const parseConfigInt = (raw, fallback, min, max) => {
+  if (raw == null || String(raw).trim() === '') return fallback
+  const parsed = Number(raw)
+  return isIntInRange(parsed, min, max) ? parsed : fallback
+}
 const rules = {
   name: [
     {
@@ -52,7 +58,7 @@ const rules = {
   orderTimeout: [
     {
       validator: (_rule, value, callback) => {
-        if (!isInRange(value, 10, 1440)) callback(new Error('订单超时时间需为 10~1440 的整数分钟'))
+        if (!isIntInRange(value, 10, 1440)) callback(new Error('订单超时时间需为 10~1440 的整数分钟'))
         else callback()
       },
       trigger: 'change'
@@ -61,7 +67,7 @@ const rules = {
   recommendRefreshHours: [
     {
       validator: (_rule, value, callback) => {
-        if (!isInRange(value, 1, 168)) callback(new Error('推荐刷新周期需为 1~168 的整数小时'))
+        if (!isIntInRange(value, 1, 168)) callback(new Error('推荐刷新周期需为 1~168 的整数小时'))
         else callback()
       },
       trigger: 'change'
@@ -70,7 +76,7 @@ const rules = {
   logisticsTimeout: [
     {
       validator: (_rule, value, callback) => {
-        if (!isInRange(value, 1, 30)) callback(new Error('物流查询超时需为 1~30 的整数秒'))
+        if (!isIntInRange(value, 1, 30)) callback(new Error('物流查询超时需为 1~30 的整数秒'))
         else callback()
       },
       trigger: 'change'
@@ -82,15 +88,18 @@ onMounted(async () => {
   try {
     const data = await request.listConfig()
     if (data && typeof data === 'object') {
+      // 第9批 P2：空串/非法值不覆盖默认配置
+      const mallName = data['mall.name']
       form.value = {
-        name: data['mall.name'] || form.value.name,
-        orderTimeout: data['order.timeout'] !== undefined ? Number(data['order.timeout']) : form.value.orderTimeout,
-        recommendRefreshHours:
-          data['recommend.refresh.hours'] !== undefined
-            ? Number(data['recommend.refresh.hours'])
-            : form.value.recommendRefreshHours,
-        logisticsTimeout:
-          data['logistics.timeout'] !== undefined ? Number(data['logistics.timeout']) : form.value.logisticsTimeout
+        name: typeof mallName === 'string' && mallName.trim() ? mallName : form.value.name,
+        orderTimeout: parseConfigInt(data['order.timeout'], form.value.orderTimeout, 10, 1440),
+        recommendRefreshHours: parseConfigInt(
+          data['recommend.refresh.hours'],
+          form.value.recommendRefreshHours,
+          1,
+          168
+        ),
+        logisticsTimeout: parseConfigInt(data['logistics.timeout'], form.value.logisticsTimeout, 1, 30)
       }
     }
   } catch {

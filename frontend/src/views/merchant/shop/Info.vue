@@ -13,7 +13,7 @@
           <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="请输入店铺名称" />
         </el-form-item>
         <el-form-item label="Logo" prop="logo">
-          <el-input v-model="form.logo" placeholder="http(s):// 或 / 开头的图片地址（可留空）" />
+          <el-input v-model="form.logo" maxlength="255" show-word-limit placeholder="http(s):// 或 / 开头的图片地址（可留空）" />
         </el-form-item>
         <el-form-item label="简介" prop="description">
           <el-input
@@ -42,8 +42,8 @@ const formRef = ref(null)
 const saving = ref(false)
 const form = ref({ name: '', logo: '', description: '' })
 
-// 审计修复（P2）：补齐必填/URL 协议/长度校验（与后端 ShopService.updateInfo 校验口径一致）
-const IMAGE_URL_RE = /^(https?:\/\/|\/).+/
+// 第9批 P2：禁止协议相对 //evil.com，与后端 ImageUrlValidator 口径一致；logo 列上限 255
+const IMAGE_URL_RE = /^(https?:\/\/|\/[^/]).*/
 const validateImageUrl = (_rule, value, callback) => {
   if (!value || !String(value).trim()) {
     callback()
@@ -53,8 +53,8 @@ const validateImageUrl = (_rule, value, callback) => {
     callback(new Error('仅支持 http(s):// 或 / 开头的图片地址'))
     return
   }
-  if (String(value).trim().length > 500) {
-    callback(new Error('图片地址最长 500 字符'))
+  if (String(value).trim().length > 255) {
+    callback(new Error('图片地址最长 255 字符'))
     return
   }
   callback()

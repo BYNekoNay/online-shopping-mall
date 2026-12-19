@@ -10,7 +10,8 @@ export default [
     response: () => ({
       code: 0,
       message: 'success',
-      data: {
+      // 第9批 P1：后端 Result<String> 返回 JSON 字符串，契约保持一致
+      data: JSON.stringify({
         status: '运输中',
         company: '顺丰速运',
         trackingNo: 'SF20260706100001',
@@ -18,7 +19,7 @@ export default [
           { time: '2026-07-07 08:00:00', desc: '快件到达杭州转运中心' },
           { time: '2026-07-06 10:00:00', desc: '快件已从深圳发出' }
         ]
-      }
+      })
     })
   }
 ]

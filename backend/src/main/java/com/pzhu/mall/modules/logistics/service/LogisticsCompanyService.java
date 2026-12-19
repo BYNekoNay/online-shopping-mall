@@ -53,6 +53,11 @@ public class LogisticsCompanyService {
         if (company.getId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "公司ID不能为空");
         }
+        // 第9批 P1：更新前校验存在性，避免不存在 ID 静默返回成功
+        LogisticsCompany existing = logisticsCompanyMapper.selectById(company.getId());
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "物流公司不存在");
+        }
         validate(company);
         logisticsCompanyMapper.updateById(company);
     }

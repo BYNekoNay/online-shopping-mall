@@ -45,7 +45,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
@@ -94,12 +94,15 @@ function showCreateDialog() {
   editing.value = false
   form.value = { id: null, dictType: '', dictKey: '', dictValue: '', sort: 0, status: 1 }
   dialogVisible.value = true
+  // 第9批 P2：复用弹窗时清除上次校验残留
+  nextTick(() => formRef.value?.clearValidate?.())
 }
 
 function editRow(row) {
   editing.value = true
   form.value = { ...row }
   dialogVisible.value = true
+  nextTick(() => formRef.value?.clearValidate?.())
 }
 
 async function submit() {

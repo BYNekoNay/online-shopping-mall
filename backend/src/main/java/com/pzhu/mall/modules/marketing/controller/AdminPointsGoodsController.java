@@ -4,7 +4,9 @@ import com.pzhu.mall.common.result.PageResult;
 import com.pzhu.mall.common.result.Result;
 import com.pzhu.mall.modules.marketing.dto.PointsGoodsSaveDTO;
 import com.pzhu.mall.modules.marketing.entity.PointsGoods;
+import com.pzhu.mall.modules.admin.service.OperationLogService;
 import com.pzhu.mall.modules.marketing.service.PointsExchangeService;
+import com.pzhu.mall.security.LoginUserContext;
 import com.pzhu.mall.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,6 +27,9 @@ public class AdminPointsGoodsController {
     @Resource
     private PointsExchangeService pointsExchangeService;
 
+    @Resource
+    private OperationLogService operationLogService;
+
     @Operation(summary = "兑换商品列表（管理端）")
     @GetMapping
     public Result<PageResult<PointsGoods>> list(@RequestParam(defaultValue = "1") Integer pageNum,
@@ -37,6 +42,7 @@ public class AdminPointsGoodsController {
     public Result<Void> create(@Validated @RequestBody PointsGoodsSaveDTO dto) {
         // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
         pointsExchangeService.create(dto.toEntity());
+        operationLogService.record(LoginUserContext.getCurrentUserId(), "创建积分商品", dto.getName());
         return Result.success();
     }
 
@@ -46,6 +52,7 @@ public class AdminPointsGoodsController {
         PointsGoods goods = dto.toEntity();
         goods.setId(id); // id 仅取路径参数
         pointsExchangeService.update(goods);
+        operationLogService.record(LoginUserContext.getCurrentUserId(), "更新积分商品", "积分商品#" + id);
         return Result.success();
     }
 
@@ -53,6 +60,7 @@ public class AdminPointsGoodsController {
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         pointsExchangeService.delete(id);
+        operationLogService.record(LoginUserContext.getCurrentUserId(), "删除积分商品", "积分商品#" + id);
         return Result.success();
     }
 }
