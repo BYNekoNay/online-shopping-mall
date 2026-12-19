@@ -31,6 +31,18 @@ FONT_CANDIDATES = [
     r'C:\Windows\Fonts\msyh.ttc',
     r'C:\Windows\Fonts\simhei.ttf',
     r'C:\Windows\Fonts\simsun.ttc',
+    # macOS 中文字体
+    r'/System/Library/Fonts/PingFang.ttc',
+    r'/System/Library/Fonts/STHeiti Medium.ttc',
+    r'/Library/Fonts/Arial Unicode.ttf',
+    # Linux 中文字体（Noto Sans CJK / WenQuanYi）
+    r'/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+    r'/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+    r'/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
+    r'/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+    r'/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+    r'/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+    r'/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc',
 ]
 
 # 兴趣簇配色（与首页分类 hover 渐变风格一致）

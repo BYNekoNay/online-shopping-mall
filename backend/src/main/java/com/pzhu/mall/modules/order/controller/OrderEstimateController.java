@@ -84,6 +84,17 @@ public class OrderEstimateController {
         if (items == null || items.isEmpty()) {
             return Result.success(new ArrayList<>());
         }
+        // 第7批 P2-2：限制单次估价商品项数量并校验元素/必填 productId，防超大请求与 NPE
+        if (items.size() > 100) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "单次估价商品种类不能超过100");
+        }
+        for (ProductItemDTO item : items) {
+            if (item == null || item.getProductId() == null) {
+                throw new com.pzhu.mall.common.exception.BusinessException(
+                        com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "商品项参数不完整");
+            }
+        }
 
         // 按 shopId 分组
         java.util.Map<Long, List<ProductItemDTO>> byShop = new java.util.LinkedHashMap<>();
@@ -190,8 +201,16 @@ public class OrderEstimateController {
             BigDecimal pointsDeduct = BigDecimal.ZERO;
             if (Boolean.TRUE.equals(request.getUsePoints()) && !pointsProcessed) {
                 pointsProcessed = true;
+                // 第7批 P2-1：积分抵扣上限按折后剩余应付钳制，与 OrderGroupProcessor 同口径
+                BigDecimal remaining = goodsAmount.add(freightAmount)
+                        .subtract(promotionDiscount)
+                        .subtract(couponDiscount)
+                        .max(BigDecimal.ZERO);
                 java.math.BigDecimal[] deductResult = pointsService.calculateDeduct(userId, goodsAmount);
                 pointsDeduct = deductResult[0];
+                if (pointsDeduct.compareTo(remaining) > 0) {
+                    pointsDeduct = remaining;
+                }
             }
 
             BigDecimal discountAmount = promotionDiscount.add(couponDiscount).add(pointsDeduct);

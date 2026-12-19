@@ -180,6 +180,21 @@ public class RefundService {
         if (alreadyApplied != null && !alreadyApplied) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "已提交过退款申请，请勿重复操作");
         }
+        // 第7批 P2-4：事务回滚/异常未提交时自动释放幂等键，防止失败后 72h 内无法再次申请
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != TransactionSynchronization.STATUS_COMMITTED) {
+                        try {
+                            stringRedisTemplate.delete(idempotentKey);
+                        } catch (Exception e) {
+                            log.warn("[退款] 事务未提交释放幂等键失败 key={}（TTL 到期自动释放）", idempotentKey, e);
+                        }
+                    }
+                }
+            });
+        }
 
         // 3. 创建退款记录
         Refund refund = new Refund();

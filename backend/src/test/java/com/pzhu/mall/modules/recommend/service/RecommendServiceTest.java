@@ -467,10 +467,12 @@ class RecommendServiceTest {
         assertEquals(10L, result.get(0).getProductId());
         // E2E 修复后：DB 回源结果的 algorithmType 必须原样返回（不再被写死为 3）
         assertEquals(1, result.get(0).getAlgorithmType());
-        // 回源后写 Redis（member 为 "productId:algorithmType:rawScore"，
-        // ZSet score 存位次分以保留类目打散顺序）
-        verify(zsetOps, atLeastOnce()).add(eq("mall:recommend:100"),
-                argThat(m -> m != null && m.startsWith("10:1")), anyDouble());
+        // 第7批 P2-16：改写临时键 + 批量 add + rename 原子覆盖
+        org.mockito.ArgumentCaptor<String> tmpKey = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(zsetOps).add(tmpKey.capture(), argThat(ts -> ts != null && ts.stream()
+                .anyMatch(t -> t.getValue() != null && t.getValue().startsWith("10:1"))));
+        assertTrue(tmpKey.getValue().startsWith("mall:recommend:100:tmp:"));
+        verify(stringRedisTemplate).rename(tmpKey.getValue(), "mall:recommend:100");
     }
 
     @Test
@@ -576,9 +578,12 @@ class RecommendServiceTest {
 
         service.cacheHotProducts();
 
-        verify(stringRedisTemplate).delete("mall:recommend:hot:products");
-        verify(zsetOps, times(2)).add(eq("mall:recommend:hot:products"), anyString(), anyDouble());
-        verify(stringRedisTemplate).expire(eq("mall:recommend:hot:products"), any());
+        org.mockito.ArgumentCaptor<String> tmpKey = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(zsetOps).add(tmpKey.capture(), argThat(ts -> ts != null && ts.size() == 2));
+        assertTrue(tmpKey.getValue().startsWith("mall:recommend:hot:products:tmp:"));
+        verify(stringRedisTemplate).expire(eq(tmpKey.getValue()), any());
+        verify(stringRedisTemplate).rename(tmpKey.getValue(), "mall:recommend:hot:products");
+        verify(stringRedisTemplate, never()).delete("mall:recommend:hot:products");
     }
 
     // ==================== 代码审计修复回归 ====================
@@ -620,9 +625,12 @@ class RecommendServiceTest {
         assertEquals(5, result.size());
         assertEquals(1L, result.get(0).getProductId(), "Top-1 必须是池内最高分商品");
         // Redis 回写完整候选池 20 条（member 格式 productId:algorithmType:rawScore），不是 5 条
-        verify(zsetOps, times(20)).add(eq("mall:recommend:100"), anyString(), anyDouble());
-        verify(zsetOps).add(eq("mall:recommend:100"),
-                argThat(m -> m != null && m.startsWith("20:1")), anyDouble());
+        org.mockito.ArgumentCaptor<String> tmpKey = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(zsetOps).add(tmpKey.capture(), argThat(ts -> {
+            if (ts == null || ts.size() != 20) return false;
+            return ts.stream().anyMatch(t -> t.getValue() != null && t.getValue().startsWith("20:1"));
+        }));
+        verify(stringRedisTemplate).rename(tmpKey.getValue(), "mall:recommend:100");
     }
 
     @Test
@@ -742,10 +750,15 @@ class RecommendServiceTest {
 
         verify(recommendCalculateService).computeSimilarProducts(1L, 10);
         assertEquals(3, result.size());
-        verify(zsetOps).add(eq("mall:recommend:similar:1"), eq("500"), anyDouble());
-        verify(zsetOps).add(eq("mall:recommend:similar:1"), eq("502"), anyDouble());
-        verify(zsetOps).add(eq("mall:recommend:similar:1"), eq("503"), anyDouble());
-        verify(zsetOps, never()).add(eq("mall:recommend:similar:1"), eq("501"), anyDouble());
+        // 第7批 P2-16：批量写入临时键，仅包含可见商品 500/502/503，随后 rename 覆盖
+        org.mockito.ArgumentCaptor<String> tmpKey = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(zsetOps).add(tmpKey.capture(), argThat(ts -> {
+            if (ts == null || ts.size() != 3) return false;
+            java.util.Set<String> members = ts.stream().map(ZSetOperations.TypedTuple::getValue)
+                    .collect(java.util.stream.Collectors.toSet());
+            return members.containsAll(java.util.List.of("500", "502", "503")) && !members.contains("501");
+        }));
+        verify(stringRedisTemplate).rename(tmpKey.getValue(), "mall:recommend:similar:1");
     }
 
     @Test
@@ -852,9 +865,16 @@ class RecommendServiceTest {
         // 返回顺序 = sort_order 顺序（不是 score 降序）
         assertEquals(10L, result.get(0).getProductId());
         assertEquals(20L, result.get(1).getProductId());
-        // 位次分：100000 - sortOrder
-        verify(zsetOps).add(eq("mall:recommend:100"), eq("10:1:0.5"), eq(99999.0));
-        verify(zsetOps).add(eq("mall:recommend:100"), eq("20:1:0.9"), eq(99998.0));
+        // 位次分：100000 - sortOrder（批量写入临时键后 rename 覆盖）
+        org.mockito.ArgumentCaptor<String> tmpKey = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(zsetOps).add(tmpKey.capture(), argThat(ts -> {
+            if (ts == null || ts.size() != 2) return false;
+            Map<String, Double> m = new HashMap<>();
+            ts.forEach(t -> m.put(t.getValue(), t.getScore()));
+            return Double.valueOf(99999.0).equals(m.get("10:1:0.5"))
+                    && Double.valueOf(99998.0).equals(m.get("20:1:0.9"));
+        }));
+        verify(stringRedisTemplate).rename(tmpKey.getValue(), "mall:recommend:100");
     }
 
     @Test

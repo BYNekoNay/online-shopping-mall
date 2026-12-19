@@ -32,6 +32,11 @@ if [[ "$MODE" == "docker" && -z "$MYSQL_PASSWORD" ]]; then
   MYSQL_PASSWORD="root123"
 fi
 MYSQL_DATABASE="${MYSQL_DATABASE:-mall}"
+# 第7批 P2-23：库名仅允许安全标识符字符，避免覆盖变量导致 SQL 拼接注入/语法错误
+if [[ ! "$MYSQL_DATABASE" =~ ^[A-Za-z0-9_]+$ ]]; then
+  echo "[reset-demo] 错误：MYSQL_DATABASE 仅允许字母/数字/下划线: $MYSQL_DATABASE"
+  exit 1
+fi
 
 if [[ ! -f "$SCHEMA_SQL" || ! -f "$DATA_SQL" ]]; then
   echo "[reset-demo] 错误：找不到 SQL 文件"
@@ -44,19 +49,28 @@ echo "======================================================"
 echo " 演示环境重置（mode=$MODE, db=$MYSQL_DATABASE）"
 echo "======================================================"
 
-# 密码为空时不传 -p（避免空密码被当作错误密码）
-MYSQL_AUTH=()
-if [[ -n "$MYSQL_PASSWORD" ]]; then
-  MYSQL_AUTH=(-p"$MYSQL_PASSWORD")
-fi
+# 第7批 P2-23：密码改经 MYSQL_PWD 环境变量传递，不再出现在命令行参数/进程列表
+export MYSQL_PWD="$MYSQL_PASSWORD"
 
 run_mysql() {
-  # $@ 为要执行的 SQL（管道输入）；--default-character-set=utf8mb4 防止中文乱码/超长
+  # $@ 为附加参数或目标库名；--default-character-set=utf8mb4 防止中文乱码/超长
   if [[ "$MODE" == "local" ]]; then
-    mysql --default-character-set=utf8mb4 -uroot "${MYSQL_AUTH[@]}" "$@"
+    mysql --default-character-set=utf8mb4 -uroot "$@"
   else
-    docker exec -i mall-mysql mysql --default-character-set=utf8mb4 -uroot "${MYSQL_AUTH[@]}" "$@"
+    docker exec -i -e MYSQL_PWD="$MYSQL_PASSWORD" mall-mysql \
+      mysql --default-character-set=utf8mb4 -uroot "$@"
   fi
+}
+
+# 第7批 P2-23：V1 与种子文件内含硬编码 `mall` 库名；当 MYSQL_DATABASE 被覆盖时
+# 在导入管道中同步替换 CREATE DATABASE / USE，保证建库、建表、种子数据落在同一个库
+run_sql_file() {
+  local file="$1"
+  local db="$2"
+  sed -E \
+    -e "s/^USE mall;/USE \`${db}\`;/" \
+    -e "s/^CREATE DATABASE IF NOT EXISTS mall /CREATE DATABASE IF NOT EXISTS \`${db}\` /" \
+    "$file" | run_mysql "$db"
 }
 
 echo "[1/4] 重建数据库 $MYSQL_DATABASE ..."
@@ -66,10 +80,10 @@ CREATE DATABASE \`$MYSQL_DATABASE\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb
 SQL
 
 echo "[2/4] 导入表结构（V1__init_schema.sql，30 张表）..."
-run_mysql "$MYSQL_DATABASE" < "$SCHEMA_SQL"
+run_sql_file "$SCHEMA_SQL" "$MYSQL_DATABASE"
 
 echo "[3/4] 导入初始化数据（backend/scripts/seed-test-data.sql）..."
-run_mysql "$MYSQL_DATABASE" < "$DATA_SQL"
+run_sql_file "$DATA_SQL" "$MYSQL_DATABASE"
 
 echo "[4/4] 校验表数量..."
 TABLE_COUNT="$(run_mysql "$MYSQL_DATABASE" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$MYSQL_DATABASE';")"

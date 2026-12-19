@@ -156,7 +156,11 @@ public class OrderGroupProcessor {
                 Product giftProduct = productMapper.selectById(gift.giftProductId());
                 boolean valid = giftSku != null && giftProduct != null
                         && giftProduct.getIsDeleted() != null && giftProduct.getIsDeleted() == 0
-                        && gift.giftProductId().equals(giftSku.getProductId());
+                        && gift.giftProductId().equals(giftSku.getProductId())
+                        // 第7批 P2-10：赠品必须归属当前下单店铺且处于上架状态
+                        && shopId.equals(giftProduct.getShopId())
+                        && com.pzhu.mall.common.enums.ProductStatus.of(giftProduct.getStatus())
+                                == com.pzhu.mall.common.enums.ProductStatus.ONLINE;
                 if (!valid) {
                     log.warn("[订单] 满赠：赠品 SKU 绑定校验失败，跳过赠送 giftProductId={} giftSkuId={}",
                             gift.giftProductId(), gift.giftSkuId());
@@ -165,7 +169,8 @@ public class OrderGroupProcessor {
                     giftItem.setProductId(gift.giftProductId());
                     giftItem.setSkuId(gift.giftSkuId());
                     giftItem.setProductNameSnapshot(giftProduct.getName());
-                    giftItem.setProductImageSnapshot(giftSku.getImage() != null ? giftSku.getImage() : giftProduct.getMainImage());
+                    giftItem.setProductImageSnapshot(giftSku.getImage() != null && !giftSku.getImage().isBlank()
+                            ? giftSku.getImage() : giftProduct.getMainImage());
                     giftItem.setPrice(BigDecimal.ZERO);
                     giftItem.setQuantity(gift.giftQuantity());
                     giftItem.setIsGift(1);

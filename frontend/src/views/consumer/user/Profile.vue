@@ -16,7 +16,7 @@
           <el-input v-model="form.email" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="saveProfile">保存</el-button>
+          <el-button type="primary" :loading="saving" @click="saveProfile">保存</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -27,8 +27,11 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/user'
+import { useUserStore } from '@/store/user'
 
+const userStore = useUserStore()
 const form = ref({ username: '', nickname: '', phone: '', email: '' })
+const saving = ref(false)
 
 onMounted(async () => {
   try {
@@ -45,11 +48,26 @@ onMounted(async () => {
 })
 
 async function saveProfile() {
+  if (saving.value) return
+  saving.value = true
   try {
-    await request.updateProfile({ nickname: form.value.nickname, phone: form.value.phone, email: form.value.email })
+    const nickname = form.value.nickname || ''
+    await request.updateProfile({ nickname, phone: form.value.phone, email: form.value.email })
+    // 第7批 P2-20：保存成功后同步 store 与 localStorage（nickname 与 user JSON），保证导航栏立即更新
+    userStore.nickname = nickname
+    localStorage.setItem('nickname', nickname)
+    let userInfo = {}
+    try {
+      userInfo = JSON.parse(localStorage.getItem('user') || '{}') || {}
+    } catch {
+      userInfo = {}
+    }
+    localStorage.setItem('user', JSON.stringify({ ...userInfo, nickname }))
     ElMessage.success('保存成功')
   } catch {
     // error handled
+  } finally {
+    saving.value = false
   }
 }
 </script>

@@ -38,6 +38,8 @@ public class ShopService {
         if (dto == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "入驻申请信息不能为空");
         }
+        // 第7批 P2-12：营业执照图片 URL 统一安全校验（禁止 javascript:/协议相对 // 等）
+        com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getLicenseImage(), "营业执照图片");
         // 查询是否已有申请记录
         var qw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Shop>();
         qw.eq(Shop::getMerchantUserId, merchantUserId).eq(Shop::getIsDeleted, 0);
@@ -131,7 +133,7 @@ public class ShopService {
         }
         if (dto.getLogo() != null) {
             // 审计修复（P2）：Logo 只允许空值（清空）或站内相对路径 / http(s) 绝对地址，杜绝 javascript: 等注入
-            requireSafeImageUrl(dto.getLogo(), "店铺 Logo");
+            com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getLogo(), "店铺 Logo");
             shop.setLogo(dto.getLogo().trim());
         }
         if (dto.getDescription() != null) {
@@ -144,18 +146,6 @@ public class ShopService {
         }
         shop.setUpdateTime(LocalDateTime.now());
         shopMapper.updateById(shop);
-    }
-
-    /**
-     * 审计修复（P2）：图片 URL 安全校验——仅允许空串/null（表示清空）或 http(s):// 与 / 开头的地址。
-     */
-    private void requireSafeImageUrl(String url, String fieldLabel) {
-        if (url == null || url.trim().isEmpty()) {
-            return;
-        }
-        if (!url.trim().matches("^(https?://|/).*")) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, fieldLabel + "仅支持 http(s):// 或 / 开头的图片地址");
-        }
     }
 
     /**
@@ -174,7 +164,7 @@ public class ShopService {
             }
             if (node.hasNonNull("bannerImage")) {
                 // 审计修复（P2）：bannerImage 仅允许空值或 http(s):// 或 / 开头
-                requireSafeImageUrl(node.get("bannerImage").asText(), "Banner 图片");
+                com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(node.get("bannerImage").asText(), "Banner 图片");
             }
             if (node.hasNonNull("themeColor")) {
                 String color = node.get("themeColor").asText();

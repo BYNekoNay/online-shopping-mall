@@ -37,6 +37,8 @@ public class LogisticsCompanyService {
     }
 
     public void create(LogisticsCompany company) {
+        // 第7批 P2-9：创建强制忽略客户端传入主键，避免指定 ID 覆盖/冲突
+        company.setId(null);
         validate(company);
         if (company.getSort() == null) {
             company.setSort(0);
@@ -71,6 +73,10 @@ public class LogisticsCompanyService {
         }
         if (c.getCode().length() > 20) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "公司编码最长20字符");
+        }
+        // 第7批 P2-9：状态仅允许 null（默认启用）/0 停用/1 启用
+        if (c.getStatus() != null && c.getStatus() != 0 && c.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "公司状态不合法");
         }
     }
 }

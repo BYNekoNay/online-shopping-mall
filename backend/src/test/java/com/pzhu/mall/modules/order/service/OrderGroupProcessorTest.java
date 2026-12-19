@@ -207,6 +207,8 @@ class OrderGroupProcessorTest {
         Product giftProduct = new Product();
         giftProduct.setId(5001L);
         giftProduct.setName("赠品B");
+        giftProduct.setShopId(1L);
+        giftProduct.setStatus(1);
         giftProduct.setIsDeleted(0);
         when(productMapper.selectById(5001L)).thenReturn(giftProduct);
 
@@ -261,6 +263,8 @@ class OrderGroupProcessorTest {
         Product giftProduct = new Product();
         giftProduct.setId(5001L);
         giftProduct.setName("赠品B");
+        giftProduct.setShopId(1L);
+        giftProduct.setStatus(1);
         giftProduct.setIsDeleted(0);
         when(productMapper.selectById(5001L)).thenReturn(giftProduct);
         com.pzhu.mall.modules.product.entity.Sku giftSku = new com.pzhu.mall.modules.product.entity.Sku();

@@ -8,6 +8,7 @@ public class RefundAuditDTO {
     // O-14 修复：approved 必填（此前可空，null 时按"拒绝"处理语义含糊）
     @javax.validation.constraints.NotNull(message = "approved 不能为空")
     private Boolean approved;
+    @javax.validation.constraints.Size(max = 255, message = "审核备注最长255字符")
     private String handleRemark;
 
     public Boolean getApproved() { return approved; }

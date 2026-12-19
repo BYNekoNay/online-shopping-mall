@@ -417,6 +417,8 @@ private PointsRecordMapper pointsRecordMapper;
                 new LambdaQueryWrapper<PointsRecord>()
                         .eq(PointsRecord::getUserId, userId)
                         .eq(PointsRecord::getType, 1)
+                        // 第7批 P2-5：排除已过期/已退款扣回的记录
+                        .eq(PointsRecord::getExpired, 0)
                         .isNotNull(PointsRecord::getExpireTime)
                         .le(PointsRecord::getExpireTime, now.plusDays(30))
                         .ge(PointsRecord::getExpireTime, now));

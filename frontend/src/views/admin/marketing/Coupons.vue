@@ -155,8 +155,8 @@ function editRow(row) {
     const rule = JSON.parse(row.discountRule || '{}')
     if (rule.threshold != null) form.value.threshold = rule.threshold
     if (rule.discount != null) form.value.discount = rule.discount
-    // 审计修复（P1-5）：品类券的 categoryId 存在 discountRule 内
-    if (rule.categoryId != null) form.value.categoryId = Number(rule.categoryId)
+    // 第7批 P2-21：保留原始值（字符串雪花 ID），禁止 Number() 强转导致 19 位分类 ID 丢精度
+    if (rule.categoryId != null) form.value.categoryId = rule.categoryId
   } catch {
     // discountRule 非 JSON：保留默认值
   }

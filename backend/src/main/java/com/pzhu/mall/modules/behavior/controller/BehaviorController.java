@@ -51,10 +51,10 @@ public class BehaviorController {
         if (userId == null) {
             return Result.success();
         }
-        // 安全修复：购买行为（type=3）只能由下单流程内部写入，禁止客户端伪造高权重行为污染推荐矩阵；
-        // 收藏（type=2）请走 /favorites 接口（自带去重）。此处仅接受 浏览(1) / 评价(4)
+        // 第7批 P2-13：客户端埋点仅接受浏览行为(1)；收藏走 /favorites，购买由下单内部写入，
+// 评价由评价流程写入，禁止客户端直传 4 伪造高权重好评行为
         Integer type = dto.getBehaviorType();
-        if (type == null || (type != 1 && type != 4)) {
+        if (type == null || type != 1) {
             throw new com.pzhu.mall.common.exception.BusinessException(
                     com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "行为类型不合法");
         }

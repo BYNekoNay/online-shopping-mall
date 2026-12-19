@@ -119,7 +119,17 @@ public class RecommendService {
             if (!vos.isEmpty()) {
                 // 回写 Redis：写完整候选池（不是本次请求的 limit 条）
                 if (userId != null) {
-                    writeToRedis(userId, dbResults);
+                    // 第7批 P2-16：回写前过滤掉已下架/已软删等不可见商品，避免脏数据入缓存
+                    Set<Long> visibleIds = products.stream()
+                            .filter(RecommendService::isVisible)
+                            .map(Product::getId)
+                            .collect(Collectors.toSet());
+                    List<RecommendResult> visibleResults = dbResults.stream()
+                            .filter(r -> r != null && visibleIds.contains(r.getProductId()))
+                            .collect(Collectors.toList());
+                    if (!visibleResults.isEmpty()) {
+                        writeToRedis(userId, visibleResults);
+                    }
                 }
                 // 对外按 limit 截取返回（limit<=0 时返回空列表，避免 subList 越界）
                 List<RecommendVO> limited = limit <= 0
@@ -563,8 +573,8 @@ public class RecommendService {
         }
         String key = RECOMMEND_ZSET_KEY_PREFIX + userId;
         try {
-            // 先清空旧数据
-            stringRedisTemplate.delete(key);
+            // 第7批 P2-16：写临时键 + 批量 add + expire + 原子 rename，避免删除旧键后到写入完成前出现空窗
+            Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples = new LinkedHashSet<>();
             for (int i = 0; i < results.size(); i++) {
                 RecommendResult r = results.get(i);
                 if (r == null || r.getProductId() == null || r.getScore() == null) {
@@ -574,13 +584,15 @@ public class RecommendService {
                 int order = (r.getSortOrder() != null && r.getSortOrder() > 0) ? r.getSortOrder() : (i + 1);
                 // E2E 实测修复：member 追加 algorithmType，避免缓存命中时丢失推荐来源
                 // 审计修复（P1-1）：member 再追加 rawScore，ZSet score 存位次分保序
-                stringRedisTemplate.opsForZSet().add(key,
+                tuples.add(new org.springframework.data.redis.core.DefaultTypedTuple<>(
                         r.getProductId() + ":" + algoType + ":" + r.getScore().doubleValue(),
-                        SORT_BASE - order);
+                        SORT_BASE - order));
             }
-            // 设置过期时间（24 小时，与定时任务周期匹配）
-            stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
-            log.info("[推荐-缓存] 用户={} 写入Redis Sorted Set {}条，过期24h", userId, results.size());
+            if (tuples.isEmpty()) {
+                return;
+            }
+            replaceZSetAtomically(key, tuples);
+            log.info("[推荐-缓存] 用户={} 写入Redis Sorted Set {}条，过期24h", userId, tuples.size());
         } catch (Exception e) {
             // 审计修复（P2）：缓存写入失败不影响本次查询返回（下次请求重新回源 DB）
             log.warn("[推荐-缓存] 用户={} 写入Redis失败（降级为不回写缓存）", userId, e);
@@ -643,14 +655,19 @@ public class RecommendService {
         }
         String key = SIMILAR_ZSET_KEY_PREFIX + productId;
         try {
-            stringRedisTemplate.delete(key);
+            // 第7批 P2-16：临时键批量写入 + 过期 + 原子 rename 覆盖
+            Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples = new LinkedHashSet<>();
             for (Map.Entry<Long, Double> e : scores.entrySet()) {
                 if (e.getKey() == null || e.getValue() == null || !Double.isFinite(e.getValue())) {
                     continue;
                 }
-                stringRedisTemplate.opsForZSet().add(key, String.valueOf(e.getKey()), e.getValue());
+                tuples.add(new org.springframework.data.redis.core.DefaultTypedTuple<>(
+                        String.valueOf(e.getKey()), e.getValue()));
             }
-            stringRedisTemplate.expire(key, java.time.Duration.ofHours(24));
+            if (tuples.isEmpty()) {
+                return;
+            }
+            replaceZSetAtomically(key, tuples);
         } catch (Exception e) {
             // 审计修复（P2）：写缓存失败不影响本次相似推荐返回
             log.warn("[推荐-缓存] 写入相似商品缓存失败 productId={}", productId, e);
@@ -670,16 +687,40 @@ public class RecommendService {
                         .orderByDesc(Product::getSales)
         );
         List<Product> hotProducts = hotPage.getRecords();
-        stringRedisTemplate.delete(HOT_PRODUCTS_KEY);
+        // 第7批 P2-16：临时键批量写入 + 过期 + 原子 rename，避免读请求在刷新窗口读到空热门缓存
+        Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples = new LinkedHashSet<>();
         for (int i = 0; i < hotProducts.size(); i++) {
-            stringRedisTemplate.opsForZSet().add(
-                    HOT_PRODUCTS_KEY,
+            tuples.add(new org.springframework.data.redis.core.DefaultTypedTuple<>(
                     String.valueOf(hotProducts.get(i).getId()),
-                    (double) (hotProducts.size() - i)
-            );
+                    (double) (hotProducts.size() - i)));
         }
-        stringRedisTemplate.expire(HOT_PRODUCTS_KEY, java.time.Duration.ofHours(24));
+        if (!tuples.isEmpty()) {
+            replaceZSetAtomically(HOT_PRODUCTS_KEY, tuples);
+        } else {
+            stringRedisTemplate.delete(HOT_PRODUCTS_KEY);
+        }
         log.info("[推荐-缓存] 热门商品缓存写入{}条", hotProducts.size());
+    }
+
+    /**
+     * 第7批 P2-16：写临时键（批量 add + 24h 过期）后原子 rename 覆盖目标键；
+     * 失败时清理临时键并把异常交给调用方降级处理。
+     */
+    private void replaceZSetAtomically(String key,
+                                       Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples) {
+        String tmpKey = key + ":tmp:" + java.util.UUID.randomUUID();
+        try {
+            stringRedisTemplate.opsForZSet().add(tmpKey, tuples);
+            stringRedisTemplate.expire(tmpKey, java.time.Duration.ofHours(24));
+            stringRedisTemplate.rename(tmpKey, key);
+        } catch (Exception e) {
+            try {
+                stringRedisTemplate.delete(tmpKey);
+            } catch (Exception ignored) {
+                // 清理临时键失败不影响降级
+            }
+            throw e;
+        }
     }
 
     // ==================== 工具方法 ====================

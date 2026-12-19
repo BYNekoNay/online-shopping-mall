@@ -28,7 +28,7 @@ online-shopping-mall/
 │       ├── config/         # 启动校验、安全响应头、MyBatis-Plus 分页等
 │       ├── security/       # JWT 拦截器、角色校验、账号状态缓存
 │       └── modules/        # user / product / order / cart / marketing / shop /
-│                           # logistics / behavior / recommend / statistics / admin
+│                           # logistics / behavior / recommend / statistics / admin / upload
 ├── frontend/               # Vue 3 前端（含多阶段 Dockerfile）
 ├── nginx/                  # Nginx 主配置与站点配置
 ├── scripts/                # 初始化 SQL

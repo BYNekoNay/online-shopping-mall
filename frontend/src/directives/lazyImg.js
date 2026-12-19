@@ -80,12 +80,23 @@ export default {
     }
   },
   updated(el) {
-    // 审计修复（P2）：data-src 变化（换一批/筛选/组件复用）时重新走懒加载流程，
-    // 原实现缺 updated 钩子，src 会停留在旧图
+    // 第7批 P2-19：data-src 变化时重走懒加载；若新图为空/占位地址，立即清旧 src 并切到
+    // data-seed 对应的本地兜底图，避免组件复用（换一批/筛选）残留上一张旧图
     const newDataSrc = el.getAttribute('data-src')
-    if (!newDataSrc) return
-    if (newDataSrc === el._lazyImgLastSrc) return
-    el._lazyImgLastSrc = newDataSrc
+    const normalizedNew = newDataSrc || ''
+    const normalizedLast = el._lazyImgLastSrc || ''
+    if (!normalizedNew || isPlaceholderUrl(normalizedNew)) {
+      el._lazyImgLastSrc = normalizedNew
+      if (el._lazyImgObserver) {
+        el._lazyImgObserver.disconnect()
+        el._lazyImgObserver = null
+      }
+      el.removeAttribute('src')
+      applyUrl(el, buildFallbackUrl(getSeed(el), 400, 400))
+      return
+    }
+    if (normalizedNew === normalizedLast) return
+    el._lazyImgLastSrc = normalizedNew
     // 新地址到来时先清掉旧 src，避免旧图残留；重新挂观察器
     el.removeAttribute('src')
     if (typeof window !== 'undefined' && typeof IntersectionObserver !== 'undefined') {

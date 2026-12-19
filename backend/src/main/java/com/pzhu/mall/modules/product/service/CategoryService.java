@@ -29,12 +29,13 @@ public class CategoryService {
         qw.eq(Category::getIsDeleted, 0).orderByAsc(Category::getSort);
         List<Category> all = categoryMapper.selectList(qw);
 
+        // 第7批 P2-11：parentId 可能为 null，用空安全比较避免拆箱 NPE
         List<Category> roots = all.stream()
-                .filter(c -> c.getParentId() == 0)
+                .filter(c -> c.getParentId() == null || Long.valueOf(0L).equals(c.getParentId()))
                 .collect(Collectors.toList());
 
         Map<Long, List<Category>> childrenMap = all.stream()
-                .filter(c -> c.getParentId() != 0)
+                .filter(c -> c.getParentId() != null && !Long.valueOf(0L).equals(c.getParentId()))
                 .collect(Collectors.groupingBy(Category::getParentId));
 
         List<CategoryVO> result = new ArrayList<>();

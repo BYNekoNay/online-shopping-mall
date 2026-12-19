@@ -76,7 +76,7 @@
           <div class="item-price">¥{{ item.price }} x {{ item.quantity }}</div>
         </div>
         <div class="group-total">
-          商品小计：¥{{ group.goodsAmount.toFixed(2) }} + 运费：¥{{ group.freightAmount.toFixed(2) }}
+          商品小计：¥{{ Number(group.goodsAmount || 0).toFixed(2) }} + 运费：¥{{ Number(group.freightAmount || 0).toFixed(2) }}
         </div>
       </div>
       <div class="price-breakdown">
@@ -155,7 +155,13 @@ const maxPointsDeduct = computed(() => {
   }
   const balance = (Number(userPoints.value) || 0) / 100
   const remaining = Math.max(0, totalGoodsAmount.value - totalPromotionDiscount.value - totalCouponDiscount.value)
-  return Math.max(0, Math.min(balance, remaining))
+  // 第7批 P2-18：积分抵扣上限同步纳入首个店铺分组的 50% 商品金额上限，
+  // 与后端估价/下单钳制口径一致，避免勾选前后展示金额跳变
+  const firstGroupGoodsAmount = Number(
+    estimateResult.value[0]?.goodsAmount ?? orderGroups.value[0]?.goodsAmount ?? 0
+  )
+  const firstGroupCap = Math.floor(Math.max(0, firstGroupGoodsAmount) * 0.5 * 100) / 100
+  return Math.max(0, Math.min(balance, remaining, firstGroupCap))
 })
 
 /** 商品图兜底。

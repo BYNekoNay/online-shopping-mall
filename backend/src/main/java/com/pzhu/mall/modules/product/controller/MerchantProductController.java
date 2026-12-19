@@ -125,6 +125,27 @@ public class MerchantProductController {
         return Result.success(product);
     }
 
+    /** 第7批 P2-11：由 SKU 列表汇总商品级库存（SUM）与最低价（MIN）。 */
+    private void applySkuSummaryToProduct(Product product, List<SkuDTO> skus) {
+        int totalStock = 0;
+        java.math.BigDecimal minPrice = null;
+        for (SkuDTO s : skus) {
+            if (s == null) {
+                continue;
+            }
+            if (s.getStock() != null) {
+                totalStock += s.getStock();
+            }
+            if (s.getPrice() != null && (minPrice == null || s.getPrice().compareTo(minPrice) < 0)) {
+                minPrice = s.getPrice();
+            }
+        }
+        product.setStock(totalStock);
+        if (minPrice != null) {
+            product.setPrice(minPrice);
+        }
+    }
+
     @Operation(summary = "发布商品")
     @PostMapping
     public Result<ProductVO> create(@Validated @RequestBody CreateProductDTO dto) {
@@ -156,6 +177,8 @@ public class MerchantProductController {
                 sku.setImage(skuDto.getImage());
                 skuList.add(sku);
             }
+            // 第7批 P2-11：多规格商品库存汇总 SUM(sku.stock)、价格取 MIN(sku.price)
+            applySkuSummaryToProduct(product, dto.getSkus());
         }
 
         // 使用事务保护创建商品和 SKU
@@ -186,6 +209,10 @@ public class MerchantProductController {
         product.setPrice(dto.getPrice());
         product.setOriginalPrice(dto.getOriginalPrice());
         product.setStock(dto.getStock());
+        // 第7批 P2-11：多规格商品自动汇总 SKU 库存与最低价
+        if (dto.getSkus() != null && !dto.getSkus().isEmpty()) {
+            applySkuSummaryToProduct(product, dto.getSkus());
+        }
         // 安全修复：已上架商品被商家编辑后必须退回待审核（此前 ONLINE 编辑后仍保持上线，可绕过管理员审核）
         if (ProductStatus.of(product.getStatus()) == ProductStatus.ONLINE
                 || ProductStatus.of(product.getStatus()) == ProductStatus.REJECTED) {

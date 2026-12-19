@@ -54,8 +54,11 @@ public class LogisticsQueryService {
                     + "\",\"desc\":\"订单已进入配送流程\"}]}";
         }
 
-        String company = esc(logistics.getCompany());
-        String trackingNo = esc(logistics.getTrackingNo());
+        // 第7批 P2-8：保留原始公司/单号用于拼接轨迹文案，最后统一 esc，避免双重 JSON 转义
+        String rawCompany = logistics.getCompany();
+        String rawTrackingNo = logistics.getTrackingNo();
+        String company = esc(rawCompany);
+        String trackingNo = esc(rawTrackingNo);
         String statusText = statusText(logistics.getStatus());
 
         LocalDateTime createTime = logistics.getCreateTime();
@@ -72,7 +75,7 @@ public class LogisticsQueryService {
         // 若最近轨迹时间晚于发货时间，再补一条"已发货"轨迹（同一时间戳则不重复）
         if (createTime != null && updateTime != null && updateTime.isAfter(createTime)) {
             tracks.append(",{\"time\":\"").append(esc(createTime.format(FMT)))
-                    .append("\",\"desc\":\"").append(esc(shipDesc(company, trackingNo))).append("\"}");
+                    .append("\",\"desc\":\"").append(esc(shipDesc(rawCompany, rawTrackingNo))).append("\"}");
         }
 
         return "{\"status\":\"" + esc(statusText) + "\",\"company\":\"" + company

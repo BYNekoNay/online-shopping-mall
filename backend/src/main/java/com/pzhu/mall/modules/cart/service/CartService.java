@@ -274,6 +274,10 @@ public class CartService {
         if (exist == null || !exist.getUserId().equals(userId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+        // 第7批 P2-7：selected 仅允许 0/1（null 表示本次不更新选中状态）
+        if (data.getSelected() != null && data.getSelected() != 0 && data.getSelected() != 1) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "选中状态不合法");
+        }
         // 校验数量必须为正数
         if (data.getQuantity() != null && data.getQuantity() <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "商品数量必须大于0");

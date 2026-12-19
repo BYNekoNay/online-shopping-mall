@@ -36,8 +36,27 @@ public class AdminDashboardController {
     public Result<Map<String, Object>> statisticsDetail(
             @RequestParam(required = false) String startDate,
             @RequestParam(required = false) String endDate) {
-        LocalDate start = startDate != null ? LocalDate.parse(startDate) : LocalDate.now().minusDays(30);
-        LocalDate end = endDate != null ? LocalDate.parse(endDate) : LocalDate.now();
+        LocalDate today = LocalDate.now();
+        LocalDate start;
+        LocalDate end;
+        try {
+            // 第7批 P2-14：日期解析异常转 PARAM_ERROR，支持单边/空值参数
+            start = (startDate != null && !startDate.trim().isEmpty())
+                    ? LocalDate.parse(startDate.trim()) : today.minusDays(30);
+            end = (endDate != null && !endDate.trim().isEmpty())
+                    ? LocalDate.parse(endDate.trim()) : today;
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "日期格式错误，正确格式：yyyy-MM-dd");
+        }
+        if (start.isAfter(end)) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "开始日期不能晚于结束日期");
+        }
+        if (java.time.temporal.ChronoUnit.DAYS.between(start, end) > 365) {
+            throw new com.pzhu.mall.common.exception.BusinessException(
+                    com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "统计区间不能超过365天");
+        }
         return Result.success(platformStatisticsService.getStatisticsDetail(start, end));
     }
 

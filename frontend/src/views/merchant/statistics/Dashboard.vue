@@ -80,7 +80,8 @@ function buildDateRange(g) {
   const start = new Date()
   if (g === 'day') start.setDate(start.getDate() - 30)
   else if (g === 'week') start.setDate(start.getDate() - 90)
-  else start.setMonth(start.getMonth() - 12)
+  // 第7批 P2-17：按月统计固定回退 365 天，避免跨闰年 2 月 29 日生成 366 天触发后端上限校验
+  else start.setDate(start.getDate() - 365)
   // 审计修复（P1-10）：toISOString() 走 UTC，东八区在 00:00~08:00 会退到前一天，
   // 导致日期区间整体偏移一天（统计数据少一天）。改用本地年月日拼接。
   const fmt = (d) =>

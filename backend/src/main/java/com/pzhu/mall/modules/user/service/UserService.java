@@ -146,6 +146,8 @@ public class UserService {
         if (nickname == null && avatar == null && phone == null && email == null) {
             return;
         }
+        // 第7批 P2-12：头像 URL 统一安全校验（与店铺图片共用规则，禁止 javascript:/协议相对 //）
+        com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(avatar, "头像");
         // 审计修复（P2）：空白 phone/email 落库前归一为 null（显式传空白视为清空，不写入 "" 占用唯一索引）
         String normPhone = phone == null ? null : (phone.isBlank() ? null : phone.trim());
         String normEmail = email == null ? null : (email.isBlank() ? null : email.trim());

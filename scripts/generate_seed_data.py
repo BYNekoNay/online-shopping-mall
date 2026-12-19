@@ -900,7 +900,7 @@ def build():
     page_rows = []
     pv_id = 0
     pages = ['/', '/search', '/category', '/product/100', '/product/107', '/product/145',
-             '/cart', '/orders', '/coupons', '/points']
+             '/cart', '/orders', '/user/coupons', '/user/points']
     for uid in consumer_ids:
         for _ in range(random.randint(1, 4)):
             pv_id += 1

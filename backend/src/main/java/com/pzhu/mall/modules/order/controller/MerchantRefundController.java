@@ -54,11 +54,14 @@ public class MerchantRefundController {
             orderIds = List.of();
         }
 
+        // 第7批 P2-3：分页参数钳制，避免负数/超大 pageSize 触发异常或慢查询
+        int safePageNum = com.pzhu.mall.common.util.SqlLikeUtils.safePageNum(pageNum);
+        int safePageSize = com.pzhu.mall.common.util.SqlLikeUtils.safePageSize(pageSize, 10);
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<Refund> page =
-            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(pageNum, pageSize);
+            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(safePageNum, safePageSize);
         if (orderIds.isEmpty()) {
             // 店铺无订单，直接返回空分页，避免空 IN 导致全表扫描
-            return Result.success(new PageResult<>(0L, pageNum, pageSize, 0L, List.of()));
+            return Result.success(new PageResult<>(0L, safePageNum, safePageSize, 0L, List.of()));
         }
 
         var refundQw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>();
@@ -70,7 +73,7 @@ public class MerchantRefundController {
             .map(refundService::toVO)
             .collect(Collectors.toList());
 
-        return Result.success(new PageResult<>(page.getTotal(), pageNum, pageSize, page.getPages(), filtered));
+        return Result.success(new PageResult<>(page.getTotal(), safePageNum, safePageSize, page.getPages(), filtered));
     }
 
     @Operation(summary = "审核退款")
@@ -85,6 +88,7 @@ public class MerchantRefundController {
     public static class AuditDTO {
         @NotNull(message = "approved 不能为空")
         private Boolean approved;
+        @javax.validation.constraints.Size(max = 255, message = "审核备注最长255字符")
         private String handleRemark;
 
         public Boolean getApproved() { return approved; }

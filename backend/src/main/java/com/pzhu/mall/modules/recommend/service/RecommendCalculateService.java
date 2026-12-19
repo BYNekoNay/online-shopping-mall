@@ -77,6 +77,9 @@ public class RecommendCalculateService {
     /** 推荐位每页条数（多样性约束以"页"为单位生效，前端"换一批"按页轮换） */
     private static final int PAGE_SIZE = 10;
 
+    /** 算法类型：纯 ItemCF（冷启动） */
+    private static final int ALGO_ITEMCF = 2;
+
     /** 算法类型：混合推荐（UserCF + ItemCF） */
     private static final int ALGO_HYBRID = 3;
 
@@ -661,31 +664,40 @@ public class RecommendCalculateService {
         Map<Long, Double> itemcfScores = computeItemCFScore(userId, userRatings, itemSimilarity);
         Map<Long, Double> normItemCF = normalizeScores(itemcfScores);
 
-        // 取 ItemCF 结果
-        List<RecommendResult> results = buildResults(userId, normItemCF, productMap, ALGO_HYBRID);
+        // 第7批 P2-15：冷启动 ItemCF 结果算法类型应为 2（ItemCF），而非混合(3)
+        List<RecommendResult> results = buildResults(userId, normItemCF, productMap, ALGO_ITEMCF);
 
-        // 热门补位：取未出现在 ItemCF 结果中的热门商品
-        int fillCount = RECOMMEND_NUM - results.size();
-        if (fillCount > 0) {
+        // 第7批 P2-15：直接遍历 hotRank 逐条跳过已产出与已交互商品，直到补满 RECOMMEND_NUM（20 条），
+        // 避免 buildHotResults 先截断 20 条后大量与 ItemCF 重叠导致最终不足 20 条
+        int initialSize = results.size();
+        if (results.size() < RECOMMEND_NUM) {
             Set<Long> existingProductIds = results.stream()
                     .map(RecommendResult::getProductId)
                     .collect(Collectors.toSet());
-
-            List<RecommendResult> hotResults = buildHotResults(userId, hotRank, productMap, ALGO_HOT);
-            for (RecommendResult hr : hotResults) {
+            for (Map.Entry<Long, Double> entry : hotRank) {
                 if (results.size() >= RECOMMEND_NUM) {
                     break;
                 }
-                // 审计修复（P2）：补位同样排除用户已交互过的商品（原仅排除 ItemCF 已产出商品）
-                if (!existingProductIds.contains(hr.getProductId())
-                        && !userRatings.containsKey(hr.getProductId())) {
-                    results.add(hr);
+                Long pid = entry.getKey();
+                if (pid == null || existingProductIds.contains(pid) || userRatings.containsKey(pid)) {
+                    continue;
                 }
+                Product p = productMap.get(pid);
+                if (p == null || p.getStatus() == null || p.getStatus() != 1) {
+                    continue;
+                }
+                RecommendResult r = new RecommendResult();
+                r.setUserId(userId);
+                r.setProductId(pid);
+                r.setAlgorithmType(ALGO_HOT);
+                r.setScore(safeScore(entry.getValue()));
+                results.add(r);
+                existingProductIds.add(pid);
             }
         }
-
+        int fillCount = Math.max(0, results.size() - initialSize);
         log.debug("[推荐-冷启动] 用户={} ItemCF={}条 + 热门补位={}条 总计={}条",
-                userId, itemcfScores.size(), Math.max(0, RECOMMEND_NUM - results.size()), results.size());
+                userId, initialSize, fillCount, results.size());
 
         // 热门补位会追加在 ItemCF 结果之后，必须整体重排 sort_order 才能保住最终展示顺序
         applySortOrder(results);

@@ -260,6 +260,13 @@ public class CouponService {
         // 防止用其他品类商品凑单 / 抬高整组金额套取品类券优惠
         BigDecimal targetAmount = goodsAmount;
         if (coupon.getType() != null && coupon.getType() == 3) {
+            // 第7批 P2-6：品类券若配置了店铺范围，须同时命中当前下单店铺
+            if (coupon.getShopId() != null
+                    && (shopId == null || !coupon.getShopId().equals(shopId))) {
+                log.warn("[优惠券] 品类券不适用当前店铺 userCouponId={} couponShopId={} orderShopId={}",
+                        userCouponId, coupon.getShopId(), shopId);
+                return BigDecimal.ZERO;
+            }
             Long ruleCategoryId = parseCategoryId(coupon.getDiscountRule());
             if (ruleCategoryId == null || categoryIds == null || !categoryIds.contains(ruleCategoryId)) {
                 log.warn("[优惠券] 品类券不适用当前品类 userCouponId={} ruleCategoryId={} orderCategories={}", userCouponId, ruleCategoryId, categoryIds);
