@@ -66,7 +66,7 @@ const saving = ref(false)
 const form = ref({ id: null, name: '', code: '', sort: 0, status: 1 })
 
 const companyColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'name', label: '公司名称' },
   { prop: 'code', label: '公司编码', width: 140 },
   { prop: 'sort', label: '排序', width: 80 },

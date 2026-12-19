@@ -54,8 +54,8 @@ test.describe('consumer checkout', () => {
       body: { type: 1, orderItemId: null, reason: 'E2E 自动退款', amount: detail.data.payAmount },
     })
     expect(refund.code).toBe(0)
-    // UI：退款申请后订单仍显示在待发货（待商家审核退款）
-    await orderList.switchTab(1)
+    // 申请退款后订单进入退款中(6)
+    await orderList.switchTab(6)
     await orderList.expectOrderVisible(orderNo)
   })
 })

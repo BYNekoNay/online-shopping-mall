@@ -65,10 +65,8 @@ test.describe('admin user', () => {
     expect(dash.code).toBe(0)
     expect('gmv' in dash.data).toBe(true)
     expect('orderCount' in dash.data).toBe(true)
-    // UI：看板页图表渲染（线上环境该页导航间歇性 120s 挂起，属服务端偶发；尽力断言，失败不阻塞 API 结论）
+    // UI：看板页图表渲染
     const adminUser = new AdminUserPage(adminPage)
-    await adminUser.expectDashboardLoaded().catch(() => {
-      // 导航/图表超时仅记录，不改变 API 断言结论（docs/45 §九 已知限制）
-    })
+    await adminUser.expectDashboardLoaded()
   })
 })

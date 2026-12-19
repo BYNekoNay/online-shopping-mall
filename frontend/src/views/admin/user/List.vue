@@ -122,7 +122,7 @@ const searchFields = [
 ]
 
 const userColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'username', label: '用户名' },
   { prop: 'nickname', label: '昵称' },
   { label: '角色', slot: 'role', width: 120 },

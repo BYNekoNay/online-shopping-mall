@@ -21,8 +21,17 @@ export class AdminShopPage {
     const row = this.shopRow(shopName)
     await row.waitFor({ state: 'visible', timeout: 15_000 })
     await row.getByRole('button', { name: approved ? /^通过$/ : /^拒绝$/ }).first().click()
-    // ElMessageBox 确认（class .el-message-box，确认按钮为 primary；统一 helper 处理）
-    await confirmDialog(this.page, { timeout: 10_000 })
+    if (approved) {
+      // ElMessageBox 确认（class .el-message-box，确认按钮为 primary；统一 helper 处理）
+      await confirmDialog(this.page, { timeout: 10_000 })
+    } else {
+      // 驳回使用 ElMessageBox.prompt 输入驳回原因
+      const box = this.page.locator('.el-message-box:visible').last()
+      await box.waitFor({ state: 'visible', timeout: 10_000 })
+      const input = box.locator('input, textarea').first()
+      await input.fill('E2E 自动驳回原因')
+      await box.locator('.el-button--primary').last().click()
+    }
     await this.page.locator('.el-message--success').first().waitFor({ state: 'visible', timeout: 30_000 })
   }
 

@@ -6,7 +6,7 @@ A full-stack online shopping mall with a hybrid collaborative-filtering recommen
 
 | Layer | Technology |
 | --- | --- |
-| Backend | JDK 17, Spring Boot 2.7.18, MyBatis-Plus, Spring Validation, Spring Data Redis, Redisson, JWT (HS256), Knife4j/OpenAPI |
+| Backend | JDK 17, Spring Boot 2.7.18, MyBatis-Plus, Spring Validation, Spring Data Redis, Redisson, JWT (HS256); Knife4j/OpenAPI (optional, disabled by default) |
 | Database | MySQL 8.0 (30 tables, including behavior logs, recommendation results and statistics snapshots) |
 | Frontend | Vue 3, Vite, Vue Router, Pinia, Element Plus, ECharts, Axios |
 | Recommendation | UserCF + ItemCF hybrid collaborative filtering with dynamic α weighting, time decay, per-user max normalization (`score / max`), cold-start popularity fallback and ItemCF similar-product cache |

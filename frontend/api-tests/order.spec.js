@@ -262,5 +262,18 @@ describe('order', () => {
     const item = detail.items[0]
     const maxRefund = Number(item.price) * Number(item.quantity)
     expect(Number(detail.payAmount)).toBeLessThanOrEqual(maxRefund + 1e-6)
+    // 真实发起整单退款申请，订单进入退款中(6)
+    const refund = await api('POST', `/orders/${orderId}/refund`, {
+      token: consumer.session.token,
+      body: {
+        type: 1,
+        orderItemId: null,
+        reason: '接口测试整单退款',
+        amount: detail.payAmount,
+      },
+    })
+    expectOk(refund, '退款申请')
+    const after = expectOk(await api('GET', `/orders/${orderId}`, { token: consumer.session.token }), '退款后订单详情')
+    expect(after.status).toBe(6)
   })
 })

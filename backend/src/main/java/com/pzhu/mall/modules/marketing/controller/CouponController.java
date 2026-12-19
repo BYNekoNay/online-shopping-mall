@@ -65,7 +65,7 @@ public class CouponController {
         // 审计修复（P1-12）：懒过期——列表读取前先把已过 valid_to 的未使用券置为"已过期(2)"，
         // 避免定时任务间隔内用户看到"可用"却无法下单的券
         try {
-            couponService.expireUserCoupons();
+            couponService.expireUserCoupons(userId);
         } catch (Exception e) {
             // 懒过期为 best-effort，失败不得阻断列表
             org.slf4j.LoggerFactory.getLogger(CouponController.class)

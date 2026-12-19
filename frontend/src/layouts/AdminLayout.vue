@@ -49,7 +49,7 @@
         <div class="top-bar-left">
           <el-breadcrumb>
             <el-breadcrumb-item>管理后台</el-breadcrumb-item>
-            <el-breadcrumb-item>{{ currentRoute.split('/').pop() || 'dashboard' }}</el-breadcrumb-item>
+            <el-breadcrumb-item>{{ breadcrumbLabel }}</el-breadcrumb-item>
           </el-breadcrumb>
         </div>
         <div class="top-bar-right">
@@ -88,6 +88,24 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const currentRoute = computed(() => route.path)
+const BREADCRUMB_MAP = {
+  dashboard: '数据看板',
+  users: '用户管理',
+  products: '商品审核',
+  categories: '分类管理',
+  shops: '商家管理',
+  coupons: '优惠券管理',
+  promotions: '促销管理',
+  'points-goods': '积分商城',
+  'logistics-companies': '物流公司',
+  logs: '操作日志',
+  dicts: '数据字典',
+  config: '系统配置'
+}
+const breadcrumbLabel = computed(() => {
+  const segment = currentRoute.value.split('/').filter(Boolean).pop() || 'dashboard'
+  return BREADCRUMB_MAP[segment] || '数据看板'
+})
 const nickname = computed(() => userStore.nickname || '管理员')
 
 function handleLogout() {

@@ -139,21 +139,32 @@ export default [
     method: 'get',
     response: () =>
       ok({
-        engine: { userCfWeight: 0.4, itemCfWeight: 0.4, hotWeight: 0.2 },
+        engine: {
+          strategy: 'UserCF-IIF + ItemCF-IUF 混合协同过滤 + 类目打散重排',
+          candidatePool: 200,
+          coveredUsers: 120,
+          totalResults: 480,
+          lastGenerateTime: '2026-07-06 02:00:00'
+        },
         sceneWindowDays: 30,
         trendWindowDays: 14,
         sceneCtr: [
           { source: 'home-guess', label: '首页猜你喜欢', exposures: 1000, clicks: 80, ctr: 8.0 },
-          { source: 'product-similar', label: '商品相似推荐', exposures: 600, clicks: 42, ctr: 7.0 }
+          { source: 'product-similar', label: '详情相似商品', exposures: 600, clicks: 42, ctr: 7.0 },
+          { source: 'home-history', label: '浏览历史推荐', exposures: 0, clicks: 0, ctr: 0 },
+          { source: 'home-purchase', label: '购买过同类', exposures: 0, clicks: 0, ctr: 0 }
         ],
-        exposureTrend: [
-          { date: '2026-07-05', exposures: 1200, clicks: 96, ctr: 8.0 },
-          { date: '2026-07-06', exposures: 1350, clicks: 110, ctr: 8.15 }
-        ],
+        exposureTrend: Array.from({ length: 14 }, (_, i) => ({
+          date: `2026-07-${String(i + 1).padStart(2, '0')}`,
+          exposures: 1200 + i * 50,
+          clicks: 96 + i * 4,
+          ctr: 8.0
+        })),
         algorithmDistribution: [
-          { algorithmType: 1, label: 'UserCF', resultCount: 120 },
-          { algorithmType: 2, label: 'ItemCF', resultCount: 180 },
-          { algorithmType: 3, label: '热门兜底', resultCount: 60 }
+          { algorithmType: 1, label: 'UserCF 用户协同过滤', resultCount: 120, ratio: 25 },
+          { algorithmType: 2, label: 'ItemCF 物品协同过滤', resultCount: 180, ratio: 37.5 },
+          { algorithmType: 3, label: 'Hybrid 混合推荐', resultCount: 120, ratio: 25 },
+          { algorithmType: 4, label: '热门兜底', resultCount: 60, ratio: 12.5 }
         ]
       })
   },
@@ -216,7 +227,7 @@ export default [
   {
     url: '/api/products/search/history',
     method: 'get',
-    response: () => ok([{ keyword: '手机', createTime: '2026-07-06 10:00:00' }])
+    response: () => ok(['手机', '耳机'])
   },
   {
     url: '/api/products/search/history',
@@ -298,7 +309,10 @@ export default [
   {
     url: '/api/merchant/products/batch',
     method: 'put',
-    response: () => ok()
+    response: ({ body = {} } = {}) => {
+      const ids = Array.isArray(body.productIds) ? body.productIds : []
+      return ok({ success: ids.length, failed: [], failedCount: 0 })
+    }
   },
   {
     url: '/api/merchant/products/:id(\\d+)',

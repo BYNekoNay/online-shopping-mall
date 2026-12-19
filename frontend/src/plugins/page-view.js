@@ -22,6 +22,10 @@ function getOrCreateSessionId() {
 // 第8批 P1：路由切换请求序号，防止慢返回的上一页 enter 结果覆盖当前页状态
 let pageViewSeq = 0
 
+// 全局 beforeunload/pagehide 监听只绑定一次；保存最新 requestFn 供卸载回填
+let globalPageLeaveListenersBound = false
+let latestLeaveRequestFn = null
+
 // 路由跳转时上报页面进入
 function reportPageEnter(to, requestFn) {
   // 审计修复（P1-15）：管理端/商家端页面不参与 C 端流量统计（会污染 PV/UV/跳出率口径）
@@ -163,31 +167,30 @@ function clearCurrentPageState() {
  * @param {import('axios').AxiosInstance|Function} requestFn
  */
 export default function pageViewPlugin(router, requestFn) {
-  // 路由切换时记录来源页面，供下次进入的 referrerPage 使用
-  router.beforeEach((_to, from) => {
-    if (from.fullPath) {
-      sessionStorage.setItem('last_page_path', from.fullPath)
-    }
-  })
-
-  // 路由切换完成时上报页面进入
+  // 路由切换完成时：先回填上一页离开，再上报当前页进入，最后记录当前页作为下次进入的来源页
   router.afterEach((to) => {
     // M-29 修复：SPA 站内路由跳转时先回填上一页的离开信息（停留时长）。
     // 原实现仅在标签关闭时回填 leave，站内跳转的上一页 stayDuration 永远缺失；
     // reportPageLeave 读取并清理的是"上一页面"的数据，必须先于新页面 enter 调用
     reportPageLeave(requestFn)
-    // 跳过 403 等非业务页面，避免噪音数据
-    if (to.path === '/403' || to.path === '/login' || to.path === '/register') return
-    reportPageEnter(to, requestFn)
+    // 跳过 403 等非业务页面，避免噪音数据；但不影响来源页记录的更新
+    const skip = to.path === '/403' || to.path === '/login' || to.path === '/register'
+    if (!skip) {
+      reportPageEnter(to, requestFn)
+    }
+    if (to.fullPath) {
+      sessionStorage.setItem('last_page_path', to.fullPath)
+    }
   })
 
-  // 页面卸载 / 标签关闭时回填离开信息
-  window.addEventListener('beforeunload', () => {
-    reportPageLeave(requestFn)
-  })
-
-  // 移动端微信/支付宝浏览器切换 tab 也会触发 pagehide，一并处理
-  window.addEventListener('pagehide', () => {
-    reportPageLeave(requestFn)
-  })
+  // 全局卸载监听只注册一次，避免插件重复安装导致同一事件多次上报 leave
+  if (!globalPageLeaveListenersBound) {
+    globalPageLeaveListenersBound = true
+    const handleLeave = () => reportPageLeave(latestLeaveRequestFn)
+    // 页面卸载 / 标签关闭时回填离开信息
+    window.addEventListener('beforeunload', handleLeave)
+    // 移动端微信/支付宝浏览器切换 tab 也会触发 pagehide，一并处理
+    window.addEventListener('pagehide', handleLeave)
+  }
+  latestLeaveRequestFn = requestFn
 }

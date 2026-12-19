@@ -38,16 +38,18 @@ public class StatisticsSnapshotTask {
     private final MerchantStatisticsService merchantStatisticsService;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedissonClient redissonClient;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper;
 
     public StatisticsSnapshotTask(PlatformStatisticsService platformStatisticsService,
                                   MerchantStatisticsService merchantStatisticsService,
                                   StringRedisTemplate stringRedisTemplate,
-                                  RedissonClient redissonClient) {
+                                  RedissonClient redissonClient,
+                                  ObjectMapper objectMapper) {
         this.platformStatisticsService = platformStatisticsService;
         this.merchantStatisticsService = merchantStatisticsService;
         this.stringRedisTemplate = stringRedisTemplate;
         this.redissonClient = redissonClient;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
     /**

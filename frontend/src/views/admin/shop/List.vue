@@ -73,12 +73,12 @@ const auditApproved = ref(null)
 const levelSubmitting = ref(false)
 
 const shopColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'name', label: '店铺名称' },
   { prop: 'contactName', label: '联系人', width: 120 },
   { prop: 'contactPhone', label: '联系电话', width: 140 },
   { label: '状态', slot: 'status', width: 120 },
-  { label: '等级', slot: 'level', width: 80 },
+  { label: '等级', slot: 'level', width: 140 },
   { prop: 'createTime', label: '申请时间', width: 180 },
   { label: '操作', slot: 'action', width: 220, fixed: 'right' }
 ]

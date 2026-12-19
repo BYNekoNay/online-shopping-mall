@@ -57,7 +57,7 @@ run_mysql() {
   if [[ "$MODE" == "local" ]]; then
     mysql --default-character-set=utf8mb4 -uroot "$@"
   else
-    docker exec -i -e MYSQL_PWD="$MYSQL_PASSWORD" mall-mysql \
+    docker exec -i -e MYSQL_PWD mall-mysql \
       mysql --default-character-set=utf8mb4 -uroot "$@"
   fi
 }
@@ -68,8 +68,8 @@ run_sql_file() {
   local file="$1"
   local db="$2"
   sed -E \
-    -e "s/^USE mall;/USE \`${db}\`;/" \
-    -e "s/^CREATE DATABASE IF NOT EXISTS mall /CREATE DATABASE IF NOT EXISTS \`${db}\` /" \
+    -e "s/^USE \`?mall\`?;/USE \`${db}\`;/" \
+    -e "s/^CREATE DATABASE IF NOT EXISTS \`?mall\`? /CREATE DATABASE IF NOT EXISTS \`${db}\` /" \
     "$file" | run_mysql "$db"
 }
 

@@ -24,7 +24,7 @@ export class CartPage {
   }
 
   cartRows() {
-    return this.page.locator('.el-table__row, [class*="cart-item"], .cart-row')
+    return this.page.locator('.cart-item')
   }
 
   /** 断言行/单元格存在包含商品名的文本（不依赖具体 class）。 */
@@ -32,9 +32,9 @@ export class CartPage {
     await this.page.getByText(productName).first().waitFor({ state: 'visible', timeout: 10_000 })
   }
 
-  /** 找到含 productName 的行（优先 .el-table__row，回退到任意包含该文本的容器）。 */
+  /** 找到含 productName 的购物车项。 */
   findRow(productName) {
-    return this.page.locator('.el-table__row', { hasText: productName }).first()
+    return this.page.locator('.cart-item', { hasText: productName }).first()
   }
 
   /** 将 productName 行数量 +1（点击 + 按钮）。 */

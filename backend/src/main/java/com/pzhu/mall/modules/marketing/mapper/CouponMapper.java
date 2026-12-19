@@ -13,8 +13,13 @@ import java.util.List;
 public interface CouponMapper extends BaseMapper<Coupon> {
 
     /** 第8批 P1：按 ID 批量查询（包含已软删模板），仅用于历史已领优惠券展示回填。 */
-    @Select("<script>SELECT * FROM coupon WHERE id IN " +
-            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
+    @Select("<script>SELECT * FROM coupon WHERE " +
+            "<choose>" +
+            "<when test='ids != null and ids.size() > 0'>" +
+            "id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
+            "</when>" +
+            "<otherwise>1 = 0</otherwise>" +
+            "</choose>" +
             "</script>")
     List<Coupon> selectBatchIdsIncludeDeleted(@Param("ids") Collection<Long> ids);
 }

@@ -73,7 +73,7 @@ const rules = {
 }
 
 const dictColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'dictType', label: '类型', width: 150 },
   { prop: 'dictKey', label: '键', width: 120 },
   { prop: 'dictValue', label: '值' },

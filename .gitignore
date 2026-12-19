@@ -71,6 +71,8 @@ frontend/vitest.config.js.timestamp-*.mjs
 frontend/vitest.api.config.js.timestamp-*.mjs
 
 # Runtime
+__pycache__/
+*.pyc
 query
 user-check.txt
 backend/user-check.txt

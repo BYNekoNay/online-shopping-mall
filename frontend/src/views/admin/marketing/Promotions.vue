@@ -125,7 +125,7 @@ function emptyForm() {
 const form = ref(emptyForm())
 
 const promotionColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'name', label: '名称' },
   { label: '类型', slot: 'type', width: 100 },
   { label: '范围', slot: 'scope', width: 100 },

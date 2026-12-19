@@ -10,14 +10,14 @@ import { CartPage } from '../../pages/CartPage.js'
 test.describe('consumer cart', () => {
   test('TC-C-09 详情页加入购物车，购物车角标与列表可见', async ({ consumerPage }) => {
     const detail = new ProductDetailPage(consumerPage)
-    await detail.goto(108) // Slim Fit Jeans（无 SKUs）
+    await detail.goto(108) // 修身弹力牛仔裤（无 SKUs）
     await detail.addToCart()
     await detail.expectAddToCartSuccess()
 
     const cart = new CartPage(consumerPage)
     await cart.goto()
     await cart.expectBadgeCount(1)
-    await cart.expectItemVisible('Slim Fit Jeans')
+    await cart.expectItemVisible('修身弹力牛仔裤')
   })
 
   test('TC-C-10/11 修改数量与全选后合计正确', async ({ consumerPage }) => {
@@ -35,10 +35,10 @@ test.describe('consumer cart', () => {
     const total = await cart.totalPrice()
     expect(total).toBeGreaterThan(0)
     // 直接修改某个商品数量为 2（el-input-number 直接点击 + 按钮）
-    await cart.increaseQuantityByOne('Casual Sneakers')
-    await cart.expectBadgeCount(2)
+    await cart.increaseQuantityByOne('休闲百搭运动鞋')
+    await cart.expectBadgeCount(3)
     const totalAfter = await cart.totalPrice()
-    expect(totalAfter).toBeGreaterThanOrEqual(total)
+    expect(totalAfter).toBeGreaterThan(total)
   })
 
   test('TC-C-12 删除购物车商品后列表不再显示', async ({ consumerPage }) => {
@@ -49,11 +49,11 @@ test.describe('consumer cart', () => {
 
     const cart = new CartPage(consumerPage)
     await cart.goto()
-    await cart.expectItemVisible('Slim Fit Jeans')
-    await cart.removeItem('Slim Fit Jeans')
+    await cart.expectItemVisible('修身弹力牛仔裤')
+    await cart.removeItem('修身弹力牛仔裤')
     // 等待移除后该项目不再可见
     await consumerPage.waitForTimeout(1000)
-    const remaining = await consumerPage.getByText('Slim Fit Jeans').count()
+    const remaining = await consumerPage.getByText('修身弹力牛仔裤').count()
     expect(remaining).toBe(0)
   })
 })

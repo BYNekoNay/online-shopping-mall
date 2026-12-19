@@ -2,6 +2,7 @@ package com.pzhu.mall.security;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -25,7 +26,10 @@ public class TokenBlacklistService {
     private static final String KEY_PREFIX = "mall:auth:blacklist:";
     /** 第11批 P1：用户改密时间戳，用于拒绝改密前签发的所有旧 JWT（多端/泄露令牌） */
     private static final String PWD_CHANGED_PREFIX = "mall:auth:pwd_changed:";
-    private static final long PWD_CHANGED_TTL_DAYS = 7L;
+
+    /** 与 JWT 有效期对齐；单测可覆盖，默认 7 天 */
+    @Value("${jwt.expire-seconds:604800}")
+    private long pwdChangedTtlSeconds = 604800L;
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
@@ -60,7 +64,7 @@ public class TokenBlacklistService {
             stringRedisTemplate.opsForValue().set(
                     PWD_CHANGED_PREFIX + userId,
                     String.valueOf(System.currentTimeMillis()),
-                    PWD_CHANGED_TTL_DAYS, TimeUnit.DAYS);
+                    Math.max(1L, pwdChangedTtlSeconds), TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("[鉴权] 记录改密时间失败 userId={}（当前令牌仍会被单张吊销）", userId, e);
         }

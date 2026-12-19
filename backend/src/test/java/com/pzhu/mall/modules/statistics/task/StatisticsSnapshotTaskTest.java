@@ -36,7 +36,7 @@ class StatisticsSnapshotTaskTest {
         when(lock.tryLock(anyLong(), anyLong(), any(java.util.concurrent.TimeUnit.class))).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(true);
         task = new StatisticsSnapshotTask(platformStatisticsService, merchantStatisticsService,
-                stringRedisTemplate, redissonClient);
+                stringRedisTemplate, redissonClient, new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     @Test

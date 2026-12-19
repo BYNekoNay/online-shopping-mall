@@ -24,7 +24,7 @@ import {
 /** 创建待审核店铺（注册→分配角色→入驻申请，不审核）。返回 { shopName, session, userId }。 */
 async function createPendingShop() {
   const account = makeMerchantAccount()
-  await api('POST', '/auth/register', {
+  const reg = await api('POST', '/auth/register', {
     body: {
       username: account.username,
       password: account.password,
@@ -33,23 +33,26 @@ async function createPendingShop() {
       email: account.email,
     },
   })
+  if (reg.code !== 0) throw new Error(`注册失败: code=${reg.code} message=${reg.message}`)
   const admin = await adminSession()
   const userId = await findUserIdByUsername(admin.token, account.username)
   if (!userId) throw new Error(`未找到用户 ${account.username}`)
   await assignRole(userId, 2, admin.token)
   const loginResp = await api('POST', '/auth/login', { body: { username: account.username, password: account.password } })
+  if (loginResp.code !== 0) throw new Error(`登录失败: code=${loginResp.code} message=${loginResp.message}`)
   const session = loginResp.data
-  await api('POST', '/merchant/shop/apply', {
+  const applyResp = await api('POST', '/merchant/shop/apply', {
     token: session.token,
     body: {
       name: account.shopName,
       contactName: account.nickname,
       contactPhone: account.phone,
       licenseNo: `LIC-${uniqueSuffix()}`,
-      licenseImage: '',
+      licenseImage: '/images/p100.jpg',
       applyReason: 'E2E 店铺审核测试',
     },
   })
+  if (applyResp.code !== 0) throw new Error(`入驻申请失败: code=${applyResp.code} message=${applyResp.message}`)
   return { shopName: account.shopName, session, userId }
 }
 
@@ -59,9 +62,11 @@ async function createPendingProduct() {
   // 先审核店铺（前置）
   const admin = await adminSession()
   const shopList = await api('GET', '/admin/shops', { token: admin.token, params: { pageNum: 1, pageSize: 50 } })
+  if (shopList.code !== 0) throw new Error(`查询店铺列表失败: code=${shopList.code} message=${shopList.message}`)
   const shop = (shopList.data?.records || []).find((s) => s.name === shopName)
   if (!shop) throw new Error(`未找到店铺 ${shopName}`)
-  await api('PUT', `/admin/shops/${shop.id}/audit`, { token: admin.token, body: { approved: true } })
+  const approveResp = await api('PUT', `/admin/shops/${shop.id}/audit`, { token: admin.token, body: { approved: true } })
+  if (approveResp.code !== 0) throw new Error(`审核店铺失败: code=${approveResp.code} message=${approveResp.message}`)
   // 发布待审核商品
   const productName = `E2E审核商品${uniqueSuffix()}`
   const created = await api('POST', '/merchant/products', {
@@ -78,6 +83,7 @@ async function createPendingProduct() {
       skus: [{ specJson: '{"规格":"标准"}', price: 55, stock: 100 }],
     },
   })
+  if (created.code !== 0) throw new Error(`发布商品失败: code=${created.code} message=${created.message}`)
   return { productName, productId: created.data.id, merchantSession: session }
 }
 
@@ -97,6 +103,7 @@ test.describe('admin audit', () => {
     // 管理员审核通过（API）
     const admin = await adminSession()
     const shopList = await api('GET', '/admin/shops', { token: admin.token, params: { pageNum: 1, pageSize: 50 } })
+    if (shopList.code !== 0) throw new Error(`查询店铺列表失败: code=${shopList.code} message=${shopList.message}`)
     const shop = (shopList.data?.records || []).find((s) => s.name === shopName)
     if (!shop) throw new Error(`未找到店铺 ${shopName}`)
     const audit = await api('PUT', `/admin/shops/${shop.id}/audit`, {

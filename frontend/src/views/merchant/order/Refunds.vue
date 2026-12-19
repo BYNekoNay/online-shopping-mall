@@ -10,7 +10,7 @@
         </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
-            <el-tag :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : 'danger'">
+            <el-tag :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : row.status === 3 ? 'info' : 'danger'">
               {{ statusMap[row.status] }}
             </el-tag>
           </template>
@@ -131,10 +131,7 @@ async function confirmAudit() {
     })
     ElMessage.success(auditForm.value.approved ? '已通过' : '已拒绝')
     auditDialogVisible.value = false
-    const refund = refunds.value.find((r) => r.id === currentRefundId.value)
-    if (refund) {
-      refund.status = auditForm.value.approved ? 1 : 2
-    }
+    await loadRefunds()
   } catch {
     // 错误提示由拦截器统一弹出
   } finally {

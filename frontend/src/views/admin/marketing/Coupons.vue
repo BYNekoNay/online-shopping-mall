@@ -96,7 +96,7 @@ function emptyForm() {
 const form = ref(emptyForm())
 
 const couponColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'name', label: '名称' },
   { label: '类型', slot: 'type', width: 100 },
   { prop: 'stock', label: '库存', width: 100 },

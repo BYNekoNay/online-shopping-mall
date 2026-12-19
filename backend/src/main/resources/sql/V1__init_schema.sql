@@ -299,7 +299,7 @@ CREATE TABLE IF NOT EXISTS `points_record` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `change_amount` INT NOT NULL COMMENT '变动数量，正数为获取，负数为消耗',
-  `type` TINYINT NOT NULL COMMENT '1-下单获取，2-订单抵扣，3-兑换，4-取消/退款返还，5-积分商城兑换扣减',
+  `type` TINYINT NOT NULL COMMENT '1-下单获取，2-订单抵扣，3-退款扣回，4-取消/退款返还，5-积分商城兑换扣减',
   `related_order_id` BIGINT UNSIGNED DEFAULT NULL,
   `expire_time` DATETIME DEFAULT NULL COMMENT 'C-2 积分过期时间（NULL=永不过期）',
   `expired` TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'C-2 是否已过期清理：1-是（防重复扣减）',

@@ -69,7 +69,7 @@ const pageSize = ref(10)
 const total = ref(0)
 
 const productColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'name', label: '商品名称' },
   { prop: 'shopName', label: '店铺', width: 150 },
   { label: '状态', slot: 'status', width: 120 },

@@ -111,7 +111,7 @@ export async function createMerchant(prefix = 'e2e_m') {
       contactName: account.nickname,
       contactPhone: account.phone,
       licenseNo: `LIC-${Date.now()}`,
-      licenseImage: '',
+      licenseImage: '/images/p100.jpg',
       applyReason: '接口测试自建商家',
     },
   })

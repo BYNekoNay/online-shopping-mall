@@ -1,4 +1,6 @@
 /** 订单列表页（/orders）。 */
+import { confirmDialog } from '../helpers/selectors.js'
+
 export class OrderListPage {
   constructor(page) {
     this.page = page
@@ -9,9 +11,11 @@ export class OrderListPage {
     await this.page.waitForTimeout(1500)
   }
 
-  /** 切换订单状态 tab（0 待付款 / 1 待发货 / 2 已发货 / 5 已取消 / 6 退款中 / 7 已退款）。 */
+  /** 切换订单状态 tab（0 待付款 / 1 待发货 / 2 已发货 / 4 已完成 / 5 已取消 / 6 退款中 / 7 已退款）。 */
   async switchTab(status) {
-    const label = { 0: '待付款', 1: '待发货', 2: '已发货', 5: '已取消', 6: '退款中', 7: '已退款' }[String(status)]
+    const label = { 0: '待付款', 1: '待发货', 2: '已发货', 4: '已完成', 5: '已取消', 6: '退款中', 7: '已退款' }[
+      String(status)
+    ]
     await this.page.locator('.el-tabs__item', { hasText: label }).first().click()
     await this.page.waitForTimeout(1000)
   }
@@ -30,6 +34,7 @@ export class OrderListPage {
   async cancelOrder(orderNo) {
     const row = this.page.locator('.order-card, .order-item, .el-card, [class*="order"]', { hasText: orderNo }).first()
     await row.getByRole('button', { name: /取消订单/ }).first().click()
+    await confirmDialog(this.page, { timeout: 10_000 })
     await this.page.locator('.el-message--success').first().waitFor({ state: 'visible', timeout: 30_000 })
   }
 
@@ -43,6 +48,7 @@ export class OrderListPage {
   async confirmReceive(orderNo) {
     const row = this.page.locator('.order-card, .order-item, .el-card, [class*="order"]', { hasText: orderNo }).first()
     await row.getByRole('button', { name: /确认收货/ }).first().click()
+    await confirmDialog(this.page, { timeout: 10_000 })
     await this.page.locator('.el-message--success').first().waitFor({ state: 'visible', timeout: 30_000 })
   }
 

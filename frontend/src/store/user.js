@@ -45,7 +45,7 @@ export const useUserStore = defineStore('user', () => {
     const accountChanged = !!prevUserId && !!nextUserId && prevUserId !== nextUserId
     token.value = data.token || ''
     userId.value = nextUserId
-    role.value = data.role || 0
+    role.value = Number(data.role || 0)
     nickname.value = data.nickname || ''
     localStorage.setItem('token', token.value)
     localStorage.setItem('userId', userId.value)

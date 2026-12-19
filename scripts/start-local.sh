@@ -11,6 +11,8 @@
 # 环境变量：DB_PASSWORD（本地 MySQL root 密码，默认 123456）
 # =============================================================================
 set -euo pipefail
+# 开启作业控制：每个后台任务独立进程组（PGID = $!），停止时可整组清理孤儿 node/vite
+set -m
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DB_PASSWORD="${DB_PASSWORD:-123456}"
@@ -24,7 +26,8 @@ PID_FILE="$LOG_DIR/pids.txt"
 stop_all() {
   if [[ -f "$PID_FILE" ]]; then
     while read -r pid; do
-      kill "$pid" 2>/dev/null || true
+      # 优先按进程组终止，兜底仅杀主进程
+      kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
     done < "$PID_FILE"
     rm -f "$PID_FILE"
   fi

@@ -5,12 +5,12 @@ import { defineConfig } from '@playwright/test'
  *
  * 约定：
  *  - testDir 指向 ./e2e/tests（全部 E2E 用例）；
- *  - baseURL 默认线上测试环境 http://8.160.181.12，可用环境变量 E2E_BASE_URL 覆盖；
+ *  - baseURL 默认 http://localhost:5173，可用环境变量 E2E_BASE_URL 覆盖；
  *  - 不配置 webServer：被测系统由 Nginx 反代持续运行（/api → 8080），E2E 直接打线上环境；
  *  - 失败保留 trace/screenshot/video，便于定位；
  *  - retries=1：线上偶发网络抖动容忍一次重试；workers=4 与唯一时间戳账号配合保证隔离。
  */
-const BASE_URL = process.env.E2E_BASE_URL || 'http://8.160.181.12'
+const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:5173'
 
 export default defineConfig({
   testDir: './tests',
@@ -21,10 +21,10 @@ export default defineConfig({
   fullyParallel: false,
   retries: 1,
   workers: 4,
-  outputDir: 'C:/Users/lby0403/AppData/Local/Temp/mall-e2e-results',
+  outputDir: 'test-results',
   reporter: [
     ['list'],
-    ['html', { open: 'never', outputFolder: 'C:/Users/lby0403/AppData/Local/Temp/mall-e2e-report' }],
+    ['html', { open: 'never', outputFolder: 'playwright-report' }],
   ],
   use: {
     baseURL: BASE_URL,

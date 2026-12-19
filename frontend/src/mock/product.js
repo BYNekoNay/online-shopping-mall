@@ -96,7 +96,9 @@ export default [
     url: '/api/products/:id(\\d+)',
     method: 'get',
     response: (request) => {
-      const id = request.params?.id || 1
+      const path = String(request?.url || '').split('?')[0]
+      const matched = path.match(/\/api\/products\/(\d+)$/)
+      const id = matched ? matched[1] : 1
       return {
         code: 0,
         message: 'success',

@@ -13,10 +13,11 @@ describe('product', () => {
     expect(data.records.length).toBeGreaterThan(0)
   })
 
-  it('PROD-02 商品列表按分类过滤（categoryId=1 电子产品）', async () => {
+  it('PROD-02 商品列表按分类过滤（categoryId=1 电子产品含子分类）', async () => {
     const data = expectOk(await api('GET', '/products', { params: { categoryId: 1, pageSize: 20 } }), '分类过滤')
     expect(data.total).toBeGreaterThan(0)
-    expect(data.records.every((p) => p.categoryId === 1)).toBe(true)
+    // 后端按分类子树展开过滤：电子产品(1)包含子分类 [1, 6, 7, 8]
+    expect(data.records.every((p) => [1, 6, 7, 8].includes(Number(p.categoryId)))).toBe(true)
   })
 
   it('PROD-03 商品列表价格区间过滤（minPrice/maxPrice）', async () => {
@@ -43,10 +44,10 @@ describe('product', () => {
     expect(Array.isArray(sales.records)).toBe(true)
   })
 
-  it('PROD-05 关键词搜索命中预期商品（keyword=Phone）', async () => {
-    const data = expectOk(await api('GET', '/products', { params: { keyword: 'Phone', pageSize: 20 } }), '关键词搜索')
+  it('PROD-05 关键词搜索命中预期商品（keyword=手机）', async () => {
+    const data = expectOk(await api('GET', '/products', { params: { keyword: '手机', pageSize: 20 } }), '关键词搜索')
     expect(data.total).toBeGreaterThan(0)
-    expect(data.records.some((p) => /phone/i.test(p.name))).toBe(true)
+    expect(data.records.some((p) => p.name.includes('手机'))).toBe(true)
   })
 
   it('PROD-06 商品详情返回价格/库存/SKU/分类（id=100）', async () => {

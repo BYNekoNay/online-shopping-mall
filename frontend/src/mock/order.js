@@ -100,6 +100,11 @@ export default [
     })
   },
   {
+    url: '/api/orders/:id(\\d+)',
+    method: 'delete',
+    response: () => ({ code: 0, message: 'success', data: null })
+  },
+  {
     url: '/api/orders/:id(\\d+)/cancel',
     method: 'put',
     response: () => ({ code: 0, message: 'success', data: null })
@@ -175,6 +180,11 @@ export default [
         }
       ]
     })
+  },
+  {
+    url: '/api/upload/image',
+    method: 'post',
+    response: () => ({ code: 0, message: 'success', data: { url: '/images/p100.jpg' } })
   },
   {
     url: '/api/promotions/active',

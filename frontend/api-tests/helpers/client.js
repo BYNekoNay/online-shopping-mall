@@ -2,13 +2,13 @@
  * 接口测试客户端（T02）。
  *
  * 零新增依赖：仅使用 Node 22 内置 fetch + vitest。
- *  - baseUrl 默认线上测试环境 http://8.160.181.12/api，可用环境变量 API_BASE_URL 切换；
+ *  - baseUrl 默认本地后端 http://localhost:8080/api，可用环境变量 API_BASE_URL 切换；
  *  - 统一携带 Bearer token；
  *  - 提供断言 helper：expectOk（code=0）、expectCode（指定错误码）。
  */
 import { parseApiJsonSafe } from '../../src/utils/safeJson.js'
 
-export const API_BASE = process.env.API_BASE_URL || 'http://8.160.181.12/api'
+export const API_BASE = process.env.API_BASE_URL || 'http://localhost:8080/api'
 
 /**
  * 解析后端 JSON 响应（处理雪花 ID 精度）：

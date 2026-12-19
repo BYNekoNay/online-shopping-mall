@@ -36,8 +36,14 @@ public interface ReviewMapper extends BaseMapper<Review> {
     @org.apache.ibatis.annotations.Select("<script>" +
             "SELECT product_id AS productId, COUNT(*) AS total, " +
             "SUM(CASE WHEN rating &gt;= 4 THEN 1 ELSE 0 END) AS good " +
-            "FROM review WHERE product_id IN " +
+            "FROM review " +
+            "<choose>" +
+            "<when test='productIds != null and productIds.size() > 0'>" +
+            "WHERE product_id IN " +
             "<foreach collection='productIds' item='pid' open='(' separator=',' close=')'>#{pid}</foreach>" +
+            "</when>" +
+            "<otherwise>WHERE 1 = 0</otherwise>" +
+            "</choose>" +
             " GROUP BY product_id" +
             "</script>")
     List<java.util.Map<String, Object>> selectPositiveStatsByProductIds(@Param("productIds") List<Long> productIds);

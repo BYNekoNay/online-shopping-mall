@@ -70,6 +70,8 @@ jobs:
             --exclude='./backend/target' \
             --exclude='./frontend/node_modules' \
             --exclude='./.github' \
+            --exclude='./docs/文档.zip' \
+            --exclude='./frontend/e2e' \
             --exclude='./release.tgz' \
             -czf /tmp/release.tgz .
       - name: Configure SSH
@@ -121,6 +123,7 @@ jobs:
                 rm -f "$DEPLOY_PATH/current"
               fi
             fi
+            rm -f "$archive"
             exit "$status"
           }
           trap rollback EXIT
@@ -155,6 +158,9 @@ jobs:
             sleep 2
           done
 
+          # 发布成功：清理历史版本，仅保留最近 5 个 releases 目录
+          find "$DEPLOY_PATH/releases" -mindepth 1 -maxdepth 1 -type d 2>/dev/null \
+            | xargs -r ls -1dt 2>/dev/null | tail -n +6 | xargs -r rm -rf || true
           rm -f "$archive"
           trap - EXIT
           REMOTE

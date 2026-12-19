@@ -70,7 +70,7 @@ const saving = ref(false)
 const form = ref({ id: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 })
 
 const goodsColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'name', label: '商品名称' },
   { prop: 'pointsCost', label: '所需积分', width: 100 },
   { prop: 'stock', label: '库存', width: 80 },

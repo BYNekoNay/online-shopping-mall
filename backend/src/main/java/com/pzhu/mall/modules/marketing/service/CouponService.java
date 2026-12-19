@@ -591,15 +591,24 @@ public class CouponService {
      */
     @org.springframework.scheduling.annotation.Scheduled(cron = "0 30 3 * * ?")
     public int expireUserCoupons() {
-        int updated = userCouponMapper.update(null,
-                new LambdaUpdateWrapper<UserCoupon>()
-                        .setSql("status = 2")
-                        .eq(UserCoupon::getStatus, 0)
-                        .exists("SELECT 1 FROM coupon c WHERE c.id = user_coupon.coupon_id "
-                                + "AND c.valid_to IS NOT NULL AND c.valid_to < NOW()")
-        );
+        return expireUserCoupons(null);
+    }
+
+    /**
+     * 仅对指定用户执行懒过期（消费者端列表读取前调用，避免全表扫描/误更新他人数据）。
+     */
+    public int expireUserCoupons(Long userId) {
+        LambdaUpdateWrapper<UserCoupon> wrapper = new LambdaUpdateWrapper<UserCoupon>()
+                .setSql("status = 2")
+                .eq(UserCoupon::getStatus, 0)
+                .exists("SELECT 1 FROM coupon c WHERE c.id = user_coupon.coupon_id "
+                        + "AND c.valid_to IS NOT NULL AND c.valid_to < NOW()");
+        if (userId != null) {
+            wrapper.eq(UserCoupon::getUserId, userId);
+        }
+        int updated = userCouponMapper.update(null, wrapper);
         if (updated > 0) {
-            log.info("[优惠券] 过期处理：{} 张未使用券置为已过期", updated);
+            log.info("[优惠券] 过期处理：{} 张未使用券置为已过期 userId={}", updated, userId);
         }
         return updated;
     }

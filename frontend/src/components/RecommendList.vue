@@ -437,14 +437,6 @@ watch(
 )
 
 onMounted(loadList)
-
-onBeforeUnmount(() => {
-  // 组件销毁时断开观察器，防止内存泄漏与卸载后回调
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-})
 </script>
 
 <style scoped>

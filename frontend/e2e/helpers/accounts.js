@@ -9,8 +9,8 @@
  * 本模块同时承担 E2E 前置数据准备（API 直连后端），与 UI 操作解耦。
  */
 
-const BASE_URL = process.env.E2E_BASE_URL || 'http://8.160.181.12'
-const API_BASE = `${BASE_URL}/api`
+const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:5173'
+const API_BASE = process.env.E2E_API_BASE_URL || 'http://localhost:8080/api'
 
 export const SEED = {
   admin: { username: 'admin', password: 'Admin@2026' },
@@ -80,10 +80,19 @@ function parseApiJson(text) {
  * 轻量 API 客户端（Node 内置 fetch）。
  * 返回 { code, message, data }；HTTP 非 2xx 时抛错。
  */
-export async function api(method, path, { token, body } = {}) {
+export async function api(method, path, { token, body, params } = {}) {
   const headers = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
-  const res = await fetch(`${API_BASE}${path}`, {
+  let url = `${API_BASE}${path}`
+  if (params) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v))
+    })
+    const query = qs.toString()
+    if (query) url += `${url.includes('?') ? '&' : '?'}${query}`
+  }
+  const res = await fetch(url, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
@@ -185,7 +194,7 @@ export async function createMerchantWithShop(merchantAccount = makeMerchantAccou
       contactName: merchantAccount.nickname,
       contactPhone: merchantAccount.phone,
       licenseNo: `LIC-E2E-${uniqueSuffix()}`,
-      licenseImage: '',
+      licenseImage: '/images/p100.jpg',
       applyReason: 'E2E 自动化测试自建商家',
     },
   })

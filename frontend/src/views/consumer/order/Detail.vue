@@ -215,7 +215,7 @@
                 v-model="refundForm.reason"
                 type="textarea"
                 :rows="3"
-                maxlength="200"
+                maxlength="255"
                 placeholder="请填写退款原因"
               />
             </el-form-item>
@@ -502,7 +502,8 @@ async function submitRefund() {
     ElMessage.warning(`退款金额不能超过可退上限 ¥${Number(refundMaxAmount.value || 0).toFixed(2)}`)
     return
   }
-  if (!refundForm.value.reason) {
+  const reason = String(refundForm.value.reason || '').trim()
+  if (!reason) {
     ElMessage.warning('请填写退款原因')
     return
   }
@@ -511,7 +512,7 @@ async function submitRefund() {
     await request.refundOrder(order.value.orderId, {
       orderItemId: isWholeOrder ? null : refundForm.value.orderItemId,
       type: refundForm.value.type,
-      reason: refundForm.value.reason,
+      reason,
       amount
     })
     ElMessage.success('退款申请已提交，等待商家处理')

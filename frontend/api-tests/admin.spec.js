@@ -86,7 +86,7 @@ describe('admin', () => {
         contactName: '联系人',
         contactPhone: '13800138000',
         licenseNo: `LIC-${Date.now()}`,
-        licenseImage: '',
+        licenseImage: '/images/p100.jpg',
         applyReason: '接口测试',
       },
     })
@@ -137,7 +137,7 @@ describe('admin', () => {
         contactName: '联系人',
         contactPhone: '13800138000',
         licenseNo: `LIC-${Date.now()}`,
-        licenseImage: '',
+        licenseImage: '/images/p100.jpg',
         applyReason: '接口测试',
       },
     })
@@ -190,7 +190,7 @@ describe('admin', () => {
         contactName: '联系人',
         contactPhone: '13800138000',
         licenseNo: `LIC-${Date.now()}`,
-        licenseImage: '',
+        licenseImage: '/images/p100.jpg',
         applyReason: '接口测试',
       },
     })

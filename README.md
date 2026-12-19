@@ -12,7 +12,7 @@
 
 | 层次 | 技术 |
 | --- | --- |
-| 后端 | JDK 17、Spring Boot 2.7.18、MyBatis-Plus、Spring Validation、Spring Data Redis、Redisson、JWT（HS256）、Knife4j/OpenAPI |
+| 后端 | JDK 17、Spring Boot 2.7.18、MyBatis-Plus、Spring Validation、Spring Data Redis、Redisson、JWT（HS256）；Knife4j/OpenAPI（当前可选、默认未启用） |
 | 数据库 | MySQL 8.0（30 张表，含 behavior / recommend_result / 统计快照等） |
 | 前端 | Vue 3、Vite、Vue Router、Pinia、Element Plus、ECharts、Axios |
 | 推荐算法 | UserCF + ItemCF 混合协同过滤，动态 α 混合权重、时间衰减、按用户最大值归一化（`score / max`）、冷启动热门补位、相似商品 ItemCF 缓存 |
@@ -31,7 +31,7 @@ online-shopping-mall/
 │                           # logistics / behavior / recommend / statistics / admin / upload
 ├── frontend/               # Vue 3 前端（含多阶段 Dockerfile）
 ├── nginx/                  # Nginx 主配置与站点配置
-├── scripts/                # 初始化 SQL
+├── scripts/                # 初始化 SQL、演示数据重置与本地一键启动脚本
 ├── docker-compose.yml      # MySQL + Redis + 后端 + Nginx（含前端构建）一键编排
 ├── Dockerfile              # 后端镜像构建文件
 └── docs/文档.zip           # 项目文档归档

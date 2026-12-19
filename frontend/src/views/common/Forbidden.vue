@@ -15,7 +15,14 @@ import { useUserStore } from '@/store/user'
 const router = useRouter()
 const userStore = useUserStore()
 function goHome() {
-  router.push('/')
+  const role = Number(userStore.role || 0)
+  if (role === 3) {
+    router.push('/admin/dashboard')
+  } else if (role === 2) {
+    router.push('/merchant/products')
+  } else {
+    router.push('/')
+  }
 }
 function reLogin() {
   userStore.logout()

@@ -38,9 +38,9 @@ export class AdminUserPage {
     await row.locator('.el-tag', { hasText: statusText }).waitFor({ state: 'visible', timeout: 10_000 })
   }
 
-  /** 看板页加载出核心指标。导航容错：线上环境该页偶发挂起，用短超时 + catch 避免拖挂用例。 */
+  /** 看板页加载出核心指标。 */
   async expectDashboardLoaded() {
-    await this.page.goto('/admin/dashboard', { timeout: 20_000 }).catch(() => {})
+    await this.page.goto('/admin/dashboard', { timeout: 30_000 })
     await this.page.waitForTimeout(2500)
     await this.page.locator('.el-card, [class*="stat-card"], [class*="dashboard"]').first().waitFor({
       state: 'visible',

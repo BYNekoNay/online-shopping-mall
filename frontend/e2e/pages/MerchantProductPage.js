@@ -28,9 +28,15 @@ export class MerchantProductPage {
   /** 填写商品表单（不含富文本详情，简化）。 */
   async fillProductForm({ name, price, stock = 100, categoryLabel = '电子产品' }) {
     await this.page.fill('input[placeholder="请输入商品名称"]', name)
-    // 选择分类
-    await this.page.locator('.el-select').first().click()
-    await this.page.locator('.el-select-dropdown__item', { hasText: categoryLabel }).first().click()
+    // 选择分类（el-cascader：点击根分类节点，若存在子节点则展开后选第一个叶子）
+    await this.page.locator('.el-cascader').first().click()
+    const node = this.page.locator('.el-cascader-node', { hasText: categoryLabel }).first()
+    await node.waitFor({ state: 'visible', timeout: 10_000 })
+    await node.click()
+    const child = this.page.locator('.el-cascader-menu').nth(1).locator('.el-cascader-node').first()
+    if (await child.count()) {
+      await child.click()
+    }
     // 价格/库存
     const numbers = this.page.locator('.el-input-number input')
     await numbers.nth(0).fill(String(price))

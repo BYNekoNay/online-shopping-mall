@@ -25,7 +25,7 @@ const total = ref(0)
 const roleMap = { 1: '消费者', 2: '商家', 3: '管理员' }
 
 const logColumns = [
-  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
   { prop: 'operatorId', label: '操作人ID', width: 120 },
   { label: '角色', slot: 'operatorRole', width: 100 },
   { prop: 'operation', label: '操作' },

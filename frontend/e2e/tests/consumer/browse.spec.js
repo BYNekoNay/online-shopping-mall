@@ -18,7 +18,7 @@ test.describe('consumer browse', () => {
 
   test('TC-C-05/06 搜索关键词结果非空，价格筛选与排序生效', async ({ consumerPage }) => {
     const search = new SearchPage(consumerPage)
-    await search.goto('Phone')
+    await search.goto('手机')
     await search.expectResultsNonEmpty()
 
     // 价格升序排序后，首个商品价格应 <= 末个商品价格

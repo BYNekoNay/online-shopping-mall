@@ -1,6 +1,6 @@
 package com.pzhu.mall.config;
 
-import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.boot.context.event.ApplicationStartedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -18,7 +18,7 @@ public class StartupValidator {
         this.env = env;
     }
 
-    @EventListener(ApplicationReadyEvent.class)
+    @EventListener(ApplicationStartedEvent.class)
     public void validate() {
         String[] activeProfiles = env.getActiveProfiles();
         boolean isProd = false;
