@@ -192,6 +192,15 @@ public class OrderService {
                 if (!item.getProductId().equals(sku.getProductId())) {
                     throw new BusinessException(ErrorCode.SKU_PRODUCT_MISMATCH);
                 }
+            } else {
+                // 第6批 P1-6：多规格商品（存在有效 SKU）禁止不带 skuId 直接下单，与 CartService.add 口径一致
+                Long skuCount = skuMapper.selectCount(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Sku>()
+                                .eq(Sku::getProductId, item.getProductId())
+                                .eq(Sku::getIsDeleted, 0));
+                if (skuCount != null && skuCount > 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "请先选择商品规格");
+                }
             }
             byShop.computeIfAbsent(product.getShopId(), k -> new ArrayList<>()).add(item);
         }
@@ -409,14 +418,8 @@ public class OrderService {
      * 商家端：获取本店铺的订单列表。
      */
     public List<OrderVO> listByMerchant(Long shopId, Integer status) {
-        var qw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>();
-        // 审计修复（P2）：商家端对账订单不因买家软删而丢失（买家删除的是自己的展示记录，订单流水必须保留给商家对账）
-        qw.eq(Order::getShopId, shopId);
-        if (status != null) {
-            qw.eq(Order::getStatus, status);
-        }
-        qw.orderByDesc(Order::getCreateTime);
-        List<Order> orders = orderMapper.selectList(qw);
+        // 第6批 P1-5：商家端对账订单不因买家软删而丢失，使用显式 SQL（不受全局逻辑删除注入影响）
+        List<Order> orders = orderMapper.selectByShopIdIncludeDeleted(shopId, status);
         return toVOList(orders);
     }
 
@@ -460,7 +463,8 @@ public class OrderService {
      * 商家端：获取指定订单详情（校验店铺归属）。
      */
     public OrderVO getMerchantOrderDetail(Long orderId, Long shopId) {
-        Order order = orderMapper.selectById(orderId);
+        // 第6批 P1-5：商家对账不受买家软删影响，走显式 SQL 查询（含 is_deleted=1）
+        Order order = orderMapper.selectByIdIncludeDeleted(orderId);
         if (order == null || !order.getShopId().equals(shopId)) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }

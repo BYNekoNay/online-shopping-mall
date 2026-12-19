@@ -196,6 +196,34 @@ class MerchantProductControllerTest {
         verify(productMapper, never()).updateById(any());
     }
 
+    @Test
+    void update_removedOldSku_usesDeleteById_notUpdateById() {
+        // 第6批 P0-1：编辑移除旧 SKU 必须走 deleteById 触发逻辑删除，禁止 setIsDeleted+updateById
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        var skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        when(productService.getSkuMapper()).thenReturn(skuMapper);
+        Product existing = new Product();
+        existing.setId(9L);
+        existing.setShopId(1L);
+        existing.setStatus(1);
+        when(productMapper.selectById(9L)).thenReturn(existing);
+
+        com.pzhu.mall.modules.product.entity.Sku oldSku = new com.pzhu.mall.modules.product.entity.Sku();
+        oldSku.setId(88L);
+        oldSku.setProductId(9L);
+        oldSku.setIsDeleted(0);
+        when(skuMapper.selectList(any())).thenReturn(List.of(oldSku));
+
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        // 本次未提交任何旧 SKU id → 旧 SKU 视为被移除
+        dto.setSkus(Collections.emptyList());
+
+        assertDoesNotThrow(() -> controller.update(9L, dto));
+        verify(skuMapper).deleteById(88L);
+        verify(skuMapper, never()).updateById(any());
+    }
+
     private static MerchantProductController.CreateProductDTO baseDto() {
         MerchantProductController.CreateProductDTO dto = new MerchantProductController.CreateProductDTO();
         dto.setCategoryId(1L);
@@ -260,10 +288,11 @@ class MerchantProductControllerTest {
 
         var result = controller.batchOperate(dto);
 
-        assertEquals(Integer.valueOf(1), product.getIsDeleted());
-        verify(productMapper).updateById(product);
-        assertEquals(Integer.valueOf(1), sku.getIsDeleted(), "删除商品必须级联软删其 SKU");
-        verify(skuMapper).updateById(sku);
+        // 第6批 P0-1：isDeleted 为 @TableLogic 字段，必须走 deleteById 触发逻辑删除，禁止 setIsDeleted+updateById
+        verify(productMapper).deleteById(1L);
+        verify(productMapper, never()).updateById(any());
+        verify(skuMapper).deleteById(5L);
+        verify(skuMapper, never()).updateById(any());
         // 无活跃事务时 AfterCommitExecutor 立即执行 → 库存缓存键被清理
         verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.STOCK + ":5");
         verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.STOCK + ":product:1");

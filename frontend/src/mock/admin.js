@@ -6,7 +6,7 @@ export default [
     method: 'get',
     response: () => {
       const list = Mock.mock({
-        'list|10': [
+        'records|10': [
           {
             'id|+1': 1,
             name: 'Mock 商品 @id',
@@ -53,7 +53,7 @@ export default [
     response: () => ({ code: 0, message: 'success', data: { id: 3 } })
   },
   {
-    url: '/api/admin/categories/3',
+    url: '/api/admin/categories/:id(\\d+)',
     method: 'put',
     response: () => ({ code: 0, message: 'success', data: null })
   },
@@ -196,7 +196,7 @@ export default [
     response: () => ({
       code: 0,
       message: 'success',
-      data: { gmv: 128000, orderCount: 320, newUserCount: 56, conversionRate: 0.12, recommendCtr: 0.08 }
+      data: { gmv: 128000, orderCount: 320, newUserCount: 56, conversionRate: 0.12, recommendCtr: '8.00%' }
     })
   },
   {
@@ -221,7 +221,7 @@ export default [
       code: 0,
       message: 'success',
       data: {
-        list: [
+        records: [
           {
             id: 1,
             operatorId: 1,
@@ -231,7 +231,10 @@ export default [
             createTime: '2026-07-06 10:00:00'
           }
         ],
-        total: 1
+        total: 1,
+        pageNum: 1,
+        pageSize: 10,
+        pages: 1
       }
     })
   },
@@ -242,8 +245,8 @@ export default [
       code: 0,
       message: 'success',
       data: [
-        { dictType: 'LOGISTICS_COMPANY', dictKey: 'SF', dictValue: '顺丰速运', sort: 1, status: 1 },
-        { dictType: 'ORDER_STATUS', dictKey: '0', dictValue: '待付款', sort: 1, status: 1 }
+        { id: 1, dictType: 'LOGISTICS_COMPANY', dictKey: 'SF', dictValue: '顺丰速运', sort: 1, status: 1 },
+        { id: 2, dictType: 'ORDER_STATUS', dictKey: '0', dictValue: '待付款', sort: 1, status: 1 }
       ]
     })
   },
@@ -317,7 +320,7 @@ export default [
           name: '夏日大促',
           type: 1,
           ruleJson: '{"discountPercent":0.8}',
-          scope: 'PLATFORM',
+          scope: 'SHOP',
           scopeId: null,
           startTime: '2026-07-01 00:00:00',
           endTime: '2026-07-31 23:59:59',

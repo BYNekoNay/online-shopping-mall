@@ -81,9 +81,15 @@ export default [
           quantity: 2,
           selected: 1,
           productName: 'Mock 商品 A',
+          mainImage: 'https://via.placeholder.com/120',
+          image: 'https://via.placeholder.com/120',
+          specText: '红色 / XL',
           skuSpec: '红色 / XL',
           price: 99.0,
-          image: 'https://via.placeholder.com/120'
+          stock: 100,
+          stockEnough: true,
+          shopId: 1,
+          shopName: 'Mock 店铺'
         }
       ]
     })

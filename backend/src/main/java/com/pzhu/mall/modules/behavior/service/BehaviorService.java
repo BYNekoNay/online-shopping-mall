@@ -81,11 +81,12 @@ public class BehaviorService {
      * @param behaviorType 1=浏览, 2=收藏, 3=购买, 4=评价
      */
     @Transactional(rollbackFor = Exception.class)
-    public void record(Long userId, Long productId, Integer behaviorType) {
+    public boolean record(Long userId, Long productId, Integer behaviorType) {
         // 安全修复：频率限制（Redis 不可用时降级放行，不影响主流程）
+        // 第6批 P1-11：返回 boolean 供调用方（如推荐点击埋点）识别限流丢弃，避免限流后仍写曝光日志
         if (userId != null && isBehaviorRateExceeded(userId)) {
             log.warn("[行为] 用户={} 上报过于频繁，本次行为已丢弃", userId);
-            return;
+            return false;
         }
         // F-03 修复：收藏（type=2）去重——同用户同商品已收藏则跳过，避免收藏列表重复
         if (behaviorType != null && behaviorType == 2 && userId != null && productId != null) {
@@ -97,7 +98,7 @@ public class BehaviorService {
             );
             if (existing != null && existing > 0) {
                 log.debug("[行为] 用户={} 已收藏商品={}，跳过重复收藏", userId, productId);
-                return;
+                return false;
             }
         }
         UserBehavior ub = new UserBehavior();
@@ -126,6 +127,7 @@ public class BehaviorService {
         if (behaviorType == 3 && userId != null) {
             triggerAsyncRecommendRefresh(userId);
         }
+        return true;
     }
 
     private boolean isBehaviorRateExceeded(Long userId) {
@@ -251,8 +253,20 @@ public class BehaviorService {
     public void recordRecommendClick(RecommendClickDTO dto) {
         log.info("[推荐-点击] 用户={} 来源={} 商品={} 位置={}",
                 dto.getUserId(), dto.getSource(), dto.getProductId(), dto.getPosition());
-        // 点击记为浏览行为（type=1），纳入评分矩阵
-        record(dto.getUserId(), dto.getProductId(), 1);
+        // 第6批 P1-11：source 长度校验（与曝光同一列宽上限）
+        String source = dto.getSource() != null ? dto.getSource() : "home-guess";
+        if (source.length() > MAX_SOURCE_LENGTH) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "推荐位来源 source 最长 " + MAX_SOURCE_LENGTH + " 字符");
+        }
+        // 点击记为浏览行为（type=1），纳入评分矩阵；
+        // 若被行为限流/去重丢弃，直接返回，不再回标或写曝光日志（避免绕过限流刷曝光）
+        boolean recorded = record(dto.getUserId(), dto.getProductId(), 1);
+        if (!recorded) {
+            log.info("[推荐-点击] 行为被限流或去重丢弃，跳过曝光回标 用户={} 商品={}",
+                    dto.getUserId(), dto.getProductId());
+            return;
+        }
 
         // 回标曝光：同用户+同商品+同来源 最新一条 → clicked=1
         // 审计修复（P1-16）：原实现用 `UPDATE ... WHERE clicked=0 LIMIT 1`（无 ORDER BY），
@@ -260,7 +274,6 @@ public class BehaviorService {
         // 改为先按 create_time DESC 取最新一条的目标 id，再按主键原子更新。
         Long userId = dto.getUserId();
         Long productId = dto.getProductId();
-        String source = dto.getSource() != null ? dto.getSource() : "home-guess";
         if (userId != null && productId != null) {
             com.pzhu.mall.modules.behavior.entity.RecommendExposureLog latest =
                     recommendExposureLogMapper.selectOne(

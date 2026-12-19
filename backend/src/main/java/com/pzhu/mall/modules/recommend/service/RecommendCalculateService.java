@@ -954,10 +954,7 @@ public class RecommendCalculateService {
         }
 
         // 2. 加载全量数据计算相似度（R3: 加阈值检查，超量记录告警）
-        List<UserBehavior> allBehaviors = userBehaviorMapper.selectList(
-                new LambdaQueryWrapper<UserBehavior>()
-                        .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-        );
+        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
         if (allBehaviors.size() > 100_000) {
             log.warn("[推荐-单用户计算] 全量行为数据 {} 条，单用户增量计算可能性能不足，建议使用全量重算定时任务", allBehaviors.size());
         }
@@ -1004,10 +1001,8 @@ public class RecommendCalculateService {
         log.info("[推荐-批量增量] 活跃用户={} 开始", activeUserIds.size());
 
         // 1. 单次加载全量行为 + 构建评分矩阵
-        List<UserBehavior> allBehaviors = userBehaviorMapper.selectList(
-                new LambdaQueryWrapper<UserBehavior>()
-                        .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-        );
+        // 第6批 P1-12：统一走分页加载，避免全表 selectList 一次性拉回导致 OOM
+        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
         if (allBehaviors.size() > 100_000) {
             log.warn("[推荐-批量增量] 全量行为数据 {} 条，建议优先使用全量重算定时任务", allBehaviors.size());
         }
@@ -1100,63 +1095,49 @@ public class RecommendCalculateService {
      * @return 有序映射：商品ID → 相似度（0~1），按相似度降序；目标商品无行为数据时返回空
      */
     public Map<Long, Double> computeSimilarProducts(Long productId, int topN) {
-        // 1. 加载全量行为，构建用户-商品评分矩阵
-        List<UserBehavior> allBehaviors = userBehaviorMapper.selectList(
-                new LambdaQueryWrapper<UserBehavior>()
-                        .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-        );
-        Map<Long, Map<Long, Double>> ratingMatrix = buildRatingMatrix(allBehaviors);
-
-        // 2. 转置为商品向量：productId -> (userId -> score)
-        Map<Long, Map<Long, Double>> itemVectors = new HashMap<>();
-        for (Map.Entry<Long, Map<Long, Double>> userEntry : ratingMatrix.entrySet()) {
-            Long userId = userEntry.getKey();
-            for (Map.Entry<Long, Double> e : userEntry.getValue().entrySet()) {
-                itemVectors.computeIfAbsent(e.getKey(), k -> new HashMap<>()).put(userId, e.getValue());
-            }
-        }
-
-        Map<Long, Double> targetVector = itemVectors.get(productId);
-        if (targetVector == null || targetVector.isEmpty()) {
-            log.info("[推荐-相似商品] 商品={} 无行为数据，无法计算相似度", productId);
+        // 第6批 P1-12：统一复用 batch 实现（分页加载行为 + IUF 活跃用户惩罚 1/ln(1+|N(u)|)），
+        // 避免实时相似商品与离线缓存/批量接口口径不一致
+        Map<Long, Map<Long, Double>> batch =
+                computeSimilarProductsBatch(Collections.singleton(productId), topN);
+        Map<Long, Double> topResults = batch.get(productId);
+        if (topResults == null) {
             return Collections.emptyMap();
         }
-        double targetNorm = Math.sqrt(targetVector.values().stream().mapToDouble(v -> v * v).sum());
-        if (targetNorm <= 0) {
-            return Collections.emptyMap();
-        }
-
-        // 3. 逐一计算余弦相似度（仅统计与目标商品有共同用户的商品）
-        Map<Long, Double> scores = new HashMap<>();
-        for (Map.Entry<Long, Map<Long, Double>> itemEntry : itemVectors.entrySet()) {
-            Long otherId = itemEntry.getKey();
-            if (otherId.equals(productId)) {
-                continue;
-            }
-            Map<Long, Double> otherVector = itemEntry.getValue();
-            double dot = 0.0;
-            for (Map.Entry<Long, Double> e : targetVector.entrySet()) {
-                Double otherRating = otherVector.get(e.getKey());
-                if (otherRating != null) {
-                    dot += e.getValue() * otherRating;
-                }
-            }
-            if (dot > 0) {
-                double otherNorm = Math.sqrt(otherVector.values().stream().mapToDouble(v -> v * v).sum());
-                if (otherNorm > 0) {
-                    scores.put(otherId, dot / (targetNorm * otherNorm));
-                }
-            }
-        }
-
-        // 4. 取 Top-N，按相似度降序
-        Map<Long, Double> topResults = new LinkedHashMap<>();
-        scores.entrySet().stream()
-                .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
-                .limit(topN)
-                .forEach(e -> topResults.put(e.getKey(), e.getValue()));
         log.info("[推荐-相似商品] 商品={} 计算出{}个相似商品", productId, topResults.size());
         return topResults;
+    }
+
+    /**
+     * 第6批 P1-12：分页加载全量有效行为数据（游标稳定排序 user_id + id），
+     * 供在线/增量/相似商品等路径复用，避免 4 处无分页 selectList 拉全表。
+     */
+    private List<UserBehavior> loadAllBehaviorsPaged() {
+        List<UserBehavior> allBehaviors = new ArrayList<>();
+        int pageNum = 1;
+        int effectivePageSize = 1000;
+        long maxRows = 500_000L;
+        List<UserBehavior> pageData;
+        do {
+            Page<UserBehavior> page = new Page<>(pageNum++, 1000);
+            Page<UserBehavior> result = userBehaviorMapper.selectPage(page,
+                    new LambdaQueryWrapper<UserBehavior>()
+                            .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
+                            .orderByAsc(UserBehavior::getUserId)
+                            .orderByAsc(UserBehavior::getId)
+            );
+            pageData = result != null ? result.getRecords() : null;
+            if (pageData == null || pageData.isEmpty()) {
+                break;
+            }
+            allBehaviors.addAll(pageData);
+            long actualSize = result.getSize();
+            effectivePageSize = actualSize > 0 ? (int) actualSize : 1000;
+            if (allBehaviors.size() > maxRows) {
+                log.warn("[推荐-分页加载] 行为数据超过阈值 {}，提前终止加载", maxRows);
+                break;
+            }
+        } while (pageData.size() >= effectivePageSize);
+        return allBehaviors;
     }
 
     /**
@@ -1176,10 +1157,7 @@ public class RecommendCalculateService {
         if (productIds == null || productIds.isEmpty()) {
             return result;
         }
-        List<UserBehavior> allBehaviors = userBehaviorMapper.selectList(
-                new LambdaQueryWrapper<UserBehavior>()
-                        .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-        );
+        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
         if (allBehaviors == null || allBehaviors.isEmpty()) {
             for (Long pid : productIds) {
                 if (pid != null) {

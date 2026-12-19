@@ -51,13 +51,34 @@ class FreightTemplateControllerTest {
 
     @Test
     void calculate_returnsFee() {
-        when(freightService.calculate(1L, "广东", new BigDecimal("100")))
-                .thenReturn(new BigDecimal("10"));
+        com.pzhu.mall.security.LoginUserContext.set(100L, 2);
+        try {
+            when(shopService.getMerchantShopIdOrThrow(100L)).thenReturn(1L);
+            when(freightService.calculate(1L, "广东", new BigDecimal("100")))
+                    .thenReturn(new BigDecimal("10"));
 
-        var result = controller.calculate(1L, "广东", new BigDecimal("100"));
+            var result = controller.calculate(1L, "广东", new BigDecimal("100"));
 
-        assertEquals(new BigDecimal("10"), result.getData());
-        verify(freightService).calculate(1L, "广东", new BigDecimal("100"));
+            assertEquals(new BigDecimal("10"), result.getData());
+            verify(freightService).calculate(1L, "广东", new BigDecimal("100"));
+        } finally {
+            com.pzhu.mall.security.LoginUserContext.clear();
+        }
+    }
+
+    @Test
+    void calculate_otherShopForbidden() {
+        com.pzhu.mall.security.LoginUserContext.set(100L, 2);
+        try {
+            when(shopService.getMerchantShopIdOrThrow(100L)).thenReturn(1L);
+            var ex = org.junit.jupiter.api.Assertions.assertThrows(
+                    com.pzhu.mall.common.exception.BusinessException.class,
+                    () -> controller.calculate(2L, "广东", new BigDecimal("100")));
+            assertEquals(com.pzhu.mall.common.enums.ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+            verify(freightService, org.mockito.Mockito.never()).calculate(anyLong(), any(), any());
+        } finally {
+            com.pzhu.mall.security.LoginUserContext.clear();
+        }
     }
 
     private static void inject(Object target, String fieldName, Object value) {

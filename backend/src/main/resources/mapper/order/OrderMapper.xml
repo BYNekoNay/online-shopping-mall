@@ -16,6 +16,29 @@
         LIMIT #{limit}
     </select>
 
+    <!-- 第6批 P1-5：商家对账/退款查询显式 SQL，绕过 MP 全局逻辑删除（is_deleted=0）注入。
+         买家软删订单仅影响买家侧列表/详情展示，商家对账与退款记录不得丢失。 -->
+    <select id="selectByShopIdIncludeDeleted" resultType="com.pzhu.mall.modules.order.entity.Order">
+        SELECT * FROM orders
+        WHERE shop_id = #{shopId}
+        <if test="status != null">
+            AND status = #{status}
+        </if>
+        ORDER BY create_time DESC
+    </select>
+
+    <select id="selectByIdIncludeDeleted" resultType="com.pzhu.mall.modules.order.entity.Order">
+        SELECT * FROM orders WHERE id = #{id}
+    </select>
+
+    <select id="selectOrderIdsByShopIdIncludeDeleted" resultType="java.lang.Long">
+        SELECT id FROM orders WHERE shop_id = #{shopId}
+    </select>
+
+    <select id="selectOrderIdsByUserIdIncludeDeleted" resultType="java.lang.Long">
+        SELECT id FROM orders WHERE user_id = #{userId}
+    </select>
+
     <select id="selectAllTotalPayAmount" resultType="java.math.BigDecimal">
         SELECT COALESCE(SUM(pay_amount), 0)
         FROM orders

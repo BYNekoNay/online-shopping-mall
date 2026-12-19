@@ -517,13 +517,81 @@ class RefundServiceTest {
         verify(pointsService, never()).clawback(anyLong());
     }
 
+    // ==================== 第6批 P0-4：行级退款状态与积分分摊 ====================
+
+    @Test
+    void audit_approve_lineRefundPartial_restoresPrevStatusAndProratesPoints() {
+        Refund refund = refund(1L, 5L, 0);
+        refund.setOrderItemId(1001L);
+        refund.setPrevOrderStatus(3);
+        refund.setAmount(new BigDecimal("50.00"));
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(6);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        // computeRefundRatio / isOrderFullyRefunded 均查 status=1 的退款列表：当前仅该行 50/200=0.25
+        when(refundMapper.selectList(any())).thenReturn(Collections.singletonList(refund));
+        when(orderItemMapper.selectList(any())).thenReturn(java.util.Arrays.asList(
+                lineItem(1001L, 5L, new BigDecimal("50.00"), 1),
+                lineItem(1002L, 5L, new BigDecimal("50.00"), 1)));
+
+        service.audit(1L, true, "同意部分退款", 8L);
+
+        // 仅退一行 → 不置 status=7，还原为 prevOrderStatus=3
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> orderUpdate =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(orderMapper).update(isNull(), orderUpdate.capture());
+        assertTrue(orderUpdate.getValue().getParamNameValuePairs().containsValue(3),
+                "部分行级退款应还原为申请前状态 3");
+        verify(orderMapper, never()).update(isNull(), argThat(w ->
+                w instanceof com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper
+                        && ((com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<?>) w)
+                        .getParamNameValuePairs().containsValue(7)));
+        // 积分按累计退款占比 0.25 分摊，而非整单全额
+        verify(pointsService).clawbackForRefund(eq(5L),
+                argThat(r -> r.compareTo(new BigDecimal("0.250000")) == 0), eq(false));
+        verify(pointsService).refundDeductForRefund(eq(5L),
+                argThat(r -> r.compareTo(new BigDecimal("0.250000")) == 0), eq(false));
+        verify(pointsService, never()).clawback(anyLong());
+        verify(pointsService, never()).refundDeduct(anyLong());
+    }
+
+    @Test
+    void audit_approve_lineRefundAllLinesDone_setsRefundedAndFinalSettlesPoints() {
+        Refund refund = refund(1L, 5L, 0);
+        refund.setOrderItemId(1001L);
+        refund.setPrevOrderStatus(2);
+        refund.setAmount(new BigDecimal("200.00"));
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(6);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        when(refundMapper.selectList(any())).thenReturn(Collections.singletonList(refund));
+        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(
+                lineItem(1001L, 5L, new BigDecimal("200.00"), 1)));
+
+        service.audit(1L, true, "同意退款", 8L);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> orderUpdate =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(orderMapper).update(isNull(), orderUpdate.capture());
+        assertTrue(orderUpdate.getValue().getParamNameValuePairs().containsValue(7),
+                "全部非赠品行均已退完应置 status=7");
+        verify(pointsService).clawbackForRefund(5L, BigDecimal.ONE, true);
+        verify(pointsService).refundDeductForRefund(5L, BigDecimal.ONE, true);
+        verify(pointsService, never()).clawback(anyLong());
+    }
+
     // ==================== listByUser ====================
 
     @Test
     void listByUser_returnsOwnRefundsOnly() {
-        Order o = new Order();
-        o.setId(5L);
-        when(orderMapper.selectList(any())).thenReturn(Collections.singletonList(o));
+        // 第6批 P1-5：改走自定义 SQL（含买家软删订单），不再依赖 orderMapper.selectList
+        when(orderMapper.selectOrderIdsByUserIdIncludeDeleted(any())).thenReturn(Collections.singletonList(5L));
         when(refundMapper.selectList(any())).thenReturn(Collections.singletonList(refund(1L, 5L, 0)));
 
         List<RefundVO> vos = service.listByUser();
@@ -533,7 +601,7 @@ class RefundServiceTest {
 
     @Test
     void listByUser_noOrders_returnsEmpty() {
-        when(orderMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderMapper.selectOrderIdsByUserIdIncludeDeleted(any())).thenReturn(Collections.emptyList());
         assertTrue(service.listByUser().isEmpty());
         verify(refundMapper, never()).selectList(any());
     }

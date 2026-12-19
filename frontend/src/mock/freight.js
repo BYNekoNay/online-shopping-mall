@@ -10,14 +10,11 @@ export default [
       data: [
         {
           id: 1,
+          shopId: 1,
           name: '默认模板',
-          type: 1,
-          freeThreshold: 99,
-          firstUnitPrice: 10,
-          firstUnit: 1,
-          additionalUnitPrice: 5,
-          additionalUnit: 1,
-          regions: ['四川', '广东'],
+          defaultFee: 10,
+          freeShippingThreshold: 99,
+          regionRuleJson: '[{"regions":["四川","广东"],"firstUnitPrice":10,"firstUnit":1,"additionalUnitPrice":5,"additionalUnit":1}]',
           status: 1
         }
       ]

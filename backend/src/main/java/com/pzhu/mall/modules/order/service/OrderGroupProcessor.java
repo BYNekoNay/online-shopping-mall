@@ -117,6 +117,15 @@ public class OrderGroupProcessor {
                 if (!item.getProductId().equals(sku.getProductId())) {
                     throw new BusinessException(ErrorCode.SKU_PRODUCT_MISMATCH);
                 }
+            } else {
+                // 第6批 P1-6：多规格商品必须选择 SKU（存在有效 SKU 时拒绝空 skuId）
+                Long skuCount = skuMapper.selectCount(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Sku>()
+                                .eq(Sku::getProductId, item.getProductId())
+                                .eq(Sku::getIsDeleted, 0));
+                if (skuCount != null && skuCount > 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "请先选择商品规格");
+                }
             }
             BigDecimal unitPrice = sku != null ? sku.getPrice() : product.getPrice();
             BigDecimal itemAmount = unitPrice.multiply(new BigDecimal(item.getQuantity()));

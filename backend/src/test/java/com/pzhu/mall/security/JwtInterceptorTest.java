@@ -2,6 +2,7 @@ package com.pzhu.mall.security;
 
 import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import javax.servlet.http.HttpServletRequest;
@@ -10,12 +11,17 @@ import javax.servlet.http.HttpServletResponse;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class JwtInterceptorUnitTest {
+class JwtInterceptorTest {
+
+    @AfterEach
+    void tearDown() {
+        LoginUserContext.clear();
+    }
 
     private final JwtUtil jwtUtil;
     private final AccountStatusService accountStatusService;
 
-    JwtInterceptorUnitTest() throws Exception {
+    JwtInterceptorTest() throws Exception {
         this.jwtUtil = new JwtUtil();
         var field = JwtUtil.class.getDeclaredField("secret");
         field.setAccessible(true);
@@ -61,6 +67,8 @@ class JwtInterceptorUnitTest {
         when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
 
         assertTrue(interceptor.preHandle(request, response, null));
+        assertEquals(100L, LoginUserContext.getCurrentUserId());
+        assertEquals(1, LoginUserContext.getCurrentRole());
     }
 
     @Test
@@ -79,6 +87,8 @@ class JwtInterceptorUnitTest {
         when(request.getHeader("Authorization")).thenReturn("Bearer " + expiredToken);
 
         assertTrue(interceptor.preHandle(request, response, null));
+        assertNull(LoginUserContext.getCurrentUserId());
+        assertNull(LoginUserContext.getCurrentRole());
     }
 
     @Test
@@ -92,6 +102,8 @@ class JwtInterceptorUnitTest {
         when(request.getHeader("Authorization")).thenReturn("Bearer not-a-valid-token");
 
         assertTrue(interceptor.preHandle(request, response, null));
+        assertNull(LoginUserContext.getCurrentUserId());
+        assertNull(LoginUserContext.getCurrentRole());
     }
 
     @Test

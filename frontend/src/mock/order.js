@@ -10,6 +10,7 @@ export default [
       data: [
         {
           id: 1,
+          orderId: 1,
           orderNo: '20260706153000000001',
           shopId: 1,
           status: 1,
@@ -68,6 +69,7 @@ export default [
       message: 'success',
       data: {
         id: 1,
+        orderId: 1,
         orderNo: '20260706153000000001',
         shopId: 1,
         status: 1,
@@ -141,25 +143,30 @@ export default [
     response: () => ({
       code: 0,
       message: 'success',
-      data: {
-        goodsAmount: 199.0,
-        promotionDiscount: 20.0,
-        couponDiscount: 10.0,
-        pointsDeductAmount: 0,
-        freight: 0,
-        payAmount: 169.0
-      }
+      // 契约对齐 OrderEstimateVO[]（按店铺分组返回数组）
+      data: [
+        {
+          shopId: 1,
+          shopName: 'Mock 店铺',
+          goodsAmount: 199.0,
+          freightAmount: 0,
+          promotionDiscountAmount: 20.0,
+          couponDiscountAmount: 10.0,
+          pointsDeductAmount: 0,
+          discountAmount: 30.0,
+          payAmount: 169.0,
+          items: [
+            {
+              productId: 1,
+              productName: 'Mock 商品 A',
+              productImage: 'https://via.placeholder.com/200',
+              price: 99.0,
+              quantity: 2
+            }
+          ]
+        }
+      ]
     })
-  },
-  {
-    url: '/api/refunds',
-    method: 'post',
-    response: () => ({ code: 0, message: 'success', data: { id: 1 } })
-  },
-  {
-    url: '/api/refunds/:id(\\d+)/audit',
-    method: 'put',
-    response: () => ({ code: 0, message: 'success', data: null })
   },
   {
     url: '/api/promotions/active',

@@ -48,12 +48,11 @@ public class MerchantRefundController {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(userId);
 
-        // 先查出该店铺的订单 ID 列表（仅取 id 列），再据此过滤退款记录
-        List<Long> orderIds = orderMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Order>()
-                        .select(com.pzhu.mall.modules.order.entity.Order::getId)
-                        .eq(com.pzhu.mall.modules.order.entity.Order::getShopId, shopId)
-        ).stream().map(com.pzhu.mall.modules.order.entity.Order::getId).collect(Collectors.toList());
+        // 第6批 P1-5：店铺订单 ID 使用显式 SQL（含买家已软删订单），避免对账/退款记录丢失
+        List<Long> orderIds = orderMapper.selectOrderIdsByShopIdIncludeDeleted(shopId);
+        if (orderIds == null) {
+            orderIds = List.of();
+        }
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<Refund> page =
             new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(pageNum, pageSize);

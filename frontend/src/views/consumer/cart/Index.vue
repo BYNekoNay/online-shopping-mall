@@ -35,7 +35,7 @@
 
         <div v-for="item in items" :key="item.id" class="cart-item">
           <div class="col-check">
-            <el-checkbox :model-value="item.selected" @change="(val) => toggleSelect(item, val)" />
+            <el-checkbox :model-value="Boolean(item.selected)" @change="(val) => toggleSelect(item, val)" />
           </div>
           <div class="col-product">
             <img

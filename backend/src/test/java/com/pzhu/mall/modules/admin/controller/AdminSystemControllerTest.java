@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
+import com.pzhu.mall.modules.admin.dto.DictSaveDTO;
 import com.pzhu.mall.modules.admin.entity.Dict;
 import com.pzhu.mall.modules.admin.entity.OperationLog;
 import com.pzhu.mall.modules.admin.mapper.DictMapper;
@@ -109,17 +110,73 @@ class AdminSystemControllerTest {
 
     @Test
     void createDict_delegates() {
-        Dict dict = new Dict();
-        // 审计修复（P2）：字典创建补非空校验后，测试需提供合法的 dictType/dictKey/dictValue
-        dict.setDictType("order_status");
-        dict.setDictKey("1");
-        dict.setDictValue("待支付");
-        when(dictMapper.insert(dict)).thenReturn(1);
+        DictSaveDTO dto = new DictSaveDTO();
+        // 审计修复（P2/P1-13）：字典创建补非空校验 + 白名单 DTO
+        dto.setDictType("order_status");
+        dto.setDictKey("1");
+        dto.setDictValue("待支付");
+        when(dictMapper.insert(any(Dict.class))).thenReturn(1);
 
-        var result = controller.createDict(dict);
+        var result = controller.createDict(dto);
 
         assertNotNull(result);
-        verify(dictMapper).insert(dict);
+        verify(dictMapper).insert(any(Dict.class));
+    }
+
+    @Test
+    void createDict_duplicateKey_throwsParamError() {
+        DictSaveDTO dto = new DictSaveDTO();
+        dto.setDictType("order_status");
+        dto.setDictKey("1");
+        dto.setDictValue("待支付");
+        when(dictMapper.insert(any(Dict.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.createDict(dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    void updateDict_noRowAffected_throwsNotFound() {
+        DictSaveDTO dto = new DictSaveDTO();
+        dto.setDictValue("已支付");
+        when(dictMapper.updateById(any(Dict.class))).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.updateDict(99L, dto));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+    }
+
+    @Test
+    void updateDict_duplicateKey_throwsParamError() {
+        DictSaveDTO dto = new DictSaveDTO();
+        dto.setDictKey("2");
+        when(dictMapper.updateById(any(Dict.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.updateDict(1L, dto));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    void logs_startAfterEnd_throwsParamError() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.logs(1, 10, null, "2026-12-18", "2026-12-01"));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(operationLogMapper, never()).selectPage(any(Page.class), any());
+    }
+
+    @Test
+    void logs_singleSidedDateRange_andClampsPaging() {
+        Page<OperationLog> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        when(operationLogMapper.selectPage(any(Page.class), any())).thenReturn(page);
+
+        assertDoesNotThrow(() -> controller.logs(0, 1000, null, "2026-12-01", null));
+        assertDoesNotThrow(() -> controller.logs(1, 5, null, null, "2026-12-18"));
+        verify(operationLogMapper, times(2)).selectPage(any(Page.class), any());
     }
 
     private static void inject(Object target, String fieldName, Object value) {

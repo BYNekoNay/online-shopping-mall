@@ -326,6 +326,51 @@ class PointsServiceTest {
         verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
     }
 
+    // ==================== 第6批 P0-4：部分退款积分分摊 ====================
+
+    @Test
+    void clawbackForRefund_partialRatio_deductsProportionalDelta() {
+        PointsRecord earned = new PointsRecord();
+        earned.setId(10L);
+        earned.setUserId(1L);
+        earned.setChangeAmount(100);
+        earned.setType(1);
+        when(pointsRecordMapper.selectList(any()))
+                .thenReturn(java.util.Collections.singletonList(earned))
+                .thenReturn(java.util.Collections.emptyList());
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+
+        service.clawbackForRefund(55L, new java.math.BigDecimal("0.25"), false);
+
+        // 应只扣回 100 * 0.25 = 25
+        ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(captor.capture());
+        assertEquals(-25, captor.getValue().getChangeAmount());
+        assertEquals(3, captor.getValue().getType());
+        assertEquals(55L, captor.getValue().getRelatedOrderId());
+    }
+
+    @Test
+    void clawbackForRefund_alreadySettledSameRatio_isIdempotent() {
+        PointsRecord earned = new PointsRecord();
+        earned.setId(10L);
+        earned.setUserId(1L);
+        earned.setChangeAmount(100);
+        earned.setType(1);
+        PointsRecord existing = new PointsRecord();
+        existing.setId(11L);
+        existing.setChangeAmount(-25);
+        existing.setType(3);
+        when(pointsRecordMapper.selectList(any()))
+                .thenReturn(java.util.Collections.singletonList(earned))
+                .thenReturn(java.util.Collections.singletonList(existing));
+
+        service.clawbackForRefund(55L, new java.math.BigDecimal("0.25"), false);
+
+        verify(userMapper, never()).update(any(), any());
+        verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
+    }
+
     // ==================== C-2 积分有效期 ====================
 
     @Test
@@ -365,13 +410,32 @@ class PointsServiceTest {
         expired.setType(1);
         expired.setExpireTime(java.time.LocalDateTime.now().minusDays(1));
         when(pointsRecordMapper.selectList(any())).thenReturn(java.util.Collections.singletonList(expired));
+        // 第6批 P1-8：原子占位 UPDATE ... WHERE id=? AND expired=0 返回 1 才计入扣减
+        when(pointsRecordMapper.update(isNull(), any())).thenReturn(1);
         when(userMapper.update(isNull(), any())).thenReturn(1);
 
         service.expirePoints();
 
         verify(userMapper).update(isNull(), any());
-        // 标记已清理（第二次 update 调用 on pointsRecordMapper）
+        // 标记已清理（原子占位 update on pointsRecordMapper）
         verify(pointsRecordMapper).update(isNull(), any());
+    }
+
+    @Test
+    void expirePoints_claimLostByOtherInstance_doesNotDeductAgain() {
+        // 第6批 P1-8：并发场景下另一实例已抢占 expired=1 → 本实例 update 影响 0 行，不得再扣用户积分
+        PointsRecord expired = new PointsRecord();
+        expired.setId(9L);
+        expired.setUserId(1L);
+        expired.setChangeAmount(100);
+        expired.setType(1);
+        expired.setExpireTime(java.time.LocalDateTime.now().minusDays(1));
+        when(pointsRecordMapper.selectList(any())).thenReturn(java.util.Collections.singletonList(expired));
+        when(pointsRecordMapper.update(isNull(), any())).thenReturn(0);
+
+        service.expirePoints();
+
+        verify(userMapper, never()).update(isNull(), any());
     }
 
     @Test

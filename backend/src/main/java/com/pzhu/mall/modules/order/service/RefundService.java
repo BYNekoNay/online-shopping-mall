@@ -256,26 +256,65 @@ public class RefundService {
         }
 
         if (approved) {
-            // 同步更新订单状态为"已退款"（原子更新，WHERE status != 7 防重复）
-            if (order.getStatus() != 7) {
-                orderMapper.update(null,
-                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
-                                .set(Order::getStatus, 7)
-                                .eq(Order::getId, order.getId())
-                                .ne(Order::getStatus, 7)
-                );
+            boolean wholeOrderRefund = refund.getOrderItemId() == null;
+            BigDecimal ratio = BigDecimal.ONE;
+            boolean fullyRefunded = wholeOrderRefund;
+            if (!wholeOrderRefund) {
+                // 第6批 P0-4：行级退款审核通过后，仅当订单所有非赠品行均已退款，
+                // 或累计已通过退款金额 >= 订单实付金额时，才把订单置为"已退款(7)"；
+                // 否则还原申请前的订单状态，由后续退款单继续处理。
+                ratio = computeRefundRatio(refund, order);
+                fullyRefunded = isOrderFullyRefunded(refund, order);
             }
-            // O-01 修复：退款审核通过后恢复库存。
-            // 支付时已 DB 实扣（skuMapper.deductStock / productMapper.deductStock），
-            // 此处按订单明细逐行归还 DB 库存（sku/product 原子 UPDATE），并同步 Redis 预扣 key 归还，
-            // 与 doCancel 的归还口径一致（DB 实扣必须 DB 归还，仅 Redis INCR 会造成 DB 库存永久丢失）。
-            // 安全修复（口径一致）：库存恢复范围与退款范围一致——
-            // 整单退款恢复全部明细库存；行级退款只恢复被退款的那一行，不得整单回补
+
+            if (fullyRefunded) {
+                // 同步更新订单状态为"已退款"（原子更新，WHERE status != 7 防重复）
+                if (order.getStatus() != 7) {
+                    orderMapper.update(null,
+                            new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
+                                    .set(Order::getStatus, 7)
+                                    .eq(Order::getId, order.getId())
+                                    .ne(Order::getStatus, 7)
+                    );
+                }
+            } else {
+                int restoreStatus = resolvePrevOrderStatus(refund, order);
+                int restored = orderMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
+                                .set(Order::getStatus, restoreStatus)
+                                .eq(Order::getId, order.getId())
+                                .eq(Order::getStatus, 6)
+                );
+                if (restored == 0) {
+                    log.warn("[退款] 部分退款后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
+                            refundId, order.getId(), order.getStatus());
+                }
+                // 行级追加退款不再受"同一订单只允许一笔审核中退款"之外的限制，释放幂等键允许继续申请
+                String applyKey = RedisKeyPrefix.ORDER + ":refund:apply:" + refund.getOrderId() + ":"
+                        + refund.getOrderItemId();
+                try {
+                    stringRedisTemplate.delete(applyKey);
+                } catch (Exception e) {
+                    log.warn("[退款] 部分退款后释放幂等键失败 key={}（TTL 到期后自动释放）", applyKey, e);
+                }
+            }
+            // O-01 修复：退款审核通过后恢复库存（整单退全部；行级退款只恢复被退款行）
             restoreStock(order.getId(), refund.getOrderItemId());
-            // 扣回积分
-            pointsService.clawback(refund.getOrderId());
-            // H-5 修复：返还下单时抵扣的积分（支付已撤销，作为支付手段的积分应退回；方法自带幂等守卫）
-            pointsService.refundDeduct(refund.getOrderId());
+            // 积分结算：
+            // - 整单退款 / 最终全部退完：走原有全额扣回与返还（带订单级幂等）
+            // - 行级部分退款：按本次累计退款占比分摊，记录按订单聚合、目标值幂等（重复调用 delta=0）
+            if (wholeOrderRefund || fullyRefunded) {
+                if (wholeOrderRefund) {
+                    pointsService.clawback(refund.getOrderId());
+                    pointsService.refundDeduct(refund.getOrderId());
+                } else {
+                    pointsService.clawbackForRefund(refund.getOrderId(), BigDecimal.ONE, true);
+                    pointsService.refundDeductForRefund(refund.getOrderId(), BigDecimal.ONE, true);
+                }
+            } else {
+                pointsService.clawbackForRefund(refund.getOrderId(), ratio, false);
+                pointsService.refundDeductForRefund(refund.getOrderId(), ratio, false);
+            }
             // L2-05 规则声明：退款审核通过后优惠券不退还（券已核销，退款不恢复用券资格，
             // 与主流电商"退款退钱不退券"规则一致）；如后续需求要求按比例退券，在此补充实现
         } else {
@@ -302,6 +341,91 @@ public class RefundService {
                 log.warn("[退款] 释放幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
             }
         }
+    }
+
+    /**
+     * 第6批 P0-4：截至当前审核通过后，订单累计已通过退款金额占实付金额的比例（0~1），
+     * 用于按占比分摊积分扣回/返还（多笔行级部分退款逐次累加，避免第二笔退款比例不累计）。
+     */
+    private BigDecimal computeRefundRatio(Refund refund, Order order) {
+        if (order.getPayAmount() == null || order.getPayAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal approvedSum = BigDecimal.ZERO;
+        List<Refund> approvedRefunds = refundMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
+                        .eq(Refund::getOrderId, order.getId())
+                        .eq(Refund::getStatus, 1)
+        );
+        if (approvedRefunds != null) {
+            for (Refund r : approvedRefunds) {
+                if (r.getAmount() != null && r.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    approvedSum = approvedSum.add(r.getAmount());
+                }
+            }
+        }
+        if (approvedSum.compareTo(BigDecimal.ZERO) <= 0 && refund.getAmount() != null) {
+            approvedSum = refund.getAmount();
+        }
+        if (approvedSum.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal ratio = approvedSum.divide(order.getPayAmount(), 6, java.math.RoundingMode.HALF_UP);
+        if (ratio.compareTo(BigDecimal.ZERO) < 0) {
+            return BigDecimal.ZERO;
+        }
+        return ratio.compareTo(BigDecimal.ONE) > 0 ? BigDecimal.ONE : ratio;
+    }
+
+    /**
+     * 第6批 P0-4：判断当前行级退款审核通过后订单是否已全部退完：
+     * 所有非赠品行均已有"已通过(1)"退款记录，或累计已通过退款金额 >= 订单实付金额。
+     */
+    private boolean isOrderFullyRefunded(Refund refund, Order order) {
+        List<OrderItem> items = orderItemMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<OrderItem>()
+                        .eq(OrderItem::getOrderId, order.getId())
+        );
+        if (items == null || items.isEmpty()) {
+            return false;
+        }
+        List<OrderItem> nonGiftItems = items.stream()
+                .filter(i -> i.getIsGift() == null || i.getIsGift() != 1)
+                .collect(Collectors.toList());
+        if (nonGiftItems.isEmpty()) {
+            return false;
+        }
+        List<Refund> approvedRefunds = refundMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
+                        .eq(Refund::getOrderId, order.getId())
+                        .eq(Refund::getStatus, 1)
+        );
+        if (approvedRefunds == null) {
+            approvedRefunds = java.util.Collections.emptyList();
+        }
+        java.util.Set<Long> refundedItemIds = approvedRefunds.stream()
+                .map(Refund::getOrderItemId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        boolean allLinesRefunded = true;
+        for (OrderItem item : nonGiftItems) {
+            if (item.getId() == null || !refundedItemIds.contains(item.getId())) {
+                allLinesRefunded = false;
+                break;
+            }
+        }
+        if (allLinesRefunded) {
+            return true;
+        }
+        BigDecimal cumulative = BigDecimal.ZERO;
+        for (Refund r : approvedRefunds) {
+            if (r.getAmount() != null) {
+                cumulative = cumulative.add(r.getAmount());
+            }
+        }
+        BigDecimal payAmount = order.getPayAmount();
+        return payAmount != null && payAmount.compareTo(BigDecimal.ZERO) > 0
+                && cumulative.compareTo(payAmount) >= 0;
     }
 
     /**
@@ -403,12 +527,11 @@ public class RefundService {
      */
     public List<RefundVO> listByUser() {
         Long userId = LoginUserContext.getCurrentUserId();
-        // 先查出当前用户的所有订单 ID
-        List<Long> userOrderIds = orderMapper.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
-                .select(Order::getId)
-                .eq(Order::getUserId, userId)
-        ).stream().map(Order::getId).collect(java.util.stream.Collectors.toList());
+        // 第6批 P1-5：用户软删订单后其历史退款记录仍应可见，走显式 SQL 查用户全部订单 ID
+        List<Long> userOrderIds = orderMapper.selectOrderIdsByUserIdIncludeDeleted(userId);
+        if (userOrderIds == null) {
+            userOrderIds = java.util.Collections.emptyList();
+        }
         if (userOrderIds.isEmpty()) {
             return java.util.Collections.emptyList();
         }

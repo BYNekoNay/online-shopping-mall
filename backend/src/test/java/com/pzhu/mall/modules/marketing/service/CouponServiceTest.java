@@ -487,6 +487,15 @@ class CouponServiceTest {
         return c;
     }
 
+    @Test
+    void delete_usesDeleteById_notUpdateById() {
+        // 第6批 P0-1：isDeleted 为 @TableLogic 字段，删除必须走 deleteById 而非 setIsDeleted+updateById
+        service.delete(7L);
+        verify(couponMapper).deleteById(7L);
+        verify(couponMapper, never()).updateById(any());
+        verify(couponMapper, never()).update(any(), any());
+    }
+
     private static UserCoupon userCoupon(Long id, Long userId) {
         UserCoupon uc = new UserCoupon();
         uc.setId(id);

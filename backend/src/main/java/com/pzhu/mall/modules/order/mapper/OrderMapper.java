@@ -31,6 +31,21 @@ public interface OrderMapper extends BaseMapper<Order> {
                                                  @Param("limit") int limit);
 
     /**
+     * 第6批 P1-5：商家对账查询（显式 SQL，不受 MP 全局逻辑删除 is_deleted=0 注入影响）。
+     * 买家软删订单只影响买家侧展示，商家对账必须仍能看到订单流水。
+     */
+    List<Order> selectByShopIdIncludeDeleted(@Param("shopId") Long shopId, @Param("status") Integer status);
+
+    /** 第6批 P1-5：按 ID 查询订单（含买家已软删），供商家订单详情对账使用。 */
+    Order selectByIdIncludeDeleted(@Param("id") Long id);
+
+    /** 第6批 P1-5：店铺全部订单 ID（含买家已软删），供商家退款列表过滤。 */
+    List<Long> selectOrderIdsByShopIdIncludeDeleted(@Param("shopId") Long shopId);
+
+    /** 第6批 P1-5：用户全部订单 ID（含买家已软删），供用户退款列表过滤。 */
+    List<Long> selectOrderIdsByUserIdIncludeDeleted(@Param("userId") Long userId);
+
+    /**
      * 统计平台累计实付金额（GMV）。
      */
     BigDecimal selectAllTotalPayAmount();

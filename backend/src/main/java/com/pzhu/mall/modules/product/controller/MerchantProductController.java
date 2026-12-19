@@ -241,8 +241,8 @@ public class MerchantProductController {
         }
         // 未被本次提交保留的旧 SKU 软删除（历史订单明细仍保存快照，不影响查询）
         for (Sku oldSku : remainingOld.values()) {
-            oldSku.setIsDeleted(1);
-            productService.getSkuMapper().updateById(oldSku);
+            // 第6批 P0-1：逻辑删除走 deleteById，避免 setIsDeleted+updateById 被 @TableLogic 拦截
+            productService.getSkuMapper().deleteById(oldSku.getId());
             // L2-03 修复：旧 SKU 库存 key 一并失效（审计修复 P1-4：延迟到事务提交后）
             Long evictOldSkuId = oldSku.getId();
             com.pzhu.mall.common.util.AfterCommitExecutor.run(
@@ -295,9 +295,12 @@ public class MerchantProductController {
                 } else if ("off".equals(action)) {
                     product.setStatus(ProductStatus.OFFLINE.getCode());
                 } else if ("delete".equals(action)) {
-                    product.setIsDeleted(1);
+                    // 第6批 P0-1：逻辑删除走 deleteById（@TableLogic 会生成 UPDATE is_deleted=1）
+                    productService.getProductMapper().deleteById(productId);
                 }
-                productService.getProductMapper().updateById(product);
+                if (!"delete".equals(action)) {
+                    productService.getProductMapper().updateById(product);
+                }
 
                 if ("delete".equals(action)) {
                     // 审计修复（P1-6）：删除商品必须级联软删其全部 SKU，
@@ -308,8 +311,7 @@ public class MerchantProductController {
                                     .eq(Sku::getIsDeleted, 0));
                     if (skus != null) {
                         for (Sku sku : skus) {
-                            sku.setIsDeleted(1);
-                            productService.getSkuMapper().updateById(sku);
+                            productService.getSkuMapper().deleteById(sku.getId());
                             Long evictSkuId = sku.getId();
                             com.pzhu.mall.common.util.AfterCommitExecutor.run(
                                     () -> evictStockRedisKey(evictSkuId, null),

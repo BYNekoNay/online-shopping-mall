@@ -27,7 +27,7 @@ const routes = [
         path: 'cart',
         name: 'Cart',
         component: () => import('@/views/consumer/cart/Index.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       { path: 'search', name: 'Search', component: () => import('@/views/consumer/search/Index.vue') },
       { path: 'category', name: 'Category', component: () => import('@/views/consumer/category/Index.vue') },
@@ -35,73 +35,73 @@ const routes = [
         path: 'order/confirm',
         name: 'OrderConfirm',
         component: () => import('@/views/consumer/order/Confirm.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'order/pay/:id',
         name: 'OrderPay',
         component: () => import('@/views/consumer/order/Pay.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'order/batch-pay',
         name: 'OrderBatchPay',
         component: () => import('@/views/consumer/order/BatchPay.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'orders',
         name: 'OrderList',
         component: () => import('@/views/consumer/order/List.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'orders/:id',
         name: 'OrderDetail',
         component: () => import('@/views/consumer/order/Detail.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/profile',
         name: 'UserProfile',
         component: () => import('@/views/consumer/user/Profile.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/addresses',
         name: 'UserAddresses',
         component: () => import('@/views/consumer/user/Addresses.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/favorites',
         name: 'UserFavorites',
         component: () => import('@/views/consumer/user/Favorites.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/history',
         name: 'UserHistory',
         component: () => import('@/views/consumer/user/History.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/coupons',
         name: 'UserCoupons',
         component: () => import('@/views/consumer/user/Coupons.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/points',
         name: 'UserPoints',
         component: () => import('@/views/consumer/user/Points.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       },
       {
         path: 'user/points-mall',
         name: 'UserPointsMall',
         component: () => import('@/views/consumer/user/PointsMall.vue'),
-        meta: { requiresAuth: true }
+        meta: { requiresAuth: true, roles: [1] }
       }
     ]
   },

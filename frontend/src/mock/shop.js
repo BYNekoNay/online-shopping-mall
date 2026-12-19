@@ -7,7 +7,7 @@ export default [
     response: () => ({
       code: 0,
       message: 'success',
-      data: { status: 1, rejectReason: '', shopId: 1 }
+      data: { hasApplied: true, status: 1, rejectReason: '', shopId: 1 }
     })
   },
   {

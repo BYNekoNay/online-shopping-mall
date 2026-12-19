@@ -76,10 +76,16 @@ public class FreightTemplateController {
     // 原实现无角色校验，消费者/未登录也能调用商家端运费试算接口。
     @RequireRole(2)
     @GetMapping("/merchant/freight-templates/calculate")
-    public Result<BigDecimal> calculate(@RequestParam Long shopId,
+    public Result<BigDecimal> calculate(@RequestParam(required = false) Long shopId,
                                         @RequestParam String province,
                                         @RequestParam BigDecimal goodsAmount) {
-        return Result.success(freightService.calculate(shopId, province, goodsAmount));
+        // 第6批 P1-7：修复水平越权（IDOR）——强制绑定当前商家所属店铺，
+        // 入参 shopId 仅在显式传入且与当前店铺不一致时拒绝，最终一律以 getShopId() 为准
+        Long currentShopId = getShopId();
+        if (shopId != null && !shopId.equals(currentShopId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权计算其他店铺运费");
+        }
+        return Result.success(freightService.calculate(currentShopId, province, goodsAmount));
     }
 
     // ==================== 物流查询 ====================

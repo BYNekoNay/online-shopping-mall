@@ -132,6 +132,16 @@ public class OrderEstimateController {
                         throw new com.pzhu.mall.common.exception.BusinessException(
                                 com.pzhu.mall.common.enums.ErrorCode.SKU_PRODUCT_MISMATCH);
                     }
+                } else {
+                    // 第6批 P1-6：估价与下单同口径——多规格商品必须选择 SKU
+                    Long skuCount = skuMapper.selectCount(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Sku>()
+                                    .eq(Sku::getProductId, item.getProductId())
+                                    .eq(Sku::getIsDeleted, 0));
+                    if (skuCount != null && skuCount > 0) {
+                        throw new com.pzhu.mall.common.exception.BusinessException(
+                                com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "请先选择商品规格");
+                    }
                 }
                 BigDecimal unitPrice = sku != null ? sku.getPrice() : product.getPrice();
                 BigDecimal itemAmount = unitPrice.multiply(new BigDecimal(item.getQuantity()));

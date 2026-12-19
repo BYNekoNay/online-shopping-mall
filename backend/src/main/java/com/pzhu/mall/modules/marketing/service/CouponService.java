@@ -472,10 +472,9 @@ public class CouponService {
      * 删除优惠券（软删除）。
      */
     public void delete(Long couponId) {
-        Coupon coupon = new Coupon();
-        coupon.setId(couponId);
-        coupon.setIsDeleted(1);
-        couponMapper.updateById(coupon);
+        // 审计修复（第6批 P0-1）：isDeleted 为 MP @TableLogic 字段，setIsDeleted(1)+updateById 会被
+        // 逻辑删除插件忽略 SET 并追加 AND is_deleted=0，导致 SQL 异常/静默失效；统一走 deleteById
+        couponMapper.deleteById(couponId);
         log.info("[优惠券] 管理员删除优惠券 id={}", couponId);
     }
 

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import javax.annotation.Resource;
+import javax.imageio.ImageIO;
 
 /**
  * 图片上传接口（审计修复 P1-1）。
@@ -61,6 +64,12 @@ public class UploadController {
     @Value("${mall.upload.dir:./uploads}")
     private String uploadDir;
 
+    /** 第6批 P1-9：单用户图片上传频控（默认每 60 秒最多 20 次） */
+    public static final int MAX_UPLOADS_PER_MINUTE = 20;
+
+    @Resource
+    private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+
     @Operation(summary = "上传图片（需登录），返回可直接访问的 /uploads/{filename}")
     @PostMapping("/image")
     public Result<Map<String, String>> uploadImage(@RequestParam("file") MultipartFile file) {
@@ -79,6 +88,18 @@ public class UploadController {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "文件类型不合法，仅支持图片");
         }
 
+        // 第6批 P1-9：单用户 Redis 频控（登录用户维度，60 秒窗口）
+        checkUploadRateLimit();
+
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "读取上传文件失败");
+        }
+        // 第6批 P1-9：魔数 + 真实图像解码双重校验，防止改扩展名/MIME 上传任意文件
+        validateImageContent(content, ext);
+
         // 文件名完全由服务端 UUID 生成（扩展名已白名单校验），用户输入不参与路径拼接
         String filename = UUID.randomUUID().toString().replace("-", "") + "." + ext;
         Path baseDir = Paths.get(uploadDir).toAbsolutePath().normalize();
@@ -90,7 +111,7 @@ public class UploadController {
 
         try {
             Files.createDirectories(baseDir);
-            file.transferTo(target.toFile());
+            Files.write(target, content);
         } catch (IOException e) {
             log.error("[上传] 写入文件失败 dir={} filename={}", baseDir, filename, e);
             throw new BusinessException(ErrorCode.SYSTEM_BUSY, "图片上传失败，请稍后重试");
@@ -100,6 +121,82 @@ public class UploadController {
         data.put("url", "/uploads/" + filename);
         data.put("filename", filename);
         return Result.success(data);
+    }
+
+    /**
+     * 第6批 P1-9：单用户上传频控（INCR + 首次设置 60s 过期）。
+     */
+    private void checkUploadRateLimit() {
+        if (stringRedisTemplate == null) {
+            return;
+        }
+        Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
+        if (userId == null) {
+            return;
+        }
+        String key = com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":rate:" + userId;
+        try {
+            Long count = stringRedisTemplate.opsForValue().increment(key);
+            if (count != null && count == 1L) {
+                stringRedisTemplate.expire(key, java.time.Duration.ofSeconds(60));
+            }
+            if (count != null && count > MAX_UPLOADS_PER_MINUTE) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "图片上传过于频繁，请 1 分钟后再试");
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            // Redis 不可用时不阻断上传主链路（降级放行）
+            log.warn("[上传] 频控校验异常，降级放行 userId={}", userId, e);
+        }
+    }
+
+    /**
+     * 第6批 P1-9：校验文件头魔数与扩展名一致，并用 ImageIO.read 确认是合法图像。
+     */
+    static void validateImageContent(byte[] content, String ext) {
+        if (content == null || content.length < 12) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "图片内容不合法");
+        }
+        boolean magicOk;
+        boolean decodable = true;
+        switch (ext) {
+            case "jpg":
+            case "jpeg":
+                magicOk = (content[0] & 0xFF) == 0xFF && (content[1] & 0xFF) == 0xD8
+                        && (content[2] & 0xFF) == 0xFF;
+                break;
+            case "png":
+                magicOk = (content[0] & 0xFF) == 0x89 && content[1] == 'P' && content[2] == 'N' && content[3] == 'G'
+                        && content[4] == 0x0D && content[5] == 0x0A && content[6] == 0x1A && content[7] == 0x0A;
+                break;
+            case "gif":
+                magicOk = content[0] == 'G' && content[1] == 'I' && content[2] == 'F' && content[3] == '8'
+                        && (content[4] == '7' || content[4] == '9') && content[5] == 'a';
+                break;
+            case "webp":
+                magicOk = content[0] == 'R' && content[1] == 'I' && content[2] == 'F' && content[3] == 'F'
+                        && content[8] == 'W' && content[9] == 'E' && content[10] == 'B' && content[11] == 'P';
+                // 标准 JDK ImageIO 默认不含 WebP 解码器，魔数与 RIFF 结构校验通过即放行
+                decodable = false;
+                break;
+            default:
+                magicOk = false;
+        }
+        if (!magicOk) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "图片文件头校验失败，文件内容与扩展名不匹配");
+        }
+        if (decodable) {
+            try (ByteArrayInputStream in = new ByteArrayInputStream(content)) {
+                if (ImageIO.read(in) == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "图片解码失败，请上传合法图片");
+                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "图片解码失败，请上传合法图片");
+            }
+        }
     }
 
     /**

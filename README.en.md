@@ -48,7 +48,8 @@ Then open `http://localhost`.
 
 ```bash
 cd backend
-mvn spring-boot:run
+mvn spring-boot:run -Dspring-boot.run.profiles=dev
+# For production use the prod profile and set JWT_SECRET (at least 32 random bytes) and DB_PASSWORD
 # run all unit tests with: mvn test
 ```
 

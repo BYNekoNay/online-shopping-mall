@@ -12,12 +12,14 @@ export default [
       data: [
         {
           id: 1,
+          couponId: 1,
           name: '满100减10',
-          type: 1,
-          discount: 10,
+          type: '1',
+          discountRule: '{"threshold":100,"discount":10}',
           minAmount: 100,
-          validFrom: '2026-07-01',
-          validTo: '2026-07-31',
+          discount: 10,
+          validFrom: '2026-07-01 00:00:00',
+          validTo: '2026-07-31 23:59:59',
           status: 1
         }
       ]

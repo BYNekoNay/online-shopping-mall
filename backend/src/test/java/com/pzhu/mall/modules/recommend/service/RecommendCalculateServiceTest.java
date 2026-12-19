@@ -1,5 +1,6 @@
 package com.pzhu.mall.modules.recommend.service;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.mall.modules.behavior.entity.UserBehavior;
 import com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper;
 import com.pzhu.mall.modules.product.entity.Product;
@@ -186,27 +187,28 @@ class RecommendCalculateServiceTest {
         behaviors.add(behavior(2L, 103L, 1, now));
         behaviors.add(behavior(3L, 101L, 1, now));
         behaviors.add(behavior(3L, 104L, 1, now));
-        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+        stubBehaviors(behaviors);
 
         Map<Long, Double> result = service.computeSimilarProducts(101L, 10);
 
         // C-02 回归：结果不得包含目标商品自身
         assertFalse(result.containsKey(101L), "相似商品列表不应包含目标商品自身");
         assertEquals(3, result.size());
-        // 手工推导：p1 向量 {u1:1,u2:1,u3:1}, |p1|=sqrt(3)
-        // p2: dot=2, |p2|=sqrt(2) → 2/sqrt(6) ≈ 0.816497
-        // p3: dot=1, |p3|=1       → 1/sqrt(3) ≈ 0.577350
-        // p4: 同 p3
-        assertEquals(0.816497, result.get(102L), 1e-6);
-        assertEquals(0.577350, result.get(103L), 1e-6);
-        assertEquals(0.577350, result.get(104L), 1e-6);
+        // 手工推导（第6批 P1-12：computeSimilarProducts 统一走 batch，启用 IUF 1/ln(1+|N(u)|)）：
+        // p1 向量 {u1:1,u2:1,u3:1}, |p1|=sqrt(3)
+        // p2: u1(|N|=2) + u2(|N|=3) → (1/ln3 + 1/ln4)/sqrt(6) ≈ 0.666093
+        // p3: u2(|N|=3) → (1/ln4)/sqrt(3) ≈ 0.416470
+        // p4: u3(|N|=2) → (1/ln3)/sqrt(3) ≈ 0.525527
+        assertEquals(0.666093, result.get(102L), 1e-6);
+        assertEquals(0.416470, result.get(103L), 1e-6);
+        assertEquals(0.525527, result.get(104L), 1e-6);
         // 降序排列：p2 排第一
         assertEquals(102L, result.keySet().iterator().next());
     }
 
     @Test
     void computeSimilarProducts_noBehavior_returnsEmpty() {
-        when(userBehaviorMapper.selectList(any())).thenReturn(new ArrayList<>());
+        stubBehaviors(new ArrayList<>());
         assertTrue(service.computeSimilarProducts(101L, 10).isEmpty());
     }
 
@@ -220,7 +222,7 @@ class RecommendCalculateServiceTest {
         behaviors.add(behavior(2L, 103L, 1, now));
         behaviors.add(behavior(3L, 101L, 1, now));
         behaviors.add(behavior(3L, 104L, 1, now));
-        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+        stubBehaviors(behaviors);
 
         Map<Long, Double> result = service.computeSimilarProducts(101L, 2);
         assertEquals(2, result.size());
@@ -318,6 +320,8 @@ class RecommendCalculateServiceTest {
         behaviors.add(behavior(3L, 101L, 1, now));
         behaviors.add(behavior(3L, 107L, 1, now));
         behaviors.add(behavior(3L, 108L, 1, now));
+        stubBehaviors(behaviors);
+        // calculateForUser 仍单用户 selectList 加载该用户行为（全量相似度走分页 selectPage）
         when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
         when(productMapper.selectList(any())).thenReturn(onlineProducts(101L, 108L));
 
@@ -345,13 +349,13 @@ class RecommendCalculateServiceTest {
         behaviors.add(behavior(3L, 101L, 1, now));
         behaviors.add(behavior(3L, 107L, 1, now));
         behaviors.add(behavior(3L, 108L, 1, now));
-        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+        stubBehaviors(behaviors);
         when(productMapper.selectList(any())).thenReturn(onlineProducts(101L, 108L));
 
         service.calculateForUsers(new java.util.LinkedHashSet<>(List.of(1L, 2L)));
 
         // 单次加载行为（不再 N 次全表扫描）
-        verify(userBehaviorMapper, times(1)).selectList(any());
+        verify(userBehaviorMapper, times(1)).selectPage(any(Page.class), any());
         // 逐用户短事务落库
         verify(resultService).replaceForUser(eq(1L), anyList());
         verify(resultService).replaceForUser(eq(2L), anyList());
@@ -379,12 +383,12 @@ class RecommendCalculateServiceTest {
         behaviors.add(behavior(2L, 103L, 1, now));
         behaviors.add(behavior(3L, 101L, 1, now));
         behaviors.add(behavior(3L, 104L, 1, now));
-        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+        stubBehaviors(behaviors);
 
         Map<Long, Map<Long, Double>> result =
                 service.computeSimilarProductsBatch(new java.util.LinkedHashSet<>(List.of(101L, 102L)), 2);
 
-        verify(userBehaviorMapper, times(1)).selectList(any());
+        verify(userBehaviorMapper, times(1)).selectPage(any(Page.class), any());
         assertEquals(2, result.size());
         for (Map.Entry<Long, Map<Long, Double>> e : result.entrySet()) {
             assertFalse(e.getValue().containsKey(e.getKey()), "相似结果不得包含种子商品自身");
@@ -399,7 +403,7 @@ class RecommendCalculateServiceTest {
     @Test
     void computeSimilarProductsBatch_emptySeeds_returnsEmpty() {
         assertTrue(service.computeSimilarProductsBatch(java.util.Collections.emptySet(), 5).isEmpty());
-        verify(userBehaviorMapper, never()).selectList(any());
+        verify(userBehaviorMapper, never()).selectPage(any(Page.class), any());
     }
 
     // ==================== helpers ====================
@@ -463,6 +467,16 @@ class RecommendCalculateServiceTest {
         Method m = RecommendCalculateService.class.getDeclaredMethod("normalizeScores", Map.class);
         m.setAccessible(true);
         return (Map<Long, Double>) m.invoke(service, scores);
+    }
+
+        @SuppressWarnings("unchecked")
+    private void stubBehaviors(List<UserBehavior> behaviors) {
+        when(userBehaviorMapper.selectPage(any(Page.class), any())).thenAnswer(inv -> {
+            Page<UserBehavior> page = inv.getArgument(0);
+            page.setRecords(behaviors);
+            page.setTotal(behaviors.size());
+            return page;
+        });
     }
 
     private static void inject(Object target, String fieldName, Object value) {

@@ -328,10 +328,8 @@ public class PromotionService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long promotionId) {
-        Promotion promotion = new Promotion();
-        promotion.setId(promotionId);
-        promotion.setIsDeleted(1);
-        promotionMapper.updateById(promotion);
+        // 审计修复（第6批 P0-1）：isDeleted 为 MP @TableLogic 字段，改走 deleteById 真正逻辑删除
+        promotionMapper.deleteById(promotionId);
         log.info("[促销] 管理员删除促销 id={}", promotionId);
     }
 

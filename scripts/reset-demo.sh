@@ -76,11 +76,15 @@ TABLE_COUNT="$(run_mysql "$MYSQL_DATABASE" -N -e "SELECT COUNT(*) FROM informati
 echo "  当前表数量: $TABLE_COUNT（预期 30）"
 
 # 可选：推荐预热（调用后端刷新接口，需容器启动）
-if [[ "$WARMUP" == "warmup" ]]; then
+if [[ "$WARMUP" == "warmup" && -n "${DEMO_ADMIN_TOKEN:-}" ]]; then
   echo "[可选] 触发推荐预热..."
   BACKEND_URL="${BACKEND_URL:-http://localhost:8080}"
   curl -sf -X POST "$BACKEND_URL/api/admin/recommend/refresh" -H "Authorization: Bearer $DEMO_ADMIN_TOKEN" \
-    >/dev/null 2>&1 && echo "  推荐预热完成" || echo "  预热跳过（后端未启动或未提供 token，不影响演示）"
+    >/dev/null 2>&1 && echo "  推荐预热完成" || echo "  预热跳过（后端未启动或 token 无效，不影响演示）"
+else
+  if [[ "$WARMUP" == "warmup" ]]; then
+    echo "[可选] 预热跳过（未设置 DEMO_ADMIN_TOKEN，不影响演示）"
+  fi
 fi
 
 echo ""

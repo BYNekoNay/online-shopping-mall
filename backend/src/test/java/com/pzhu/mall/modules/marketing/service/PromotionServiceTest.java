@@ -255,4 +255,18 @@ class PromotionServiceTest {
         p.setScope("PRODUCT");
         assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> s.update(p));
     }
+
+    @Test
+    void delete_usesDeleteById_notUpdateById() {
+        // 第6批 P0-1：isDeleted 为 @TableLogic 字段，删除必须走 deleteById 而非 setIsDeleted+updateById
+        PromotionMapper mapper = mock(PromotionMapper.class);
+        PromotionService s = new PromotionService();
+        ReflectionTestUtils.setField(s, "promotionMapper", mapper);
+
+        s.delete(9L);
+
+        org.mockito.Mockito.verify(mapper).deleteById(9L);
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).updateById(any());
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).update(any(), any());
+    }
 }

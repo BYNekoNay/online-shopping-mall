@@ -603,6 +603,8 @@ def build():
     refund_id = 0
     review_id = 0
     pr_id = 0
+    # 第6批 P1-17：记录真实产生优惠券抵扣的订单，供 user_coupon(status=1) 绑定 related_order_id
+    coupon_orders_by_user = {}
 
     for idx, status in enumerate(status_plan):
         uid = random.choice(order_users)
@@ -648,6 +650,8 @@ def build():
         elif shop_id == 2 and goods >= 200:
             promo_discount = 30.0
         coupon_discount = 20.0 if (random.random() < 0.25 and goods >= 200) else 0.0
+        if coupon_discount > 0:
+            coupon_orders_by_user.setdefault(uid, []).append(order_id)
         points_deduct = 0.0
         total = goods + freight
         discount = promo_discount + coupon_discount + points_deduct
@@ -707,6 +711,8 @@ def build():
                 'status': 0 if status == 6 else 3,
                 'handle': None if status == 6 else '审核通过，款项已原路退回',
                 'create': ago(days=day_ago, hours=2),
+                # 第6批 P1-17：对齐 V4 的 refund.prev_order_status（申请退款前的订单状态快照）
+                'prev_status': random.choice([2, 3, 4]),
             })
 
         # 审计修复（P1-16①）：仅"已退款(status=7)"才产生积分扣回流水，且 type 统一为 3（扣回）。
@@ -804,10 +810,21 @@ def build():
     for uid in consumer_ids[:20]:
         for cid in random.sample([1, 2, 3, 4, 5], random.randint(1, 2)):
             uc_id += 1
-            status = 1 if random.random() < 0.3 else 0
-            user_coupons.append((uc_id, uid, cid, status,
-                                 ago(days=random.randint(1, 20)) if status == 1 else None,
-                                 None, ago(days=random.randint(0, 25))))
+            # 第6批 P1-17：先生成 create_time（相对现在的分钟偏移），use_time 必须严格晚于 create_time
+            create_minutes = random.randint(600, 35 * 1440)
+            create_expr = ago(minutes=create_minutes)
+            used_orders = coupon_orders_by_user.get(uid, [])
+            status = 1 if (used_orders and random.random() < 0.3) else 0
+            if status == 1:
+                # 差额必须 >= 1 分钟：ago(minutes=较小值) 表示更接近现在 = 严格晚于 create_time
+                use_minutes = random.randint(1, create_minutes - 1)
+                use_expr = ago(minutes=use_minutes)
+                related_order_id = random.choice(used_orders)
+            else:
+                use_expr = None
+                related_order_id = None
+            user_coupons.append((uc_id, uid, cid, status, use_expr,
+                                 related_order_id, create_expr))
 
     # P2：优惠券模板的 received_count 与 user_coupon 实际领取数保持一致（原为写死的 180/120/...）
     _received = {c[0]: 0 for c in coupons}
@@ -988,7 +1005,7 @@ def build():
             for rank, it in enumerate(items):
                 rec_id += 1
                 recommend_rows.append((rec_id, uid, it['productId'], it['algorithmType'],
-                                       round(max(0.95 - rank * step, 0.05), 4), 'NOW()'))
+                                       round(max(0.95 - rank * step, 0.05), 4), 'NOW()', rank + 1))
             continue
         # 1) 个性化候选：本兴趣簇内未交互商品，按销量降序（销量相同按 id 升序，保证可复现）
         cand = []
@@ -1029,16 +1046,16 @@ def build():
         score_of = {pid: round(max(0.95 - i * step, 0.05), 4) for i, pid in enumerate(ordered)}
         # 5) 算法来源：行为数 >= T_LOW 的个性化结果记混合(3)，热门/亲和补位与冷启动用户记热门兜底(4)
         base_algo = 3 if len(seen) >= T_LOW else 4
-        for pid in ordered:
+        for rank, pid in enumerate(ordered):
             rec_id += 1
             algo = base_algo if pid in personalized else 4
-            recommend_rows.append((rec_id, uid, pid, algo, score_of[pid], 'NOW()'))
+            recommend_rows.append((rec_id, uid, pid, algo, score_of[pid], 'NOW()', rank + 1))
 
     # 全局热门兜底（未登录），同样预置 RECOMMEND_NUM 条支撑"换一批"
     hot_step = 0.9 / max(RECOMMEND_NUM - 1, 1)
     for rank, pid in enumerate(hot_global[:RECOMMEND_NUM]):
         rec_id += 1
-        recommend_rows.append((rec_id, None, pid, 4, round(max(0.95 - rank * hot_step, 0.05), 4), 'NOW()'))
+        recommend_rows.append((rec_id, None, pid, 4, round(max(0.95 - rank * hot_step, 0.05), 4), 'NOW()', rank + 1))
 
     # ---------------- 用户积分（与流水一致） ----------------
     points_sum = {}
@@ -1182,10 +1199,10 @@ def build():
 
     # 退款
     w('-- 13. 退款申请（含待审核）')
-    w('INSERT INTO `refund` (`id`, `order_id`, `order_item_id`, `type`, `reason`, `amount`, `status`, `handle_remark`, `create_time`) VALUES')
-    w(',\n'.join('  (%d, %d, %s, %d, %s, %s, %d, %s, %s)'
+    w('INSERT INTO `refund` (`id`, `order_id`, `order_item_id`, `type`, `reason`, `amount`, `status`, `handle_remark`, `prev_order_status`, `create_time`) VALUES')
+    w(',\n'.join('  (%d, %d, %s, %d, %s, %s, %d, %s, %d, %s)'
                  % (r['id'], r['order_id'], 'NULL', r['type'], q(r['reason']), money(r['amount']),
-                    r['status'], q(r['handle']), r['create']) for r in refunds) + ';')
+                    r['status'], q(r['handle']), r['prev_status'], r['create']) for r in refunds) + ';')
     w('')
 
     # 评价
@@ -1214,8 +1231,9 @@ def build():
 
     w('-- 17. 用户优惠券')
     w('INSERT INTO `user_coupon` (`id`, `user_id`, `coupon_id`, `status`, `use_time`, `related_order_id`, `create_time`) VALUES')
-    w(',\n'.join('  (%d, %d, %d, %d, %s, NULL, %s)'
-                 % (u[0], u[1], u[2], u[3], 'NULL' if u[4] is None else u[4], u[6])
+    w(',\n'.join('  (%d, %d, %d, %d, %s, %s, %s)'
+                 % (u[0], u[1], u[2], u[3], 'NULL' if u[4] is None else u[4],
+                    'NULL' if u[5] is None else str(u[5]), u[6])
                  for u in user_coupons) + ';')
     w('')
 
@@ -1257,9 +1275,9 @@ def build():
       '由 scripts/dump_recommend_pool.py 在全量刷新后导出）；')
     w('--     score 为推荐池内名次分（0.95 → 0.05），保证接口按 score 降序返回时即为重排后的多样性顺序；')
     w('--     无行为的冷启动用户（如 user_new）与未登录全局热门由本脚本离线模拟补齐')
-    w('INSERT INTO `recommend_result` (`id`, `user_id`, `product_id`, `algorithm_type`, `score`, `generate_time`) VALUES')
-    w(',\n'.join('  (%d, %s, %d, %d, %.4f, %s)'
-                 % (r[0], 'NULL' if r[1] is None else str(r[1]), r[2], r[3], r[4], r[5])
+    w('INSERT INTO `recommend_result` (`id`, `user_id`, `product_id`, `algorithm_type`, `score`, `generate_time`, `sort_order`) VALUES')
+    w(',\n'.join('  (%d, %s, %d, %d, %.4f, %s, %d)'
+                 % (r[0], 'NULL' if r[1] is None else str(r[1]), r[2], r[3], r[4], r[5], r[6])
                  for r in recommend_rows) + ';')
     w('')
 

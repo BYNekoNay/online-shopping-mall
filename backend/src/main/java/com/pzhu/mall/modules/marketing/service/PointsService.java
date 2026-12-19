@@ -31,7 +31,13 @@ public class PointsService {
     private UserMapper userMapper;
 
     @Resource
-    private PointsRecordMapper pointsRecordMapper;
+private PointsRecordMapper pointsRecordMapper;
+
+    /** 第6批 P1-8：积分过期清理分布式锁（多实例/定时任务并发时防止同一批记录双扣）。 */
+    @Resource
+    private org.redisson.api.RedissonClient redissonClient;
+
+    private static final String EXPIRE_LOCK_KEY = "mall:points:expire:lock";
 
     /**
      * 计算积分可抵扣额度。
@@ -238,6 +244,152 @@ public class PointsService {
     }
 
     /**
+     * 第6批 P0-4：行级/部分退款的积分扣回（按本次累计退款占比分摊，按订单聚合、目标值幂等）。
+     *
+     * <p>与 {@link #clawback(Long)} 的差异：部分退款时按 {@code ratio} 计算"累计应扣回目标值"，
+     * 与已记录的 type=3 扣回流水比较后只扣差额（重复调用或同一退款单重放时 delta=0 天然幂等）；
+     * 订单最终全部退完时 {@code finalSettle=true} 一次性补齐到全额并标记原获取流水 expired=1。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void clawbackForRefund(Long orderId, BigDecimal ratio, boolean finalSettle) {
+        if (orderId == null) return;
+        List<PointsRecord> records = pointsRecordMapper.selectList(
+                new LambdaQueryWrapper<PointsRecord>()
+                        .eq(PointsRecord::getRelatedOrderId, orderId)
+                        .eq(PointsRecord::getType, 1)
+                        .last("LIMIT 1")
+        );
+        if (records == null || records.isEmpty()) return;
+        PointsRecord record = records.get(0);
+        int total = record.getChangeAmount() != null ? record.getChangeAmount() : 0;
+        if (total <= 0) return;
+        int target = finalSettle ? total : proportional(total, ratio);
+        if (target <= 0 && !finalSettle) return;
+
+        List<PointsRecord> existings = pointsRecordMapper.selectList(
+                new LambdaQueryWrapper<PointsRecord>()
+                        .eq(PointsRecord::getRelatedOrderId, orderId)
+                        .eq(PointsRecord::getType, 3)
+                        .last("LIMIT 1")
+        );
+        PointsRecord existing = (existings == null || existings.isEmpty()) ? null : existings.get(0);
+        int already = existing != null && existing.getChangeAmount() != null
+                ? Math.abs(existing.getChangeAmount()) : 0;
+        int delta = target - already;
+        if (delta > 0) {
+            int updated = userMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                            .setSql("points = points - {0}", delta)
+                            .eq(User::getId, record.getUserId())
+            );
+            if (updated == 0) {
+                log.warn("[积分] 部分退款扣回失败：用户不存在 userId={} amount={}", record.getUserId(), delta);
+                return;
+            }
+            if (existing != null) {
+                pointsRecordMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
+                                .set(PointsRecord::getChangeAmount, -target)
+                                .eq(PointsRecord::getId, existing.getId())
+                );
+            } else {
+                PointsRecord clawback = new PointsRecord();
+                clawback.setUserId(record.getUserId());
+                clawback.setChangeAmount(-target);
+                clawback.setType(3);
+                clawback.setRelatedOrderId(orderId);
+                clawback.setCreateTime(LocalDateTime.now());
+                try {
+                    pointsRecordMapper.insert(clawback);
+                } catch (org.springframework.dao.DuplicateKeyException e) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "该订单积分已扣回，请勿重复操作");
+                }
+            }
+            log.info("[积分] 订单={} 部分退款扣回积分增量={} 累计={} 用户={}",
+                    orderId, delta, target, record.getUserId());
+        }
+        if (finalSettle) {
+            pointsRecordMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
+                            .set(PointsRecord::getExpired, 1)
+                            .eq(PointsRecord::getId, record.getId())
+            );
+        }
+    }
+
+    /**
+     * 第6批 P0-4：行级/部分退款的抵扣积分返还（按本次累计退款占比分摊，按订单聚合、目标值幂等）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void refundDeductForRefund(Long orderId, BigDecimal ratio, boolean finalSettle) {
+        if (orderId == null) return;
+        List<PointsRecord> records = pointsRecordMapper.selectList(
+                new LambdaQueryWrapper<PointsRecord>()
+                        .eq(PointsRecord::getRelatedOrderId, orderId)
+                        .eq(PointsRecord::getType, 2)
+                        .last("LIMIT 1")
+        );
+        if (records == null || records.isEmpty()) return;
+        PointsRecord record = records.get(0);
+        int total = Math.abs(record.getChangeAmount() != null ? record.getChangeAmount() : 0);
+        if (total <= 0) return;
+        int target = finalSettle ? total : proportional(total, ratio);
+        if (target <= 0 && !finalSettle) return;
+
+        List<PointsRecord> existings = pointsRecordMapper.selectList(
+                new LambdaQueryWrapper<PointsRecord>()
+                        .eq(PointsRecord::getRelatedOrderId, orderId)
+                        .eq(PointsRecord::getType, 4)
+                        .last("LIMIT 1")
+        );
+        PointsRecord existing = (existings == null || existings.isEmpty()) ? null : existings.get(0);
+        int already = existing != null && existing.getChangeAmount() != null
+                ? Math.max(existing.getChangeAmount(), 0) : 0;
+        int delta = target - already;
+        if (delta > 0) {
+            userMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                            .setSql("points = points + {0}", delta)
+                            .eq(User::getId, record.getUserId())
+            );
+            if (existing != null) {
+                pointsRecordMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
+                                .set(PointsRecord::getChangeAmount, target)
+                                .eq(PointsRecord::getId, existing.getId())
+                );
+            } else {
+                PointsRecord refund = new PointsRecord();
+                refund.setUserId(record.getUserId());
+                refund.setChangeAmount(target);
+                refund.setType(4);
+                refund.setRelatedOrderId(orderId);
+                refund.setCreateTime(LocalDateTime.now());
+                try {
+                    pointsRecordMapper.insert(refund);
+                } catch (org.springframework.dao.DuplicateKeyException e) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "该订单抵扣积分已返还，请勿重复操作");
+                }
+            }
+            log.info("[积分] 订单={} 部分退款返还抵扣积分增量={} 累计={} 用户={}",
+                    orderId, delta, target, record.getUserId());
+        }
+    }
+
+    private int proportional(int total, BigDecimal ratio) {
+        if (ratio == null || ratio.compareTo(BigDecimal.ZERO) <= 0) {
+            return 0;
+        }
+        if (ratio.compareTo(BigDecimal.ONE) >= 0) {
+            return total;
+        }
+        int value = BigDecimal.valueOf(total).multiply(ratio)
+                .setScale(0, RoundingMode.HALF_UP).intValue();
+        if (value < 0) return 0;
+        return Math.min(value, total);
+    }
+
+    /**
      * 查询积分变动流水（分页，使用 MyBatis-Plus selectPage 避免 OOM）。
      */
     public Page<PointsRecord> listRecords(Long userId, int pageNum, int pageSize) {
@@ -283,6 +435,55 @@ public class PointsService {
     @org.springframework.scheduling.annotation.Scheduled(cron = "0 0 3 * * ?")
     @Transactional(rollbackFor = Exception.class)
     public void expirePoints() {
+        // 第6批 P1-8：入口加 Redisson 分布式锁，释放前校验 isHeldByCurrentThread，
+        // 防止多实例/任务重入同时扫描同一批过期记录造成并发双扣
+        org.redisson.api.RLock lock = null;
+        boolean locked = false;
+        if (redissonClient != null) {
+            try {
+                lock = redissonClient.getLock(EXPIRE_LOCK_KEY);
+                locked = lock.tryLock(0, -1, java.util.concurrent.TimeUnit.SECONDS);
+                if (!locked) {
+                    log.info("[积分-过期] 已有实例在执行过期清理，本次跳过");
+                    return;
+                }
+            } catch (Exception e) {
+                log.warn("[积分-过期] 获取分布式锁失败，降级本机继续执行", e);
+                lock = null;
+                locked = false;
+            }
+        }
+        try {
+            doExpirePoints();
+        } finally {
+            if (locked && lock != null) {
+                final org.redisson.api.RLock heldLock = lock;
+                Runnable unlocker = () -> {
+                    try {
+                        if (heldLock.isHeldByCurrentThread()) {
+                            heldLock.unlock();
+                        }
+                    } catch (Exception e) {
+                        log.warn("[积分-过期] 释放分布式锁失败（watchdog 到期自动释放）", e);
+                    }
+                };
+                // 事务提交/回滚后再释放锁，避免锁提前释放被另一实例读到未过期数据重复扣减
+                if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCompletion(int status) {
+                                    unlocker.run();
+                                }
+                            });
+                } else {
+                    unlocker.run();
+                }
+            }
+        }
+    }
+
+    private void doExpirePoints() {
         LocalDateTime now = LocalDateTime.now();
         // 查所有已过期且未清理的获取记录
         List<PointsRecord> expired = pointsRecordMapper.selectList(
@@ -291,16 +492,25 @@ public class PointsService {
                         .eq(PointsRecord::getExpired, 0)
                         .isNotNull(PointsRecord::getExpireTime)
                         .lt(PointsRecord::getExpireTime, now));
-        if (expired.isEmpty()) {
+        if (expired == null || expired.isEmpty()) {
             return;
         }
-        // 按用户汇总过期量
+        // 第6批 P1-8：先逐条原子占位（UPDATE ... WHERE id=? AND expired=0），仅对实际抢占成功
+        // 的记录汇总扣减 user.points，彻底消除并发下同一记录被双扣的窗口
         java.util.Map<Long, Integer> expiredByUser = new java.util.HashMap<>();
-        java.util.List<Long> expiredIds = new java.util.ArrayList<>();
         for (PointsRecord r : expired) {
+            int claimed = pointsRecordMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
+                            .set(PointsRecord::getExpired, 1)
+                            .eq(PointsRecord::getId, r.getId())
+                            .eq(PointsRecord::getExpired, 0));
+            if (claimed <= 0) {
+                continue;
+            }
             int amount = r.getChangeAmount() != null ? Math.max(r.getChangeAmount(), 0) : 0;
-            expiredByUser.merge(r.getUserId(), amount, Integer::sum);
-            expiredIds.add(r.getId());
+            if (amount > 0 && r.getUserId() != null) {
+                expiredByUser.merge(r.getUserId(), amount, Integer::sum);
+            }
         }
         int cleared = 0;
         for (java.util.Map.Entry<Long, Integer> e : expiredByUser.entrySet()) {
@@ -313,13 +523,6 @@ public class PointsService {
             if (updated > 0) {
                 cleared += e.getValue();
             }
-        }
-        // 标记已清理（幂等：再次运行不再匹配 expired=0）
-        if (!expiredIds.isEmpty()) {
-            pointsRecordMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
-                            .set(PointsRecord::getExpired, 1)
-                            .in(PointsRecord::getId, expiredIds));
         }
         log.info("[积分-过期] 清理 {} 个用户过期积分，累计 {} 分", expiredByUser.size(), cleared);
     }

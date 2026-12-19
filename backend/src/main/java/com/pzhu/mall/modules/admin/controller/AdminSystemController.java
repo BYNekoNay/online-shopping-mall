@@ -53,20 +53,33 @@ public class AdminSystemController {
         if (operatorId != null) {
             qw.eq(OperationLog::getOperatorId, operatorId);
         }
-        if (startTime != null && endTime != null) {
-            try {
-                // 审计修复（P1-7）：原实现 LocalDateTime.parse(startTime + " 00:00:00") 恒抛
-                // DateTimeParseException（ISO 格式要求 'T' 分隔），按日期筛选日志必报 10001。
-                // 改为按 LocalDate 解析后补当天起止时间。
-                LocalDateTime s = java.time.LocalDate.parse(startTime).atStartOfDay();
-                LocalDateTime e = java.time.LocalDate.parse(endTime).atTime(23, 59, 59);
-                qw.between(OperationLog::getCreateTime, s, e);
-            } catch (java.time.format.DateTimeParseException ex) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "日期格式错误，正确格式：yyyy-MM-dd");
+        try {
+            LocalDateTime s = null;
+            LocalDateTime e = null;
+            if (startTime != null && !startTime.trim().isEmpty()) {
+                s = java.time.LocalDate.parse(startTime.trim()).atStartOfDay();
             }
+            if (endTime != null && !endTime.trim().isEmpty()) {
+                e = java.time.LocalDate.parse(endTime.trim()).atTime(23, 59, 59);
+            }
+            if (s != null && e != null && s.isAfter(e)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "开始日期不能晚于结束日期");
+            }
+            if (s != null && e != null) {
+                qw.between(OperationLog::getCreateTime, s, e);
+            } else if (s != null) {
+                qw.ge(OperationLog::getCreateTime, s);
+            } else if (e != null) {
+                qw.le(OperationLog::getCreateTime, e);
+            }
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "日期格式错误，正确格式：yyyy-MM-dd");
         }
 
-        Page<OperationLog> page = new Page<>(pageNum, pageSize);
+        // 第6批 P1-13：分页参数下界/上界保护（pageNum>=1，pageSize∈[1,100]）
+        int safePageNum = com.pzhu.mall.common.util.SqlLikeUtils.safePageNum(pageNum);
+        int safePageSize = com.pzhu.mall.common.util.SqlLikeUtils.safePageSize(pageSize, 10);
+        Page<OperationLog> page = new Page<>(safePageNum, safePageSize);
         var result = operationLogMapper.selectPage(page, qw);
         return Result.success(PageResult.of(result));
     }
@@ -79,9 +92,14 @@ public class AdminSystemController {
 
     @Operation(summary = "创建字典项")
     @PostMapping("/dicts")
-    public Result<Long> createDict(@RequestBody Dict dict) {
-        validateDict(dict, true);
-        dictMapper.insert(dict);
+    public Result<Long> createDict(@RequestBody com.pzhu.mall.modules.admin.dto.DictSaveDTO dto) {
+        validateDict(dto, true);
+        Dict dict = dto.toEntity();
+        try {
+            dictMapper.insert(dict);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典项已存在（dictType + dictKey 重复）");
+        }
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, "创建字典项:" + dict.getDictKey(), "字典#" + dict.getId());
         return Result.success(dict.getId());
@@ -89,39 +107,49 @@ public class AdminSystemController {
 
     @Operation(summary = "更新字典项")
     @PutMapping("/dicts/{id}")
-    public Result<Void> updateDict(@PathVariable Long id, @RequestBody Dict dict) {
-        validateDict(dict, false);
+    public Result<Void> updateDict(@PathVariable Long id,
+                                   @RequestBody com.pzhu.mall.modules.admin.dto.DictSaveDTO dto) {
+        validateDict(dto, false);
+        Dict dict = dto.toEntityForUpdate();
         dict.setId(id);
-        dictMapper.updateById(dict);
+        int rows;
+        try {
+            rows = dictMapper.updateById(dict);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "字典项已存在（dictType + dictKey 重复）");
+        }
+        if (rows <= 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "字典项不存在");
+        }
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, "更新字典项:" + dict.getDictKey(), "字典#" + id);
         return Result.success();
     }
 
-    /** 审计修复（P2）：字典字段必填与列宽校验，避免 NOT NULL 列收到空值抛 500。 */
-    private void validateDict(Dict dict, boolean isCreate) {
-        if (dict == null) {
+    /** 审计修复（P2/P1-13）：字典 DTO 字段必填与列宽校验，避免 NOT NULL 列收到空值抛 500。 */
+    private void validateDict(com.pzhu.mall.modules.admin.dto.DictSaveDTO dto, boolean isCreate) {
+        if (dto == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "请求参数不能为空");
         }
-        if ((isCreate || dict.getDictType() != null)
-                && (dict.getDictType() == null || dict.getDictType().trim().isEmpty())) {
+        if ((isCreate || dto.getDictType() != null)
+                && (dto.getDictType() == null || dto.getDictType().trim().isEmpty())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典类型不能为空");
         }
-        if ((isCreate || dict.getDictKey() != null)
-                && (dict.getDictKey() == null || dict.getDictKey().trim().isEmpty())) {
+        if ((isCreate || dto.getDictKey() != null)
+                && (dto.getDictKey() == null || dto.getDictKey().trim().isEmpty())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典键不能为空");
         }
-        if ((isCreate || dict.getDictValue() != null)
-                && (dict.getDictValue() == null || dict.getDictValue().trim().isEmpty())) {
+        if ((isCreate || dto.getDictValue() != null)
+                && (dto.getDictValue() == null || dto.getDictValue().trim().isEmpty())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典值不能为空");
         }
-        if (dict.getDictType() != null && dict.getDictType().length() > 50) {
+        if (dto.getDictType() != null && dto.getDictType().length() > 50) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典类型最长50字符");
         }
-        if (dict.getDictKey() != null && dict.getDictKey().length() > 50) {
+        if (dto.getDictKey() != null && dto.getDictKey().length() > 50) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典键最长50字符");
         }
-        if (dict.getDictValue() != null && dict.getDictValue().length() > 100) {
+        if (dto.getDictValue() != null && dto.getDictValue().length() > 100) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "字典值最长100字符");
         }
     }

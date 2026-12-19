@@ -94,10 +94,18 @@ class UploadControllerTest {
         assertTrue(ex.getMessage().contains("文件类型不合法"));
     }
 
+    private static byte[] validImageBytes(String format) throws Exception {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        assertTrue(javax.imageio.ImageIO.write(img, format, out));
+        return out.toByteArray();
+    }
+
     @Test
     void uploadImage_pathTraversalFilename_usesServerGeneratedName() throws Exception {
         // 文件名含 ../ 穿越：服务端必须用 UUID 重命名，且目标文件落在上传根目录内
-        MockMultipartFile file = new MockMultipartFile("file", "../../evil.png", "image/png", new byte[]{1, 2, 3});
+        byte[] png = validImageBytes("png");
+        MockMultipartFile file = new MockMultipartFile("file", "../../evil.png", "image/png", png);
 
         var result = controller.uploadImage(file);
 
@@ -114,13 +122,35 @@ class UploadControllerTest {
 
     @Test
     void uploadImage_validFile_returnsUrlAndWritesFile() throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", "photo.jpeg", "image/jpeg", new byte[]{1, 2, 3, 4});
+        byte[] jpeg = validImageBytes("jpg");
+        MockMultipartFile file = new MockMultipartFile("file", "photo.jpeg", "image/jpeg", jpeg);
 
         var result = controller.uploadImage(file);
 
         String filename = result.getData().get("filename");
         assertTrue(filename.endsWith(".jpeg"));
         assertTrue(Files.exists(tempDir.resolve(filename)));
-        assertEquals(4, Files.size(tempDir.resolve(filename)));
+        assertEquals(jpeg.length, Files.size(tempDir.resolve(filename)));
+    }
+
+    @Test
+    void uploadImage_fakeMagic_throws() {
+        // 第6批 P1-9：扩展名/MIME 合法但文件头不是 JPEG → 拒绝
+        MockMultipartFile file = new MockMultipartFile("file", "fake.jpg", "image/jpeg", new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("文件头"));
+    }
+
+    @Test
+    void uploadImage_pngMagicButUndecodable_throws() {
+        // 第6批 P1-9：PNG 魔数正确但内容损坏，ImageIO.read 返回 null → 拒绝
+        byte[] fake = new byte[32];
+        fake[0] = (byte) 0x89; fake[1] = 'P'; fake[2] = 'N'; fake[3] = 'G';
+        fake[4] = 0x0D; fake[5] = 0x0A; fake[6] = 0x1A; fake[7] = 0x0A;
+        MockMultipartFile file = new MockMultipartFile("file", "broken.png", "image/png", fake);
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("解码"));
     }
 }

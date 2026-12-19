@@ -4,20 +4,20 @@
       <h2>用户注册</h2>
       <el-form :model="form" :rules="rules" ref="formRef" @keyup.enter="handleRegister">
         <el-form-item prop="username">
-          <el-input v-model="form.username" placeholder="请输入用户名" prefix-icon="User" />
+          <el-input v-model="form.username" placeholder="请输入用户名" :prefix-icon="User" />
         </el-form-item>
         <el-form-item prop="nickname">
-          <el-input v-model="form.nickname" placeholder="请输入昵称（可选）" prefix-icon="UserFilled" />
+          <el-input v-model="form.nickname" placeholder="请输入昵称（可选）" :prefix-icon="UserFilled" />
         </el-form-item>
         <el-form-item prop="password">
-          <el-input v-model="form.password" type="password" placeholder="请输入密码" prefix-icon="Lock" show-password />
+          <el-input v-model="form.password" type="password" placeholder="请输入密码" :prefix-icon="Lock" show-password />
         </el-form-item>
         <el-form-item prop="confirmPassword">
           <el-input
             v-model="form.confirmPassword"
             type="password"
             placeholder="请确认密码"
-            prefix-icon="Lock"
+            :prefix-icon="Lock"
             show-password
           />
         </el-form-item>
@@ -37,6 +37,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { User, Lock, UserFilled } from '@element-plus/icons-vue'
 import { rules as formRules, validateForm } from '@/utils/useFormValidate'
 import request from '@/utils/request'
 

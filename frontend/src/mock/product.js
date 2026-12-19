@@ -6,7 +6,7 @@ export default [
     method: 'get',
     response: () => {
       const list = Mock.mock({
-        'list|10': [
+        'records|10': [
           {
             'id|+1': 1,
             name: 'Mock 商品 @id',
@@ -34,55 +34,13 @@ export default [
     }
   },
   {
-    url: '/api/products/:id',
-    method: 'get',
-    response: (request) => {
-      const id = request.params?.id || 1
-      return {
-        code: 0,
-        message: 'success',
-        data: {
-          id: Number(id),
-          name: 'Mock 商品 ' + id,
-          mainImage: 'https://via.placeholder.com/600',
-          images: ['https://via.placeholder.com/600'],
-          detail: '这是 Mock 商品描述',
-          price: 99.0,
-          originalPrice: 129.0,
-          stock: 100,
-          sales: 50,
-          categoryName: '电子产品',
-          shopName: 'Mock 店铺',
-          status: 1,
-          skuList: [
-            {
-              id: 101,
-              specJson: '{"颜色":"红色","尺码":"XL"}',
-              price: 99.0,
-              stock: 100,
-              image: 'https://via.placeholder.com/200'
-            },
-            {
-              id: 102,
-              specJson: '{"颜色":"蓝色","尺码":"L"}',
-              price: 89.0,
-              stock: 50,
-              image: 'https://via.placeholder.com/200'
-            }
-          ],
-          activePromotion: null
-        }
-      }
-    }
-  },
-  {
     url: '/api/products/search',
     method: 'get',
     response: () => ({
       code: 0,
       message: 'success',
       data: {
-        list: [
+        records: [
           {
             id: 1,
             name: '搜索结果商品',
@@ -132,5 +90,48 @@ export default [
         }
       ]
     })
+  },
+  {
+    // 动态详情路由必须放在 /search、/categories/tree 之后，且仅匹配纯数字 ID
+    url: '/api/products/:id(\\d+)',
+    method: 'get',
+    response: (request) => {
+      const id = request.params?.id || 1
+      return {
+        code: 0,
+        message: 'success',
+        data: {
+          id: Number(id),
+          name: 'Mock 商品 ' + id,
+          mainImage: 'https://via.placeholder.com/600',
+          images: ['https://via.placeholder.com/600'],
+          detail: '这是 Mock 商品描述',
+          price: 99.0,
+          originalPrice: 129.0,
+          stock: 100,
+          sales: 50,
+          categoryName: '电子产品',
+          shopName: 'Mock 店铺',
+          status: 1,
+          skuList: [
+            {
+              id: 101,
+              specJson: '{"颜色":"红色","尺码":"XL"}',
+              price: 99.0,
+              stock: 100,
+              image: 'https://via.placeholder.com/200'
+            },
+            {
+              id: 102,
+              specJson: '{"颜色":"蓝色","尺码":"L"}',
+              price: 89.0,
+              stock: 50,
+              image: 'https://via.placeholder.com/200'
+            }
+          ],
+          activePromotion: null
+        }
+      }
+    }
   }
 ]
