@@ -233,8 +233,14 @@ async function submit() {
       return
     }
   }
+  if (form.value.type === 2 || form.value.type === 3) {
+    if (!(Number(form.value.threshold) > 0)) {
+      ElMessage.warning('使用门槛必须大于 0')
+      return
+    }
+  }
   if (form.value.type === 2) {
-    if (!(Number(form.value.threshold) > 0) || !(Number(form.value.reduce) > 0)) {
+    if (!(Number(form.value.reduce) > 0)) {
       ElMessage.warning('满减门槛与减免金额必须大于 0')
       return
     }

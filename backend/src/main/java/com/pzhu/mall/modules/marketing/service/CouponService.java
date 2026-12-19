@@ -304,11 +304,30 @@ public class CouponService {
         try {
             java.util.Map<String, Object> rule = MAPPER.readValue(ruleJson, java.util.Map.class);
             // 第10批 P0：兼容 Number 与非空数字字符串（雪花 ID 字符串化后不再强转 Number 失败）
+            // 第11批 P2：拒绝负数、小数截断及非规范数字字符串
             Object v = rule.get("categoryId");
             if (v == null) return null;
-            if (v instanceof Number n) return n.longValue();
+            if (v instanceof Number n) {
+                if (n instanceof java.math.BigDecimal bd) {
+                    if (bd.stripTrailingZeros().scale() > 0 || bd.compareTo(java.math.BigDecimal.ONE) < 0) {
+                        return null;
+                    }
+                    return bd.longValueExact();
+                }
+                if (n instanceof Double || n instanceof Float) {
+                    double d = n.doubleValue();
+                    if (!Double.isFinite(d) || d != Math.rint(d) || d < 1) {
+                        return null;
+                    }
+                    return (long) d;
+                }
+                long lv = n.longValue();
+                return lv > 0 ? lv : null;
+            }
             String s = String.valueOf(v).trim();
-            if (s.isEmpty()) return null;
+            if (!s.matches("^[1-9]\\d{0,18}$")) {
+                return null;
+            }
             return Long.valueOf(s);
         } catch (Exception e) {
             log.warn("[优惠券] 解析品类券 categoryId 失败 rule={}", ruleJson, e);

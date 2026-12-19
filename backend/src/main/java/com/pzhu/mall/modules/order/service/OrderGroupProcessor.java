@@ -368,6 +368,10 @@ public class OrderGroupProcessor {
         vo.setPointsDeductAmount(order.getPointsDeductAmount());
         vo.setDiscountAmount(order.getDiscountAmount());
         vo.setPayAmount(order.getPayAmount());
+        // 第11批 P2：与 OrderService.toVO 保持一致，新下单返回即可直接用于退款上限计算
+        vo.setRefundedAmount(java.math.BigDecimal.ZERO);
+        vo.setRemainingRefundableAmount(order.getPayAmount() != null
+                ? order.getPayAmount() : java.math.BigDecimal.ZERO);
         vo.setStatus(order.getStatus());
         vo.setAddressSnapshot(order.getAddressSnapshot());
         vo.setPayType(order.getPayType());

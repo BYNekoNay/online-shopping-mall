@@ -103,6 +103,13 @@ public class OrderEstimateController {
             Product product = productMapper.selectById(item.getProductId());
             if (product == null || product.getIsDeleted() == 1) continue;
             if (ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) continue;
+            if (shopMapper != null && product.getShopId() != null) {
+                com.pzhu.mall.modules.shop.entity.Shop shop = shopMapper.selectById(product.getShopId());
+                if (shop != null && (Integer.valueOf(1).equals(shop.getIsDeleted())
+                        || (shop.getStatus() != null && shop.getStatus() != 1))) {
+                    continue;
+                }
+            }
             byShop.computeIfAbsent(product.getShopId(), k -> new ArrayList<>()).add(item);
         }
 

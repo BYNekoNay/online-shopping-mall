@@ -69,7 +69,13 @@ class OrderEstimateControllerTest {
         when(promotionService.matchActive(any())).thenReturn(Collections.emptyList());
         when(promotionService.calculateDiscount(anyLong(), any())).thenReturn(BigDecimal.ZERO);
         when(pointsService.calculateDeduct(anyLong(), any())).thenReturn(new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
-        when(shopMapper.selectById(anyLong())).thenReturn(new com.pzhu.mall.modules.shop.entity.Shop());
+        when(shopMapper.selectById(anyLong())).thenAnswer(inv -> {
+            com.pzhu.mall.modules.shop.entity.Shop s = new com.pzhu.mall.modules.shop.entity.Shop();
+            s.setId(inv.getArgument(0));
+            s.setStatus(1);
+            s.setIsDeleted(0);
+            return s;
+        });
     }
 
     @AfterEach

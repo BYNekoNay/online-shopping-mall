@@ -23,6 +23,9 @@ public class TokenBlacklistService {
     private static final Logger log = LoggerFactory.getLogger(TokenBlacklistService.class);
 
     private static final String KEY_PREFIX = "mall:auth:blacklist:";
+    /** 第11批 P1：用户改密时间戳，用于拒绝改密前签发的所有旧 JWT（多端/泄露令牌） */
+    private static final String PWD_CHANGED_PREFIX = "mall:auth:pwd_changed:";
+    private static final long PWD_CHANGED_TTL_DAYS = 7L;
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
@@ -45,6 +48,40 @@ public class TokenBlacklistService {
             stringRedisTemplate.opsForValue().set(keyOf(token), "1", ttlSeconds, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("[鉴权] 吊销 JWT 失败（忽略，令牌到期自动失效）", e);
+        }
+    }
+
+    /** 记录用户改密时间（毫秒时间戳），并拒绝所有签发时间早于该时间的旧令牌。 */
+    public void markPasswordChanged(Long userId) {
+        if (userId == null || stringRedisTemplate == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.opsForValue().set(
+                    PWD_CHANGED_PREFIX + userId,
+                    String.valueOf(System.currentTimeMillis()),
+                    PWD_CHANGED_TTL_DAYS, TimeUnit.DAYS);
+        } catch (Exception e) {
+            log.warn("[鉴权] 记录改密时间失败 userId={}（当前令牌仍会被单张吊销）", userId, e);
+        }
+    }
+
+    /** 判断令牌签发时间是否早于该用户最近一次改密时间；Redis 异常时返回 false（降级放行）。 */
+    public boolean isIssuedBeforePasswordChange(Long userId, Date issuedAt) {
+        if (userId == null || stringRedisTemplate == null) {
+            return false;
+        }
+        try {
+            String changedAt = stringRedisTemplate.opsForValue().get(PWD_CHANGED_PREFIX + userId);
+            if (changedAt == null || changedAt.isBlank()) {
+                return false;
+            }
+            long changedAtMs = Long.parseLong(changedAt.trim());
+            long issuedAtMs = issuedAt != null ? issuedAt.getTime() : 0L;
+            return issuedAtMs < changedAtMs;
+        } catch (Exception e) {
+            log.warn("[鉴权] 查询改密时间失败 userId={}（降级放行）", userId, e);
+            return false;
         }
     }
 

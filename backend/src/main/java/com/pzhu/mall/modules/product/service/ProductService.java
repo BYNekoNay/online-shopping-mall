@@ -188,6 +188,9 @@ public class ProductService {
         return new PageResult<>(result.getTotal(), safePageNum, safePageSize, result.getPages(), voList);
     }
 
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     /**
      * 商品详情（消费者视角：校验 ONLINE + 记浏览行为）。
      * <p>P-01/P-03 修复：拆分消费者与商家/管理员视角——
@@ -210,6 +213,14 @@ public class ProductService {
         // P-01 修复：消费者视角下，非上架商品（下架/待审核/已拒绝）通过直链访问返回下架错误
         if (consumerView && ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
             throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+        }
+        // 第11批 P1：消费者浏览链路校验店铺营业状态（冻结店铺商品视为下架）
+        if (consumerView && shopMapper != null && product.getShopId() != null) {
+            var shop = shopMapper.selectById(product.getShopId());
+            if (shop != null && (Integer.valueOf(1).equals(shop.getIsDeleted())
+                    || (shop.getStatus() != null && shop.getStatus() != 1))) {
+                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+            }
         }
         ProductVO vo = toVO(product);
 

@@ -69,7 +69,7 @@ public class BehaviorService {
                         t.setDaemon(true);
                         return t;
                     },
-                    new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+                    new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
     /** 安全修复：单用户行为上报频率上限（10 分钟 300 条），防止脚本刷行为污染推荐矩阵 */
     private static final int BEHAVIOR_MAX_PER_WINDOW = 300;

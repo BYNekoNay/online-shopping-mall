@@ -65,6 +65,8 @@ public class UserController {
                                        @RequestHeader(value = "Authorization", required = false) String authHeader) {
         Long userId = LoginUserContext.getCurrentUserId();
         userService.changePassword(userId, dto.getOldPassword(), dto.getNewPassword());
+        // 第11批 P1：记录改密时间，使该用户其他设备/泄露的旧 JWT 同时失效
+        tokenBlacklistService.markPasswordChanged(userId);
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             tokenBlacklistService.revoke(authHeader.substring(7));
         }

@@ -179,6 +179,10 @@ async function submit() {
     ElMessage.warning('有效期结束时间必须晚于开始时间')
     return
   }
+  if (!(Number(form.value.threshold) > 0)) {
+    ElMessage.warning('使用门槛必须大于 0')
+    return
+  }
   if (!(Number(form.value.discount) > 0)) {
     ElMessage.warning('减免金额必须大于 0')
     return

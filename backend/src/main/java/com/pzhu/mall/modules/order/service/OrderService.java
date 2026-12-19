@@ -117,6 +117,10 @@ public class OrderService {
     @Resource
     private OrderGroupProcessor orderGroupProcessor;
 
+    /** 第11批 P1：冻结店铺商品禁止下单（可选注入，单测未注入时不影响既有用例） */
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     /**
      * 提交订单（核心链路）。
      * <p>
@@ -180,6 +184,14 @@ public class OrderService {
             }
             if (com.pzhu.mall.common.enums.ProductStatus.of(product.getStatus()) != com.pzhu.mall.common.enums.ProductStatus.ONLINE) {
                 throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+            }
+            // 第11批 P1：下单链路校验店铺营业状态，防止冻结店铺绕过前端直接下单
+            if (shopMapper != null && product.getShopId() != null) {
+                var shop = shopMapper.selectById(product.getShopId());
+                if (shop != null && (Integer.valueOf(1).equals(shop.getIsDeleted())
+                        || (shop.getStatus() != null && shop.getStatus() != 1))) {
+                    throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+                }
             }
             // 安全修复：在库存预扣减之前校验数量必须为正数（此前负数量会被 Redis 预扣"放行"并虚增库存）
             if (item.getQuantity() == null || item.getQuantity() <= 0) {

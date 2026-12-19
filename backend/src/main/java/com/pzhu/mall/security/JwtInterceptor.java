@@ -65,6 +65,11 @@ public class JwtInterceptor implements HandlerInterceptor {
                                 && (tokenBlacklistService == null || !tokenBlacklistService.isRevoked(token))) {
                             var claims = jwtUtil.parseToken(token);
                             Long userId = Long.parseLong(claims.getSubject());
+                            // 第11批 P1：可选登录路径同样拒绝改密前签发的旧令牌
+                            if (tokenBlacklistService != null
+                                    && tokenBlacklistService.isIssuedBeforePasswordChange(userId, claims.getIssuedAt())) {
+                                return true;
+                            }
                             // 安全修复：角色以数据库/缓存中的最新值为准，不再信任 token 中的 role 声明
                             // （管理员降级、商家撤权后旧 token 立即失效；店铺审核升级也可即时生效）
                             Integer activeRole = accountStatusService.getActiveRole(userId);
@@ -86,10 +91,7 @@ public class JwtInterceptor implements HandlerInterceptor {
             }
 
             String token = authHeader.substring(7);
-            // 第10批 P1：已登出/改密吊销的令牌立即失效
-            if (tokenBlacklistService != null && tokenBlacklistService.isRevoked(token)) {
-                throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);
-            }
+            // 第11批 P2：先验签/判过期，避免垃圾 Bearer 请求白打 Redis 黑名单
             try {
                 if (jwtUtil.isExpired(token)) {
                     throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);
@@ -98,10 +100,20 @@ public class JwtInterceptor implements HandlerInterceptor {
                 // isExpired() 对签名/格式无效 Token 抛出 IllegalArgumentException，统一转为 UNAUTHORIZED
                 throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);
             }
+            // 第10批 P1：已登出/改密吊销的令牌立即失效
+            if (tokenBlacklistService != null && tokenBlacklistService.isRevoked(token)) {
+                throw new com.pzhu.mall.common.exception.BusinessException(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);
+            }
 
             try {
                 var claims = jwtUtil.parseToken(token);
                 Long userId = Long.parseLong(claims.getSubject());
+                // 第11批 P1：改密后拒绝该用户改密前签发的所有旧令牌（覆盖其他设备/泄露令牌）
+                if (tokenBlacklistService != null
+                        && tokenBlacklistService.isIssuedBeforePasswordChange(userId, claims.getIssuedAt())) {
+                    throw new com.pzhu.mall.common.exception.BusinessException(
+                            com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED);
+                }
                 // 安全修复：角色取数据库/缓存中的最新值（覆盖 token 内的 role 声明），
                 // 使管理员降级、商家撤权立即生效，避免旧 token 在最长 7 天内继续持有原角色
                 Integer activeRole = accountStatusService.getActiveRole(userId);

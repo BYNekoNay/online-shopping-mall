@@ -38,6 +38,9 @@ public class AdminShopController {
     @Resource
     private OperationLogService operationLogService;
 
+    @Resource
+    private com.pzhu.mall.modules.product.mapper.ProductMapper productMapper;
+
     @Operation(summary = "店铺列表")
     @GetMapping
     public Result<PageResult<ShopVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
@@ -92,6 +95,7 @@ public class AdminShopController {
 
     @Operation(summary = "冻结/解冻店铺（1 正常 <-> 3 冻结）")
     @PutMapping("/{id}/status")
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Result<Void> updateStatus(@PathVariable Long id,
                                      @org.springframework.validation.annotation.Validated @RequestBody StatusDTO dto) {
         Integer target = dto.getStatus();
@@ -112,6 +116,16 @@ public class AdminShopController {
         if (rows == 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     target == 3 ? "仅正常营业店铺可冻结" : "仅冻结店铺可解冻");
+        }
+        // 第11批 P1：冻结店铺时同步下架该店全部在售商品，冻结期间消费者无法浏览/下单
+        if (target == 3) {
+            productMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                            com.pzhu.mall.modules.product.entity.Product>()
+                            .set(com.pzhu.mall.modules.product.entity.Product::getStatus, 0)
+                            .eq(com.pzhu.mall.modules.product.entity.Product::getShopId, id)
+                            .eq(com.pzhu.mall.modules.product.entity.Product::getStatus, 1)
+                            .eq(com.pzhu.mall.modules.product.entity.Product::getIsDeleted, 0));
         }
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, target == 3 ? "冻结店铺" : "解冻店铺", "店铺#" + id);

@@ -160,12 +160,15 @@ const totalPayAmount = computed(() => estimateResult.value.reduce((s, g) => s + 
  * 口径与后端 OrderGroupProcessor 对齐：100 积分 = ¥1，且不超过「商品金额 - 促销/券优惠」的剩余应付；
  * 已勾选使用积分且估价返回了实际抵扣额时，以服务端估价结果为准（可能受订单上限约束）。
  */
+const floorToCent = (v) => Math.floor((Number(v) || 0) * 100 + 1e-9) / 100
+
 const maxPointsDeduct = computed(() => {
   const estimateUsed = estimateResult.value.reduce((s, g) => s + (Number(g.pointsDeductAmount) || 0), 0)
   if (usePoints.value && estimateUsed > 0) {
     return estimateUsed
   }
-  const balance = Math.floor(((Number(userPoints.value) || 0) / 100) * 100) / 100
+  // 第11批 P2：乘 100 向下取整加 1e-9，避免浮点尾差导致可抵扣金额少 1 分
+  const balance = floorToCent((Number(userPoints.value) || 0) / 100)
   // 第10批 P1：与后端估价首店分组口径完全一致——
   // 积分仅作用于首个分组，上限 = min(积分余额, 首店商品金额×50%, 首店剩余应付(含运费))
   const first = estimateResult.value[0]
@@ -174,12 +177,12 @@ const maxPointsDeduct = computed(() => {
     const freight = Math.max(0, Number(first.freightAmount) || 0)
     const promotion = Math.max(0, Number(first.promotionDiscountAmount) || 0)
     const coupon = Math.max(0, Number(first.couponDiscountAmount) || 0)
-    const byAmount = Math.floor(goods * 0.5 * 100) / 100
-    const remaining = Math.max(0, goods + freight - promotion - coupon)
+    const byAmount = floorToCent(goods * 0.5)
+    const remaining = Math.max(0, floorToCent(goods + freight - promotion - coupon))
     return Math.max(0, Math.min(balance, byAmount, remaining))
   }
   const firstGroupGoodsAmount = Number(orderGroups.value[0]?.goodsAmount ?? 0)
-  const firstGroupCap = Math.floor(Math.max(0, firstGroupGoodsAmount) * 0.5 * 100) / 100
+  const firstGroupCap = floorToCent(Math.max(0, firstGroupGoodsAmount) * 0.5)
   return Math.max(0, Math.min(balance, firstGroupCap))
 })
 
