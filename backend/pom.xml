@@ -183,8 +183,8 @@
         <configuration>
           <effort>Max</effort>
           <threshold>Low</threshold>
-          <!-- 存量缺陷未清零前不阻塞构建（产出报告；清零后收紧门禁） -->
-          <failOnError>false</failOnError>
+          <!-- 存量缺陷已清零（2026-12-21 完善轮次：53→0，豁免项在 spotbugs-exclude.xml 逐条注明），门禁收紧为阻塞 -->
+          <failOnError>true</failOnError>
           <excludeFilterFile>${project.basedir}/spotbugs-exclude.xml</excludeFilterFile>
         </configuration>
         <executions>

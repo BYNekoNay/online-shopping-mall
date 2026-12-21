@@ -63,4 +63,14 @@
     <Class name="~com\.pzhu\.mall\.modules\.recommend\.service\.RecommendService" />
     <Method name="~read(FromRedis|SimilarFromRedis)" />
   </Match>
+
+  <!-- ============ 2026-12-21 完善轮次豁免（逐条说明保留理由） ============ -->
+  <!-- UPM：computeUserSimilarity(Map)/computeItemSimilarity(Map) 单参重载是单测反射入口
+       （RecommendCalculateServiceTest 以 getDeclaredMethod 调用做余弦基线对比），生产走双参版本；
+       删除会破坏既有基线测试，属有意保留 -->
+  <Match>
+    <Bug pattern="UPM_UNCALLED_PRIVATE_METHOD" />
+    <Class name="~com\.pzhu\.mall\.modules\.recommend\.service\.RecommendCalculateService" />
+    <Method name="~compute(User|Item)Similarity" />
+  </Match>
 </FindBugsFilter>
