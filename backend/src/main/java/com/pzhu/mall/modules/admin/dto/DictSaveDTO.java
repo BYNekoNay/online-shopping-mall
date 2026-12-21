@@ -37,7 +37,7 @@ public class DictSaveDTO {
         dict.setDictKey(dictKey == null ? null : dictKey.trim());
         dict.setDictValue(dictValue == null ? null : dictValue.trim());
         dict.setSort(sort);
-        dict.setStatus(status == null ? 1 : status);
+        dict.setStatus(status == null ? Integer.valueOf(1) : status);
         return dict;
     }
 
