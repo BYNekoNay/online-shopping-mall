@@ -35,6 +35,17 @@ beforeAll(async () => {
   }
 }, 30_000)
 
+/**
+ * 取商品第一个 SKU 的 id。后端审计修复 P1-7：有 SKU 的商品加购/下单必须显式传 skuId，
+ * 否则返回 10001「请先选择商品规格」；接口测试与前端详情页一样先选规格再下单。
+ */
+export async function firstSkuId(productId, token) {
+  // 下架商品的详情接口本身会业务拒绝，此时返回 undefined 让下单接口给出最终拒绝码
+  const resp = await api('GET', `/products/${productId}`, { token })
+  if (resp.code !== 0) return undefined
+  return resp.data?.skuList?.[0]?.id
+}
+
 /** 生成唯一手机号（13/18 + 9 位，满足后端校验；取唯一名序号保证不碰撞）。 */
 function makeUniquePhone(prefix) {
   seq += 1
