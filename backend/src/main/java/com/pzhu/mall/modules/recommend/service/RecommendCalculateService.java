@@ -760,8 +760,8 @@ public class RecommendCalculateService {
                 } catch (Exception ex) {
                     try {
                         stringRedisTemplate.delete(tmpKey);
-                    } catch (Exception ignored) {
-                        // ignore cleanup failure
+                    } catch (Exception cleanupEx) {
+                        log.debug("[推荐-全量计算] 清理相似缓存临时键失败 tmpKey={}", tmpKey, cleanupEx);
                     }
                     throw ex;
                 }
@@ -1134,7 +1134,7 @@ public class RecommendCalculateService {
     private List<UserBehavior> loadAllBehaviorsPaged(int requestedPageSize, long maxRows) {
         List<UserBehavior> allBehaviors = new ArrayList<>();
         long lastId = 0L;
-        int effectivePageSize = requestedPageSize;
+        boolean hasMore;
         List<UserBehavior> pageData;
         do {
             Page<UserBehavior> page = new Page<>(1, requestedPageSize, false);
@@ -1150,7 +1150,8 @@ public class RecommendCalculateService {
             }
             allBehaviors.addAll(pageData);
             long actualSize = result.getSize();
-            effectivePageSize = actualSize > 0 ? (int) actualSize : requestedPageSize;
+            int effectivePageSize = actualSize > 0 ? (int) actualSize : requestedPageSize;
+            hasMore = pageData.size() >= effectivePageSize;
             UserBehavior last = pageData.get(pageData.size() - 1);
             Long lastRecordId = last != null ? last.getId() : null;
             if (lastRecordId == null || lastRecordId <= lastId) {
@@ -1162,7 +1163,7 @@ public class RecommendCalculateService {
                 log.warn("[推荐-分页加载] 行为数据超过阈值 {}，提前终止加载", maxRows);
                 break;
             }
-        } while (pageData.size() >= effectivePageSize);
+        } while (hasMore);
         return allBehaviors;
     }
 
@@ -1184,7 +1185,7 @@ public class RecommendCalculateService {
             return result;
         }
         List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
-        if (allBehaviors == null || allBehaviors.isEmpty()) {
+        if (allBehaviors.isEmpty()) {
             for (Long pid : productIds) {
                 if (pid != null) {
                     result.put(pid, Collections.emptyMap());

@@ -220,30 +220,25 @@ public class RecommendService {
             }
         }
 
-        // 3. 兜底：同分类热门商品
-        if (current != null) {
-            log.info("[推荐-相似商品] 商品={} 无相似结果，使用同分类热门兜底", productId);
-            Page<Product> similarHotPage = new Page<>(1, limit);
-            productMapper.selectPage(similarHotPage,
-                    new LambdaQueryWrapper<Product>()
-                            .eq(Product::getCategoryId, current.getCategoryId())
-                            .ne(Product::getId, productId)
-                            .eq(Product::getStatus, 1)
-                            // 审计修复：显式排除软删商品
-                            .eq(Product::getIsDeleted, 0)
-                            .orderByDesc(Product::getSales)
-            );
-            List<RecommendVO> similarHotVos = similarHotPage.getRecords().stream()
-                    .map(p -> RecommendVO.from(p, 0.0, 4))
-                    .collect(Collectors.toList());
-            if (similarHotVos.isEmpty()) {
-                markSimilarEmpty(productId);
-            }
-            return fillRating(similarHotVos);
+        // 3. 兜底：同分类热门商品（入口已校验 current 存在且可见，此处必然非空）
+        log.info("[推荐-相似商品] 商品={} 无相似结果，使用同分类热门兜底", productId);
+        Page<Product> similarHotPage = new Page<>(1, limit);
+        productMapper.selectPage(similarHotPage,
+                new LambdaQueryWrapper<Product>()
+                        .eq(Product::getCategoryId, current.getCategoryId())
+                        .ne(Product::getId, productId)
+                        .eq(Product::getStatus, 1)
+                        // 审计修复：显式排除软删商品
+                        .eq(Product::getIsDeleted, 0)
+                        .orderByDesc(Product::getSales)
+        );
+        List<RecommendVO> similarHotVos = similarHotPage.getRecords().stream()
+                .map(p -> RecommendVO.from(p, 0.0, 4))
+                .collect(Collectors.toList());
+        if (similarHotVos.isEmpty()) {
+            markSimilarEmpty(productId);
         }
-        log.info("[推荐-相似商品] 商品={} 不存在，返回空列表", productId);
-        markSimilarEmpty(productId);
-        return List.of();
+        return fillRating(similarHotVos);
     }
 
     /** 安全修复：相似推荐空结果防穿透标记 key（短 TTL 60s，避免商品上架/行为更新后长时间无结果） */
@@ -259,10 +254,8 @@ public class RecommendService {
 
     private void markSimilarEmpty(Long productId) {
         try {
-            org.springframework.data.redis.core.ValueOperations<String, String> ops = stringRedisTemplate.opsForValue();
-            if (ops != null) {
-                ops.set(SIMILAR_EMPTY_KEY_PREFIX + productId, "1", java.time.Duration.ofSeconds(60));
-            }
+            stringRedisTemplate.opsForValue()
+                    .set(SIMILAR_EMPTY_KEY_PREFIX + productId, "1", java.time.Duration.ofSeconds(60));
         } catch (Exception e) {
             log.debug("[推荐-相似商品] 写入空结果标记失败 productId={}", productId, e);
         }
@@ -332,11 +325,9 @@ public class RecommendService {
         if (!cacheMiss.isEmpty()) {
             Map<Long, Map<Long, Double>> batch =
                     recommendCalculateService.computeSimilarProductsBatch(cacheMiss, 5);
-            if (batch != null) {
-                for (Long pid : cacheMiss) {
-                    Map<Long, Double> sim = batch.getOrDefault(pid, Map.of());
-                    aggregateSimilarScores(sim, viewedIds, scoreAgg, countAgg);
-                }
+            for (Long pid : cacheMiss) {
+                Map<Long, Double> sim = batch.getOrDefault(pid, Map.of());
+                aggregateSimilarScores(sim, viewedIds, scoreAgg, countAgg);
             }
         }
         if (scoreAgg.isEmpty()) {
@@ -468,11 +459,13 @@ public class RecommendService {
             }
             Map<Long, Double> scores = new java.util.LinkedHashMap<>();
             for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
-                if (t == null || t.getValue() == null || t.getValue().isEmpty()) {
+                String member = t != null ? t.getValue() : null;
+                if (member == null || member.isEmpty()) {
                     continue;
                 }
                 try {
-                    scores.put(Long.parseLong(t.getValue()), t.getScore() != null ? t.getScore() : 0.0);
+                    Double score = t.getScore();
+                    scores.put(Long.parseLong(member), score != null ? score : 0.0);
                 } catch (NumberFormatException ignored) {
                     // 跳过脏 member
                 }
@@ -520,13 +513,15 @@ public class RecommendService {
             List<Long> productIds = new ArrayList<>();
             Map<Long, Double> scoreMap = new HashMap<>();
             for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
-                if (t == null || t.getValue() == null || t.getValue().isEmpty()) {
+                String member = t != null ? t.getValue() : null;
+                if (member == null || member.isEmpty()) {
                     continue;
                 }
                 try {
-                    Long pid = Long.parseLong(t.getValue());
+                    Long pid = Long.parseLong(member);
                     productIds.add(pid);
-                    scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
+                    Double score = t.getScore();
+                    scoreMap.put(pid, score != null ? score : 0.0);
                 } catch (NumberFormatException ignored) {
                     // 跳过脏 member
                 }
@@ -619,15 +614,17 @@ public class RecommendService {
             List<Long> productIds = new ArrayList<>();
             Map<Long, Double> scoreMap = new HashMap<>();
             for (org.springframework.data.redis.core.ZSetOperations.TypedTuple<String> t : tuples) {
-                if (t == null || t.getValue() == null || t.getValue().isEmpty()) {
+                String member = t != null ? t.getValue() : null;
+                if (member == null || member.isEmpty()) {
                     continue;
                 }
                 try {
-                    Long pid = Long.parseLong(t.getValue());
+                    Long pid = Long.parseLong(member);
                     productIds.add(pid);
-                    scoreMap.put(pid, t.getScore() != null ? t.getScore() : 0.0);
+                    Double score = t.getScore();
+                    scoreMap.put(pid, score != null ? score : 0.0);
                 } catch (NumberFormatException e) {
-                    log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, t.getValue());
+                    log.warn("[推荐-Redis] 跳过非数字 member: key={}, value={}", key, member);
                 }
             }
             if (productIds.isEmpty()) {
@@ -721,8 +718,9 @@ public class RecommendService {
         } catch (Exception e) {
             try {
                 stringRedisTemplate.delete(tmpKey);
-            } catch (Exception ignored) {
-                // 清理临时键失败不影响降级
+            } catch (Exception cleanupEx) {
+                // 清理临时键失败不影响降级，仅记日志
+                log.debug("[推荐] 清理 ZSet 临时键失败 tmpKey={}", tmpKey, cleanupEx);
             }
             throw e;
         }
