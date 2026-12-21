@@ -242,9 +242,12 @@ public class ProductService {
     }
 
     public ProductVO toVO(Product product) {
+        if (product == null) {
+            return null;
+        }
         ProductVO vo = toVO(product, null, null);
         // FRONT-QA-02 修复：单品详情填充真实评分（review 表聚合）
-        if (product != null && product.getId() != null) {
+        if (product.getId() != null) {
             Double avg = reviewMapper.avgRatingByProductId(product.getId());
             if (avg != null) {
                 vo.setRating(java.math.BigDecimal.valueOf(avg).setScale(1, java.math.RoundingMode.HALF_UP).doubleValue());
