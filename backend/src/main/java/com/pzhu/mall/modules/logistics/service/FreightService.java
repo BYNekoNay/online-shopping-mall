@@ -121,7 +121,7 @@ public class FreightService {
                         return fee.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : fee;
                     }
                 }
-            } catch (Exception e) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException | NumberFormatException | ClassCastException e) {
                 log.warn("[运费] 解析 region_rule_json 失败 shopId={} rule={}", shopId, template.getRegionRuleJson(), e);
             }
         }
@@ -183,7 +183,7 @@ public class FreightService {
                 }
             } catch (BusinessException e) {
                 throw e;
-            } catch (Exception e) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "运费区域规则 JSON 格式不正确");
             }
         }
