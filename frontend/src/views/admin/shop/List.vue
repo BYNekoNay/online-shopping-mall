@@ -117,20 +117,16 @@ async function audit(row, approved) {
     }
   } else {
     try {
-      const { value } = await ElMessageBox.prompt(
-        `请填写拒绝店铺 ${row.name} 的原因（最长 200 字）`,
-        '拒绝入驻',
-        {
-          type: 'warning',
-          inputValue: '不符合入驻要求',
-          inputPlaceholder: '请输入拒绝原因',
-          inputValidator: (v) => {
-            if (!v || !String(v).trim()) return '拒绝原因不能为空'
-            if (String(v).trim().length > 200) return '拒绝原因最长 200 字'
-            return true
-          }
+      const { value } = await ElMessageBox.prompt(`请填写拒绝店铺 ${row.name} 的原因（最长 200 字）`, '拒绝入驻', {
+        type: 'warning',
+        inputValue: '不符合入驻要求',
+        inputPlaceholder: '请输入拒绝原因',
+        inputValidator: (v) => {
+          if (!v || !String(v).trim()) return '拒绝原因不能为空'
+          if (String(v).trim().length > 200) return '拒绝原因最长 200 字'
+          return true
         }
-      )
+      })
       payload = { approved, reason: String(value).trim() }
     } catch {
       return

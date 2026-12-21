@@ -16,9 +16,7 @@
       </div>
       <div v-for="order in orders" :key="order.orderId" class="order-card">
         <div class="order-header">
-          <span class="order-no">
-            <span class="no-label">订单号：</span>{{ order.orderNo }}
-          </span>
+          <span class="order-no"> <span class="no-label">订单号：</span>{{ order.orderNo }} </span>
           <span class="order-status" :class="`status-${order.status}`">{{ formatStatus(order.status) }}</span>
         </div>
         <div class="order-items">
@@ -45,14 +43,26 @@
             <el-button v-if="order.status === 0" type="primary" @click="$router.push(`/order/pay/${order.orderId}`)"
               >去支付</el-button
             >
-            <el-button v-if="order.status === 0" @click="cancelOrder(order.orderId)" :loading="cancelLoadingId === order.orderId" :disabled="cancelLoadingId !== null"
+            <el-button
+              v-if="order.status === 0"
+              @click="cancelOrder(order.orderId)"
+              :loading="cancelLoadingId === order.orderId"
+              :disabled="cancelLoadingId !== null"
               >取消订单</el-button
             >
-            <el-button v-if="order.status === 2" @click="confirmOrder(order.orderId)" :loading="confirmLoadingId === order.orderId" :disabled="confirmLoadingId !== null"
+            <el-button
+              v-if="order.status === 2"
+              @click="confirmOrder(order.orderId)"
+              :loading="confirmLoadingId === order.orderId"
+              :disabled="confirmLoadingId !== null"
               >确认收货</el-button
             >
             <!-- R-1：申请退款（待发货1/已发货2/已收货3/已完成4，与后端 RefundService 放行口径一致） -->
-            <el-button v-if="order.status >= 1 && order.status <= 4" type="warning" plain @click="openRefundDialog(order)"
+            <el-button
+              v-if="order.status >= 1 && order.status <= 4"
+              type="warning"
+              plain
+              @click="openRefundDialog(order)"
               >申请退款</el-button
             >
             <!-- 评价入口：已收货(3)/已完成(4) 的订单可对商品逐项评价（逐项入口与"已评价"状态在订单详情页） -->
@@ -375,7 +385,9 @@ onMounted(loadOrders)
   border-radius: 14px;
   margin-bottom: 16px;
   overflow: hidden;
-  transition: box-shadow 0.2s, border-color 0.2s;
+  transition:
+    box-shadow 0.2s,
+    border-color 0.2s;
 }
 .order-card:hover {
   border-color: #c7d2fe;

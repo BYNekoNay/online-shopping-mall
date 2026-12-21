@@ -75,9 +75,7 @@
             已选 <strong>{{ selectedCount }}</strong> 件，合计：
             <span class="total-price">¥{{ selectedTotal.toFixed(2) }}</span>
           </div>
-          <el-button type="primary" size="large" :disabled="selectedCount === 0" @click="goCheckout">
-            结算
-          </el-button>
+          <el-button type="primary" size="large" :disabled="selectedCount === 0" @click="goCheckout"> 结算 </el-button>
         </div>
       </div>
     </div>
@@ -104,7 +102,12 @@ const partialSelected = computed(() => items.value.some((i) => i.selected) && !a
 /** 购物车商品图兜底：占位/空图 → 本地内联 SVG。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图片恒走占位图兜底）。 */
 function resolvedItemImage(item) {
-  return resolveImg(item.mainImage || item.productImage || '', item.productId ?? item.productName ?? 'default', 160, 160)
+  return resolveImg(
+    item.mainImage || item.productImage || '',
+    item.productId ?? item.productName ?? 'default',
+    160,
+    160
+  )
 }
 
 /** 图片加载失败兜底处理。 */

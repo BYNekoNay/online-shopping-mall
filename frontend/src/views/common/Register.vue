@@ -10,7 +10,13 @@
           <el-input v-model="form.nickname" placeholder="请输入昵称（可选）" :prefix-icon="UserFilled" />
         </el-form-item>
         <el-form-item prop="password">
-          <el-input v-model="form.password" type="password" placeholder="请输入密码" :prefix-icon="Lock" show-password />
+          <el-input
+            v-model="form.password"
+            type="password"
+            placeholder="请输入密码"
+            :prefix-icon="Lock"
+            show-password
+          />
         </el-form-item>
         <el-form-item prop="confirmPassword">
           <el-input

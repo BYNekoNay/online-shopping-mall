@@ -22,13 +22,31 @@
             <el-option :label="ProductStatusLabel[ProductStatus.PENDING]" :value="ProductStatus.PENDING" />
             <el-option :label="ProductStatusLabel[ProductStatus.REJECTED]" :value="ProductStatus.REJECTED" />
           </el-select>
-          <el-button v-if="selectedIds.length > 0" type="success" size="small" :loading="batchLoading" :disabled="batchLoading" @click="batchOperate('on')"
+          <el-button
+            v-if="selectedIds.length > 0"
+            type="success"
+            size="small"
+            :loading="batchLoading"
+            :disabled="batchLoading"
+            @click="batchOperate('on')"
             >批量上架</el-button
           >
-          <el-button v-if="selectedIds.length > 0" type="warning" size="small" :loading="batchLoading" :disabled="batchLoading" @click="batchOperate('off')"
+          <el-button
+            v-if="selectedIds.length > 0"
+            type="warning"
+            size="small"
+            :loading="batchLoading"
+            :disabled="batchLoading"
+            @click="batchOperate('off')"
             >批量下架</el-button
           >
-          <el-button v-if="selectedIds.length > 0" type="danger" size="small" :loading="batchLoading" :disabled="batchLoading" @click="batchOperate('delete')"
+          <el-button
+            v-if="selectedIds.length > 0"
+            type="danger"
+            size="small"
+            :loading="batchLoading"
+            :disabled="batchLoading"
+            @click="batchOperate('delete')"
             >批量删除</el-button
           >
           <el-button type="primary" @click="$router.push('/merchant/products/edit')">发布商品</el-button>

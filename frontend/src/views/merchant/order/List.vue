@@ -80,7 +80,9 @@
 
           <!-- 审计修复（P1-6）：金额字段对齐 OrderVO（totalAmount / freightAmount / discountAmount / payAmount） -->
           <el-descriptions :column="2" border style="margin-top: 20px">
-            <el-descriptions-item label="商品总额">¥{{ selectedOrderDetail.totalAmount ?? '0.00' }}</el-descriptions-item>
+            <el-descriptions-item label="商品总额"
+              >¥{{ selectedOrderDetail.totalAmount ?? '0.00' }}</el-descriptions-item
+            >
             <el-descriptions-item label="运费">¥{{ selectedOrderDetail.freightAmount ?? '0.00' }}</el-descriptions-item>
             <el-descriptions-item label="优惠抵扣"
               >-¥{{ selectedOrderDetail.discountAmount ?? '0.00' }}</el-descriptions-item
@@ -96,7 +98,9 @@
             <el-descriptions-item label="联系电话">{{ shipping.phone || '-' }}</el-descriptions-item>
             <el-descriptions-item label="收货地址" span="2">{{ shipping.address || '-' }}</el-descriptions-item>
             <el-descriptions-item label="订单备注">{{ selectedOrderDetail.remark || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="创建时间">{{ formatTime(selectedOrderDetail.createTime) }}</el-descriptions-item>
+            <el-descriptions-item label="创建时间">{{
+              formatTime(selectedOrderDetail.createTime)
+            }}</el-descriptions-item>
             <el-descriptions-item label="支付时间">{{ formatTime(selectedOrderDetail.payTime) }}</el-descriptions-item>
           </el-descriptions>
         </template>

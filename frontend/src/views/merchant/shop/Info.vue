@@ -13,7 +13,12 @@
           <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="请输入店铺名称" />
         </el-form-item>
         <el-form-item label="Logo" prop="logo">
-          <el-input v-model="form.logo" maxlength="255" show-word-limit placeholder="http(s):// 或 / 开头的图片地址（可留空）" />
+          <el-input
+            v-model="form.logo"
+            maxlength="255"
+            show-word-limit
+            placeholder="http(s):// 或 / 开头的图片地址（可留空）"
+          />
         </el-form-item>
         <el-form-item label="简介" prop="description">
           <el-input

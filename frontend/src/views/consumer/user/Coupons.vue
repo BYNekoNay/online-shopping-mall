@@ -26,7 +26,14 @@
               </div>
             </div>
             <div class="coupon-right">
-              <el-button type="primary" size="small" :loading="receivingId === coupon.id" :disabled="receivingId !== null" @click="receive(coupon.id)">立即领取</el-button>
+              <el-button
+                type="primary"
+                size="small"
+                :loading="receivingId === coupon.id"
+                :disabled="receivingId !== null"
+                @click="receive(coupon.id)"
+                >立即领取</el-button
+              >
             </div>
           </div>
         </div>

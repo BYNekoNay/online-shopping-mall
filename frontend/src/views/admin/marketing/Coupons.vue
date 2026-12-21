@@ -21,9 +21,17 @@
     </el-card>
 
     <!-- 创建/编辑弹窗 -->
-    <AppDialog v-model="dialogVisible" :title="editing ? '编辑优惠券' : '新建优惠券'" width="500px" :loading="submitting" @confirm="submit">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="editing ? '编辑优惠券' : '新建优惠券'"
+      width="500px"
+      :loading="submitting"
+      @confirm="submit"
+    >
       <el-form :model="form" label-width="100px">
-        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="50" show-word-limit /></el-form-item>
+        <el-form-item label="名称" required
+          ><el-input v-model="form.name" maxlength="50" show-word-limit
+        /></el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type" placeholder="选择类型">
             <el-option label="新人券" :value="1" />
@@ -53,10 +61,20 @@
           <el-input-number v-model="form.stock" :min="0" :step="10" />
         </el-form-item>
         <el-form-item label="开始时间">
-          <el-date-picker v-model="form.validFrom" type="datetime" format="YYYY-MM-DD HH:mm:ss" value-format="YYYY-MM-DDTHH:mm:ss" />
+          <el-date-picker
+            v-model="form.validFrom"
+            type="datetime"
+            format="YYYY-MM-DD HH:mm:ss"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+          />
         </el-form-item>
         <el-form-item label="结束时间">
-          <el-date-picker v-model="form.validTo" type="datetime" format="YYYY-MM-DD HH:mm:ss" value-format="YYYY-MM-DDTHH:mm:ss" />
+          <el-date-picker
+            v-model="form.validTo"
+            type="datetime"
+            format="YYYY-MM-DD HH:mm:ss"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+          />
         </el-form-item>
       </el-form>
     </AppDialog>

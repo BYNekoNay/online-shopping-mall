@@ -8,12 +8,7 @@
     <!-- 收货地址选择 -->
     <div class="ecom-card section-card">
       <div class="section-label">收货地址</div>
-      <el-select
-        v-model="selectedAddressId"
-        placeholder="请选择收货地址"
-        style="width: 100%"
-        @change="onAddressChange"
-      >
+      <el-select v-model="selectedAddressId" placeholder="请选择收货地址" style="width: 100%" @change="onAddressChange">
         <el-option
           v-for="addr in addresses"
           :key="addr.id"
@@ -77,7 +72,9 @@
           <div class="item-price">¥{{ item.price }} x {{ item.quantity }}</div>
         </div>
         <div class="group-total">
-          商品小计：¥{{ Number(group.goodsAmount || 0).toFixed(2) }} + 运费：¥{{ Number(group.freightAmount || 0).toFixed(2) }}
+          商品小计：¥{{ Number(group.goodsAmount || 0).toFixed(2) }} + 运费：¥{{
+            Number(group.freightAmount || 0).toFixed(2)
+          }}
         </div>
       </div>
       <div class="price-breakdown">
@@ -233,7 +230,12 @@ const submitDisabled = computed(
 /** 商品图兜底。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图恒为占位图）。 */
 function resolvedItemImage(item) {
-  return resolveImg(item.mainImage || item.productImage || '', item.productId ?? item.productName ?? 'default', 120, 120)
+  return resolveImg(
+    item.mainImage || item.productImage || '',
+    item.productId ?? item.productName ?? 'default',
+    120,
+    120
+  )
 }
 
 function handleImgError(event) {
@@ -248,40 +250,40 @@ let estimateSeq = 0
 let initializing = true
 onMounted(async () => {
   try {
-  // FRONT-08 修复：刷新/直达本页时购物车可能尚未加载（父布局异步 fetchList），
-  // 先确保购物车数据就绪再构建订单组，避免订单明细区空白无法下单
-  if ((!cartStore.items || cartStore.items.length === 0) && typeof cartStore.fetchList === 'function') {
-    await cartStore.fetchList()
-  }
+    // FRONT-08 修复：刷新/直达本页时购物车可能尚未加载（父布局异步 fetchList），
+    // 先确保购物车数据就绪再构建订单组，避免订单明细区空白无法下单
+    if ((!cartStore.items || cartStore.items.length === 0) && typeof cartStore.fetchList === 'function') {
+      await cartStore.fetchList()
+    }
 
-  // 加载收货地址
-  try {
-    const addrRes = await userRequest.getAddresses()
-    addresses.value = addrRes.records || addrRes || []
-    const defAddr = addresses.value.find((a) => a.isDefault === 1) || addresses.value[0]
-    selectedAddressId.value = defAddr ? defAddr.id : null
-  } catch {
-    addresses.value = []
-  }
+    // 加载收货地址
+    try {
+      const addrRes = await userRequest.getAddresses()
+      addresses.value = addrRes.records || addrRes || []
+      const defAddr = addresses.value.find((a) => a.isDefault === 1) || addresses.value[0]
+      selectedAddressId.value = defAddr ? defAddr.id : null
+    } catch {
+      addresses.value = []
+    }
 
-  // 加载可用优惠券（仅未使用的）
-  try {
-    const coupons = await couponRequest.getUserCoupons({ status: 0 })
-    availableCoupons.value = coupons || []
-  } catch {
-    availableCoupons.value = []
-  }
+    // 加载可用优惠券（仅未使用的）
+    try {
+      const coupons = await couponRequest.getUserCoupons({ status: 0 })
+      availableCoupons.value = coupons || []
+    } catch {
+      availableCoupons.value = []
+    }
 
-  // 加载用户积分
-  try {
-    const pointsData = await couponRequest.getPoints()
-    userPoints.value = pointsData.points || 0
-  } catch {
-    userPoints.value = 0
-  }
+    // 加载用户积分
+    try {
+      const pointsData = await couponRequest.getPoints()
+      userPoints.value = pointsData.points || 0
+    } catch {
+      userPoints.value = 0
+    }
 
-  buildOrderGroups()
-  await estimateOrder()
+    buildOrderGroups()
+    await estimateOrder()
   } finally {
     // 第8批 P1：初始化期间由 onMounted 统一触发一次估价，避免 fetchList 触发 watch 导致双请求
     initializing = false

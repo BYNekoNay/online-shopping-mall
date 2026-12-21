@@ -5,7 +5,13 @@
         <h3>系统配置</h3>
         <el-button type="primary" :loading="saving" @click="saveConfig">保存配置</el-button>
       </div>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="200px" style="max-width: 600px; margin-top: 20px">
+      <el-form
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        label-width="200px"
+        style="max-width: 600px; margin-top: 20px"
+      >
         <el-form-item label="平台名称" prop="name">
           <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="请输入平台名称" />
         </el-form-item>

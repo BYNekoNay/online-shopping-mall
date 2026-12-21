@@ -450,7 +450,9 @@
 .product-card-modern:hover {
   transform: translateY(-6px);
   border-color: #e0e7ff;
-  box-shadow: 0 16px 32px rgba(79, 70, 229, 0.12), 0 4px 12px rgba(15, 23, 42, 0.06);
+  box-shadow:
+    0 16px 32px rgba(79, 70, 229, 0.12),
+    0 4px 12px rgba(15, 23, 42, 0.06);
 }
 .card-image-wrap {
   position: relative;
@@ -588,4 +590,3 @@
 .empty-panel {
   padding: 80px 0;
 }
-

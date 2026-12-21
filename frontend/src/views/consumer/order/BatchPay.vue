@@ -179,7 +179,9 @@ async function handlePay(order) {
   padding: 18px 22px;
   margin-bottom: 16px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  transition: box-shadow 0.2s, border-color 0.2s;
+  transition:
+    box-shadow 0.2s,
+    border-color 0.2s;
 }
 .order-card:hover {
   border-color: #c7d2fe;

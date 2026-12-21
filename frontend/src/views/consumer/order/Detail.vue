@@ -141,9 +141,11 @@
                 {{ track.desc }}
               </el-timeline-item>
             </el-timeline>
-            <pre v-else class="logistics-raw" style="white-space: pre-wrap; font-size: 13px; max-height: 400px; overflow-y: auto">{{
-              logisticsInfo
-            }}</pre>
+            <pre
+              v-else
+              class="logistics-raw"
+              style="white-space: pre-wrap; font-size: 13px; max-height: 400px; overflow-y: auto"
+              >{{ logisticsInfo }}</pre>
           </div>
         </el-dialog>
 

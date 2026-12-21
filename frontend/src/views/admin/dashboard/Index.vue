@@ -46,17 +46,18 @@
           </el-tag>
         </div>
         <div class="engine-metrics">
-          <span>已覆盖用户 <b>{{ formatCount(engine.coveredUsers) }}</b></span>
-          <span>推荐结果总数 <b>{{ formatCount(engine.totalResults) }}</b></span>
-          <span>最近计算时间 <b>{{ engine.lastGenerateTime || '暂无' }}</b></span>
+          <span
+            >已覆盖用户 <b>{{ formatCount(engine.coveredUsers) }}</b></span
+          >
+          <span
+            >推荐结果总数 <b>{{ formatCount(engine.totalResults) }}</b></span
+          >
+          <span
+            >最近计算时间 <b>{{ engine.lastGenerateTime || '暂无' }}</b></span
+          >
         </div>
       </div>
-      <el-button
-        type="primary"
-        :loading="refreshing"
-        :disabled="refreshing"
-        @click="handleRefresh"
-      >
+      <el-button type="primary" :loading="refreshing" :disabled="refreshing" @click="handleRefresh">
         {{ refreshing ? '刷新中…' : '立即全量刷新推荐' }}
       </el-button>
     </el-card>
@@ -171,9 +172,7 @@ const engine = computed(() => recommendStats.value.engine || {})
 const sceneCtr = computed(() => recommendStats.value.sceneCtr || [])
 const exposureTrend = computed(() => recommendStats.value.exposureTrend || [])
 const algorithmDistribution = computed(() => recommendStats.value.algorithmDistribution || [])
-const hasAlgorithmData = computed(() =>
-  algorithmDistribution.value.some((item) => Number(item.resultCount) > 0)
-)
+const hasAlgorithmData = computed(() => algorithmDistribution.value.some((item) => Number(item.resultCount) > 0))
 
 // ---------------- 数值格式化 ----------------
 function formatMoney(value) {
@@ -428,11 +427,11 @@ async function loadRecommendStats() {
 async function handleRefresh() {
   if (refreshing.value) return
   try {
-    await ElMessageBox.confirm(
-      '将触发全量重算所有用户的推荐结果（覆盖现有推荐缓存），确认继续？',
-      '立即全量刷新推荐',
-      { confirmButtonText: '确认刷新', cancelButtonText: '取消', type: 'warning' }
-    )
+    await ElMessageBox.confirm('将触发全量重算所有用户的推荐结果（覆盖现有推荐缓存），确认继续？', '立即全量刷新推荐', {
+      confirmButtonText: '确认刷新',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
   } catch {
     return // 用户取消
   }
