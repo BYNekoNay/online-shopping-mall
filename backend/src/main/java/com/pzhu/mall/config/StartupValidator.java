@@ -33,7 +33,7 @@ public class StartupValidator {
         // 校验 JWT_SECRET 非默认值：必须是足够长度的随机密钥，且不含任何占位符特征
         // 注意：旧实现只匹配 "change-in-production"，与 docker-compose 默认值 "change-me-in-production" 不一致导致校验被绕过
         String jwtSecret = env.getProperty("jwt.secret", "");
-        if (jwtSecret == null || jwtSecret.isBlank()
+        if (jwtSecret.isBlank()
                 || jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < 32
                 || isPlaceholder(jwtSecret)) {
             throw new IllegalStateException(
@@ -42,7 +42,7 @@ public class StartupValidator {
 
         // 校验数据库密码非默认值
         String dbPassword = env.getProperty("spring.datasource.password", "");
-        if (dbPassword == null || dbPassword.isBlank()
+        if (dbPassword.isBlank()
                 || dbPassword.equalsIgnoreCase("root")
                 || dbPassword.equalsIgnoreCase("root123")
                 || isPlaceholder(dbPassword)) {
