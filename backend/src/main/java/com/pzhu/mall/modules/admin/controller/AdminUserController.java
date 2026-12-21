@@ -182,7 +182,7 @@ public class AdminUserController {
         result.put("status", user.getStatus());
         result.put("points", user.getPoints());
         result.put("createTime", user.getCreateTime());
-        result.put("orderCount", orderCount == null ? 0 : orderCount);
+        result.put("orderCount", java.util.Objects.requireNonNullElse(orderCount, 0L));
         result.put("totalSpend", totalSpend);
         result.put("recentBehaviors", behaviors);
         return Result.success(result);
