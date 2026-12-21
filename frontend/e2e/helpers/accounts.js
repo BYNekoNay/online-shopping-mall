@@ -14,7 +14,7 @@ const API_BASE = process.env.E2E_API_BASE_URL || 'http://localhost:8080/api'
 
 export const SEED = {
   admin: { username: 'admin', password: 'Admin@2026' },
-  consumer: { username: 'testuser', password: 'Mall@2026' },
+  consumer: { username: 'testuser', password: 'Mall@2026' }
 }
 
 let timestampCounter = 0
@@ -43,7 +43,7 @@ export function makeConsumerAccount() {
     password: 'Mall@2026',
     nickname: `消费者${suffix}`,
     email: `e2e_c_${suffix}@test.com`,
-    phone: makeUniquePhone('13'),
+    phone: makeUniquePhone('13')
   }
 }
 
@@ -56,7 +56,7 @@ export function makeMerchantAccount() {
     nickname: `商家${suffix}`,
     email: `e2e_m_${suffix}@test.com`,
     phone: makeUniquePhone('18'),
-    shopName: `E2E店铺${suffix}`,
+    shopName: `E2E店铺${suffix}`
   }
 }
 
@@ -95,7 +95,7 @@ export async function api(method, path, { token, body, params } = {}) {
   const res = await fetch(url, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? JSON.stringify(body) : undefined
   })
   if (!res.ok) {
     throw new Error(`API ${method} ${path} 失败: HTTP ${res.status}`)
@@ -120,8 +120,8 @@ export async function registerConsumer(account = makeConsumerAccount()) {
       password: account.password,
       nickname: account.nickname,
       phone: account.phone,
-      email: account.email,
-    },
+      email: account.email
+    }
   })
   if (reg.code !== 0) {
     throw new Error(`注册失败 ${account.username}: code=${reg.code} message=${reg.message}`)
@@ -141,7 +141,7 @@ export async function adminSession() {
 /** 查询用户 ID（管理员接口，按用户名精确匹配）。 */
 export async function findUserIdByUsername(adminToken, username) {
   const resp = await api('GET', `/admin/users?keyword=${encodeURIComponent(username)}&pageSize=20`, {
-    token: adminToken,
+    token: adminToken
   })
   if (resp.code !== 0) return null
   const hit = (resp.data?.records || []).find((u) => u.username === username)
@@ -152,7 +152,7 @@ export async function findUserIdByUsername(adminToken, username) {
 export async function assignRole(userId, role, adminToken) {
   const resp = await api('PUT', `/admin/users/${userId}/role`, {
     token: adminToken,
-    body: { role },
+    body: { role }
   })
   if (resp.code !== 0) {
     throw new Error(`分配角色失败 userId=${userId} role=${role}: code=${resp.code} message=${resp.message}`)
@@ -173,8 +173,8 @@ export async function createMerchantWithShop(merchantAccount = makeMerchantAccou
       password: merchantAccount.password,
       nickname: merchantAccount.nickname,
       phone: merchantAccount.phone,
-      email: merchantAccount.email,
-    },
+      email: merchantAccount.email
+    }
   })
   if (reg.code !== 0) {
     throw new Error(`商家注册失败 ${merchantAccount.username}: code=${reg.code} message=${reg.message}`)
@@ -195,8 +195,8 @@ export async function createMerchantWithShop(merchantAccount = makeMerchantAccou
       contactPhone: merchantAccount.phone,
       licenseNo: `LIC-E2E-${uniqueSuffix()}`,
       licenseImage: '/images/p100.jpg',
-      applyReason: 'E2E 自动化测试自建商家',
-    },
+      applyReason: 'E2E 自动化测试自建商家'
+    }
   })
   if (apply.code !== 0) {
     throw new Error(`入驻申请失败 ${merchantAccount.username}: code=${apply.code} message=${apply.message}`)
@@ -207,7 +207,7 @@ export async function createMerchantWithShop(merchantAccount = makeMerchantAccou
   // 4. 管理员审核通过
   const audit = await api('PUT', `/admin/shops/${shopId}/audit`, {
     token: admin.token,
-    body: { approved: true, reason: 'E2E 自动审核通过' },
+    body: { approved: true, reason: 'E2E 自动审核通过' }
   })
   if (audit.code !== 0) {
     throw new Error(`店铺审核失败 shopId=${shopId}: code=${audit.code} message=${audit.message}`)
@@ -219,10 +219,12 @@ export async function createMerchantWithShop(merchantAccount = makeMerchantAccou
 export async function auditProduct(productId, approved, adminToken) {
   const resp = await api('PUT', `/admin/products/${productId}/audit`, {
     token: adminToken,
-    body: { approved, reason: approved ? 'E2E 自动审核通过' : 'E2E 自动驳回' },
+    body: { approved, reason: approved ? 'E2E 自动审核通过' : 'E2E 自动驳回' }
   })
   if (resp.code !== 0) {
-    throw new Error(`商品审核失败 productId=${productId} approved=${approved}: code=${resp.code} message=${resp.message}`)
+    throw new Error(
+      `商品审核失败 productId=${productId} approved=${approved}: code=${resp.code} message=${resp.message}`
+    )
   }
   return resp
 }
@@ -238,7 +240,7 @@ export async function createProductByMerchant(session, { name, price = 99.0, sto
     price,
     originalPrice: price * 2,
     stock,
-    skus: [{ specJson: '{"规格":"默认"}', price, stock }],
+    skus: [{ specJson: '{"规格":"默认"}', price, stock }]
   }
   const resp = await api('POST', '/merchant/products', { token: session.token, body })
   if (resp.code !== 0) {
@@ -251,7 +253,7 @@ export async function createProductByMerchant(session, { name, price = 99.0, sto
 export async function batchOperateProductByMerchant(session, productId, action) {
   const resp = await api('PUT', '/merchant/products/batch', {
     token: session.token,
-    body: { productIds: [productId], action },
+    body: { productIds: [productId], action }
   })
   if (resp.code !== 0) {
     throw new Error(`批量操作失败 productId=${productId} action=${action}: code=${resp.code} message=${resp.message}`)
@@ -272,20 +274,24 @@ export async function createOrderForConsumer(consumerSession, { productId, quant
         city: '深圳市',
         district: '南山区',
         detail: '科技园路1号',
-        isDefault: 1,
-      },
+        isDefault: 1
+      }
     })
     if (addr.code !== 0) throw new Error(`新增地址失败: code=${addr.code} message=${addr.message}`)
     targetAddressId = addr.data
   }
+  // 后端 P1-7 要求有规格商品下单必带 skuId（与 test:api 对齐）：取商品详情首个 SKU。
+  const detail = await api('GET', `/products/${productId}`, { token: consumerSession.token })
+  if (detail.code !== 0) throw new Error(`商品详情失败: code=${detail.code} message=${detail.message}`)
+  const skuId = detail.data?.skuList?.[0]?.id
   const createResp = await api('POST', '/orders', {
     token: consumerSession.token,
     body: {
       addressId: targetAddressId,
-      productItems: [{ productId, quantity }],
+      productItems: [{ productId, skuId, quantity }],
       usePoints: false,
-      requestId: `e2e-req-${uniqueSuffix()}`,
-    },
+      requestId: `e2e-req-${uniqueSuffix()}`
+    }
   })
   if (createResp.code !== 0) {
     throw new Error(`下单失败: code=${createResp.code} message=${createResp.message}`)
@@ -298,15 +304,19 @@ export async function createOrderForConsumer(consumerSession, { productId, quant
 
 /** 消费者创建一笔已支付订单（返回订单 id），用于商家发货/售后场景前置。 */
 export async function createPaidOrderForConsumer(consumerSession, { productId, quantity = 1, addressId } = {}) {
-  const { orderId, orderNo, addressId: addrId } = await createOrderForConsumer(consumerSession, {
+  const {
+    orderId,
+    orderNo,
+    addressId: addrId
+  } = await createOrderForConsumer(consumerSession, {
     productId,
     quantity,
-    addressId,
+    addressId
   })
   // 模拟支付（payType=2 模拟支付宝，无需真实余额）
   const payResp = await api('POST', `/orders/${orderId}/pay`, {
     token: consumerSession.token,
-    body: { payType: 2 },
+    body: { payType: 2 }
   })
   if (payResp.code !== 0) {
     throw new Error(`支付失败 orderId=${orderId}: code=${payResp.code} message=${payResp.message}`)
@@ -321,9 +331,6 @@ export async function injectSession(page, session) {
     localStorage.setItem('userId', String(userId))
     localStorage.setItem('role', String(role))
     localStorage.setItem('nickname', nickname)
-    localStorage.setItem(
-      'user',
-      JSON.stringify({ token, userId, role, nickname })
-    )
+    localStorage.setItem('user', JSON.stringify({ token, userId, role, nickname }))
   }, session)
 }
