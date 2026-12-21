@@ -136,7 +136,13 @@ public class OrderEstimateController {
                             com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "商品数量必须大于0");
                 }
                 Product product = productMapper.selectById(item.getProductId());
-                if (product != null && product.getCategoryId() != null) {
+                // 与分组口径一致：商品不存在/已删除/已下架则跳过该条目，
+                // 避免分组后商品状态变化时 product 为 null 触发 NPE
+                if (product == null || product.getIsDeleted() == 1
+                        || ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
+                    continue;
+                }
+                if (product.getCategoryId() != null) {
                     categoryIds.add(product.getCategoryId());
                 }
                 Sku sku = item.getSkuId() != null ? skuMapper.selectById(item.getSkuId()) : null;
@@ -165,7 +171,7 @@ public class OrderEstimateController {
                 BigDecimal unitPrice = sku != null ? sku.getPrice() : product.getPrice();
                 BigDecimal itemAmount = unitPrice.multiply(new BigDecimal(item.getQuantity()));
                 goodsAmount = goodsAmount.add(itemAmount);
-                if (product != null && product.getCategoryId() != null) {
+                if (product.getCategoryId() != null) {
                     categoryAmounts.merge(product.getCategoryId(), itemAmount, BigDecimal::add);
                 }
 
