@@ -64,6 +64,8 @@ docker compose up -d --build
 
 ```bash
 cd backend
+# dev 不再内置 JWT 密钥，启动前必须注入 JWT_SECRET（至少 32 字节随机串）
+export JWT_SECRET=$(openssl rand -base64 48)
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 # 生产环境请改用 prod profile，并设置环境变量 JWT_SECRET（至少 32 字节随机串）与 DB_PASSWORD
 ```
@@ -73,7 +75,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 与 CI（`.github/workflows/ci.yml`）一致的本地自检：
 
 ```bash
-# 后端：786 项测试 + Checkstyle + SpotBugs（failOnError=true，缺陷清零后收紧）
+# 后端：981 项测试 + Checkstyle + SpotBugs（failOnError=true，缺陷清零后收紧）
 cd backend && mvn verify
 # 前端：lint → 格式检查 → 单元测试（17 文件 / 70 用例）→ 构建
 cd frontend && npm run lint && npm run format:check && npm test && npm run build
