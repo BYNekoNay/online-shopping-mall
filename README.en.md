@@ -50,8 +50,20 @@ Then open `http://localhost`.
 cd backend
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 # For production use the prod profile and set JWT_SECRET (at least 32 random bytes) and DB_PASSWORD
-# run all unit tests with: mvn test
 ```
+
+### Tests and Quality Gates
+
+Local checks mirror CI (`.github/workflows/ci.yml`):
+
+```bash
+# Backend: 699 tests + Checkstyle + SpotBugs (failOnError=true after findings reached zero)
+cd backend && mvn verify
+# Frontend: lint -> format check -> unit tests (17 files / 70 cases) -> build
+cd frontend && npm run lint && npm run format:check && npm test && npm run build
+```
+
+One HTTP full-chain integration test (`FullChainIntegrationTest`) is skipped by default because it needs real MySQL+Redis; the service-level main chain is covered by `MainChainIntegrationTest`. API contract tests (`frontend/api-tests/`, `npm run test:api`) and Playwright E2E (`frontend/e2e/`, `npm run test:e2e`) run against a started backend with demo data.
 
 3. Frontend:
 
