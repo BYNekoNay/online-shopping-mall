@@ -241,7 +241,7 @@ public class OrderService {
             addrMap.put("district", address.getDistrict());
             addrMap.put("detail", address.getDetail());
             addressSnapshot = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(addrMap);
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY, "地址信息序列化失败");
         }
 
