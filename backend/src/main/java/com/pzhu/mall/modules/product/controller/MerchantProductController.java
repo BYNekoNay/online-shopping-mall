@@ -68,7 +68,7 @@ public class MerchantProductController {
             }
         } catch (BusinessException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图集 images 必须为合法 JSON 数组");
         }
         return trimmed;
@@ -92,7 +92,7 @@ public class MerchantProductController {
                 }
             } catch (BusinessException e) {
                 throw e;
-            } catch (Exception e) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "商品图集 images 解析失败");
             }
         }
@@ -417,8 +417,8 @@ public class MerchantProductController {
                     }
                 }
                 successCount++;
-            } catch (Exception e) {
-                // P-05 修复：记录异常栈，避免批量操作失败根因不可查
+            } catch (RuntimeException e) {
+                // P-05 修复：记录异常栈，避免批量操作失败根因不可查；单条失败不阻断其余条目
                 log.error("[商品] 批量操作失败 productId={} action={}", productId, action, e);
                 failed.add("商品 " + productId + " 操作失败");
             }
