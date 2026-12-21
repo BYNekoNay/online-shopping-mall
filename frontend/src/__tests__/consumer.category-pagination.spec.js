@@ -45,7 +45,14 @@ import CategoryIndex from '@/views/consumer/category/Index.vue'
 // 含一层 children，用于验证 findCategoryById 的递归查找
 const CATEGORY_TREE = [
   { id: 3, name: '数码' },
-  { id: 1, name: '服装', children: [{ id: 11, name: '男装' }, { id: 12, name: '女装' }] }
+  {
+    id: 1,
+    name: '服装',
+    children: [
+      { id: 11, name: '男装' },
+      { id: 12, name: '女装' }
+    ]
+  }
 ]
 
 function makeProducts(n, prefix = 'P') {

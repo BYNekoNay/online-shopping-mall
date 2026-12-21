@@ -27,24 +27,28 @@ public class JacksonConfig {
 
     @Bean
     public Jackson2ObjectMapperBuilderCustomizer localDateTimeFlexibleDeserializer() {
-        return builder -> builder.deserializerByType(LocalDateTime.class, new JsonDeserializer<LocalDateTime>() {
-            @Override
-            public LocalDateTime deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
-                String text = p.getText();
-                if (text == null || text.trim().isEmpty()) {
-                    return null;
-                }
-                String trimmed = text.trim();
-                try {
-                    if (trimmed.indexOf('T') >= 0) {
-                        return LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                    }
-                    return LocalDateTime.parse(trimmed, SPACE_FORMAT);
-                } catch (DateTimeParseException e) {
-                    return (LocalDateTime) ctxt.handleWeirdStringValue(LocalDateTime.class, trimmed,
-                            "时间格式应为 yyyy-MM-dd'T'HH:mm:ss 或 yyyy-MM-dd HH:mm:ss");
-                }
+        return builder -> builder.deserializerByType(LocalDateTime.class, new LocalDateTimeFlexibleDeserializer());
+    }
+
+    /** 兼容 ISO 'T' 与空格分隔两种 LocalDateTime 输入的反序列化器（静态类，避免匿名内部类持有外层引用）。 */
+    private static final class LocalDateTimeFlexibleDeserializer extends JsonDeserializer<LocalDateTime> {
+
+        @Override
+        public LocalDateTime deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            String text = p.getText();
+            if (text == null || text.trim().isEmpty()) {
+                return null;
             }
-        });
+            String trimmed = text.trim();
+            try {
+                if (trimmed.indexOf('T') >= 0) {
+                    return LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+                }
+                return LocalDateTime.parse(trimmed, SPACE_FORMAT);
+            } catch (DateTimeParseException e) {
+                return (LocalDateTime) ctxt.handleWeirdStringValue(LocalDateTime.class, trimmed,
+                        "时间格式应为 yyyy-MM-dd'T'HH:mm:ss 或 yyyy-MM-dd HH:mm:ss");
+            }
+        }
     }
 }

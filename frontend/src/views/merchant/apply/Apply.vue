@@ -83,9 +83,7 @@ const rejectReason = ref('')
 // 0-待审核 / 1-已通过 / 2-已拒绝 / 3-已禁用
 const status = ref(null)
 
-const uploadHeaders = computed(() =>
-  userStore.token ? { Authorization: `Bearer ${userStore.token}` } : {}
-)
+const uploadHeaders = computed(() => (userStore.token ? { Authorization: `Bearer ${userStore.token}` } : {}))
 
 const statusTitle = computed(() => {
   switch (status.value) {

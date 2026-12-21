@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { api, expectOk, expectCode } from './helpers/client.js'
-import { sessions, createConsumer, createMerchant, findUserId, uniqueName } from './helpers/accounts.js'
+import { sessions, createConsumer, createMerchant, findUserId, uniqueName, firstSkuId } from './helpers/accounts.js'
 
 describe('merchant', () => {
   let merchant
@@ -171,7 +171,7 @@ describe('merchant', () => {
       token: buyer.session.token,
       body: {
         addressId,
-        productItems: [{ productId, quantity: 1 }],
+        productItems: [{ productId, skuId: await firstSkuId(productId, buyer.session.token), quantity: 1 }],
         usePoints: false,
         requestId: `e2e-ship-${Date.now()}`,
       },

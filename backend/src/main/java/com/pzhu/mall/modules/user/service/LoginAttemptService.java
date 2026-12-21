@@ -32,8 +32,9 @@ import java.util.Collections;
 public class LoginAttemptService {
 
     private static final int MAX_ATTEMPTS = 5;
-    /** M-21 修复：IP 级跨用户名累计失败阈值 */
-    private static final int IP_MAX_ATTEMPTS = 30;
+    /** M-21 修复：IP 级跨用户名累计失败阈值（可配置：本地联调/自动化测试同 IP 批量登录时在 dev 放宽，生产保持默认） */
+    @Value("${mall.security.login-ip-max-attempts:30}")
+    private int ipMaxAttempts = 30;
     private static final long LOCK_SECONDS = 15 * 60; // 15 分钟
 
     @Resource
@@ -55,8 +56,9 @@ public class LoginAttemptService {
         Long.class
     );
 
-    /** 安全修复：单 IP 每小时注册次数上限（注册接口无验证码，防止批量注册垃圾账号） */
-    private static final int REGISTER_MAX_PER_HOUR = 5;
+    /** 安全修复：单 IP 每小时注册次数上限（注册接口无验证码，防止批量注册垃圾账号；可配置，dev 联调放宽、生产保持默认） */
+    @Value("${mall.security.register-max-per-hour:5}")
+    private int registerMaxPerHour = 5;
     private static final long REGISTER_WINDOW_SECONDS = 3600;
 
     public void recordFailure(String username) {
@@ -77,7 +79,7 @@ public class LoginAttemptService {
     public void checkAllowed(String username) {
         String ip = getClientIp();
         // M-21 修复：先做 IP 级限流，再做"用户名 + IP"级限流
-        if (count(ipKey(ip)) >= IP_MAX_ATTEMPTS) {
+        if (count(ipKey(ip)) >= ipMaxAttempts) {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY,
                     "当前 IP 登录尝试次数过多，请 " + LOCK_SECONDS / 60 + " 分钟后再试");
         }
@@ -90,7 +92,7 @@ public class LoginAttemptService {
     /** 注册限流：同 IP 每小时最多 5 次注册，超出直接拒绝 */
     public void checkRegisterAllowed() {
         String ip = getClientIp();
-        if (count(registerKey(ip)) >= REGISTER_MAX_PER_HOUR) {
+        if (count(registerKey(ip)) >= registerMaxPerHour) {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY, "注册过于频繁，请稍后再试");
         }
     }
@@ -215,7 +217,7 @@ public class LoginAttemptService {
     }
 
     /** CIDR 匹配（按地址字节逐位比较前缀长度），仅处理同族地址 */
-    private static boolean matchesCidr(String ip, String cidr) throws Exception {
+    private static boolean matchesCidr(String ip, String cidr) throws java.net.UnknownHostException {
         int slash = cidr.indexOf('/');
         InetAddress addr = InetAddress.getByName(ip);
         InetAddress net = InetAddress.getByName(cidr.substring(0, slash));

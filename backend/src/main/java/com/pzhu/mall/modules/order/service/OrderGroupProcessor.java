@@ -192,7 +192,8 @@ public class OrderGroupProcessor {
                 } else {
                     log.warn("[订单] 满赠：赠品库存不足，跳过赠送 shopId={} giftSkuId={}", shopId, gift.giftSkuId());
                 }
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
+                // 满赠为附加权益：其处理失败（配置/库存/DB 运行时异常）只跳过赠送，不阻断下单主链路
                 log.warn("[订单] 满赠处理异常，跳过赠送（不阻断下单）shopId={}", shopId, e);
             }
         }
@@ -322,17 +323,9 @@ public class OrderGroupProcessor {
                     }
                 }
             };
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        trackPurchase.run();
-                    }
-                });
-            } else {
-                // 无活动事务（防御分支）：直接执行
-                trackPurchase.run();
-            }
+            // 事务提交后埋点（无活动事务时 AfterCommitExecutor 直接执行）
+            com.pzhu.mall.common.util.AfterCommitExecutor.run(trackPurchase,
+                    "购买行为埋点 orderId=" + trackOrderId);
         }
 
         // 在事务内删除已提交的购物车项

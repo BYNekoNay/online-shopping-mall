@@ -16,7 +16,12 @@ import java.lang.reflect.Method;
 @Component
 // 审计修复（P2）：鉴权切面必须严格先于 @Transactional 执行，
 // 否则无权请求会先开启事务再抛 403，浪费连接池并可能留下空事务
-@Order(Ordered.HIGHEST_PRECEDENCE)
+// 注意：不能用 HIGHEST_PRECEDENCE——AspectJ @Before 通知内部依赖
+// ExposeInvocationInterceptor 先行建立 MethodInvocation 上下文，
+// 同序竞争时本切面排到其前面会抛 "No MethodInvocation found"，
+// 导致所有 @RequireRole 接口 500。+1 仍是业务切面中最先执行，
+// 且远在事务拦截器（LOWEST_PRECEDENCE）之前。
+@Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class RoleCheckAspect {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RoleCheckAspect.class);

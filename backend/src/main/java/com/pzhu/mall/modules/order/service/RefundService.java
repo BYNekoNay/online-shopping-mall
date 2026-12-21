@@ -147,7 +147,7 @@ public class RefundService {
                     "退款金额不能超过剩余可退金额 " + remainingRefundable.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + " 元");
         }
         // 退款类型只允许 1=仅退款 / 2=退货退款，缺省按 1 处理
-        Integer refundType = dto.getType() == null ? 1 : dto.getType();
+        Integer refundType = dto.getType() == null ? Integer.valueOf(1) : dto.getType();
         if (refundType != 1 && refundType != 2) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "退款类型不合法");
         }

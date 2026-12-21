@@ -13,7 +13,12 @@
             <!-- D-1 多图轮播：images 逗号分隔多图 → el-carousel；单图/无多图用主图 -->
             <el-carousel v-if="galleryImages.length > 1" height="400px" indicator-position="outside" arrow="always">
               <el-carousel-item v-for="(img, idx) in galleryImages" :key="idx">
-                <el-image :src="img" fit="contain" style="width: 100%; height: 100%" :preview-src-list="galleryImages" />
+                <el-image
+                  :src="img"
+                  fit="contain"
+                  style="width: 100%; height: 100%"
+                  :preview-src-list="galleryImages"
+                />
               </el-carousel-item>
             </el-carousel>
             <el-image
@@ -35,7 +40,9 @@
               <div class="price-row">
                 <!-- 审计修复（P1-8）：切换 SKU 后主价需联动 displayPrice -->
                 <span class="price">¥{{ displayPrice }}</span>
-                <span class="original-price" v-if="product.originalPrice && !selectedSku">¥{{ product.originalPrice }}</span>
+                <span class="original-price" v-if="product.originalPrice && !selectedSku"
+                  >¥{{ product.originalPrice }}</span
+                >
                 <span class="price-off" v-if="discountRate">约 {{ discountRate }} 折</span>
               </div>
               <div class="rating-sales-row">
@@ -87,7 +94,13 @@
                 {{ canAddToCartText }}
               </el-button>
               <!-- FRONT-10 修复：收藏/取消收藏入口（此前收藏功能无任何 UI 入口，功能不可达） -->
-              <el-button v-if="isConsumer" size="large" :type="isFavorited ? 'warning' : 'default'" plain @click="toggleFavorite">
+              <el-button
+                v-if="isConsumer"
+                size="large"
+                :type="isFavorited ? 'warning' : 'default'"
+                plain
+                @click="toggleFavorite"
+              >
                 {{ isFavorited ? '已收藏 ♥' : '收藏' }}
               </el-button>
             </div>
@@ -190,7 +203,7 @@ const safeDetail = computed(() => {
       'th'
     ],
     // 第8批 P0：移除 style 属性放行（DOMPurify 无 ALLOWED_STYLE_PROPERTIES 配置项，
-// 放行 style 会允许 position:fixed 遮罩/background-image 注入）
+    // 放行 style 会允许 position:fixed 遮罩/background-image 注入）
     ALLOWED_ATTR: ['src', 'alt', 'href', 'title', 'width', 'height']
   })
 })

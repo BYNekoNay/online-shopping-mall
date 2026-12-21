@@ -66,8 +66,20 @@ docker compose up -d --build
 cd backend
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 # 生产环境请改用 prod profile，并设置环境变量 JWT_SECRET（至少 32 字节随机串）与 DB_PASSWORD
-# 或 mvn test 运行全部单元测试
 ```
+
+### 测试与质量门禁
+
+与 CI（`.github/workflows/ci.yml`）一致的本地自检：
+
+```bash
+# 后端：699 项测试 + Checkstyle + SpotBugs（failOnError=true，缺陷清零后收紧）
+cd backend && mvn verify
+# 前端：lint → 格式检查 → 单元测试（17 文件 / 70 用例）→ 构建
+cd frontend && npm run lint && npm run format:check && npm test && npm run build
+```
+
+后端 HTTP 全链路集成测试（`FullChainIntegrationTest`，TC01–TC10 三端闭环）需真实 MySQL+Redis：建库 `mall_test` 导入 V1..V6 与演示种子后运行 `mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true`（未传该参数时自动跳过，CI 不依赖外部基础设施）；服务级主链路由 `MainChainIntegrationTest` 覆盖。前端另有 API 契约测试（`frontend/api-tests/`，`npm run test:api`，95 项）与 Playwright E2E（`frontend/e2e/`，`npm run test:e2e`），需先启动后端与演示数据后运行。
 
 3. 前端：
 

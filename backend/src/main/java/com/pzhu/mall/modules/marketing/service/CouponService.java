@@ -174,7 +174,7 @@ public class CouponService {
             }
             // 第10批 P1：出口金额统一两位小数 HALF_UP
             return discount.setScale(2, java.math.RoundingMode.HALF_UP);
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | ClassCastException e) {
             log.warn("[优惠券] 解析 discount_rule 失败 {}", logTag, e);
         }
         return BigDecimal.ZERO;
@@ -195,7 +195,7 @@ public class CouponService {
         }
         try {
             return new BigDecimal(String.valueOf(v).trim());
-        } catch (Exception e) {
+        } catch (NumberFormatException e) {
             return BigDecimal.ZERO;
         }
     }
@@ -316,10 +316,17 @@ public class CouponService {
                 }
                 if (n instanceof Double || n instanceof Float) {
                     double d = n.doubleValue();
-                    if (!Double.isFinite(d) || d != Math.rint(d) || d < 1) {
+                    if (!Double.isFinite(d)) {
                         return null;
                     }
-                    return (long) d;
+                    // 用 BigDecimal 判断整数性，避免浮点相等比较（FE_FLOATING_POINT_EQUALITY）
+                    java.math.BigDecimal bd = java.math.BigDecimal.valueOf(d);
+                    if (bd.stripTrailingZeros().scale() > 0
+                            || bd.compareTo(java.math.BigDecimal.ONE) < 0
+                            || bd.compareTo(java.math.BigDecimal.valueOf(Long.MAX_VALUE)) > 0) {
+                        return null;
+                    }
+                    return bd.longValueExact();
                 }
                 long lv = n.longValue();
                 return lv > 0 ? lv : null;
@@ -486,7 +493,7 @@ public class CouponService {
         com.fasterxml.jackson.databind.JsonNode ruleNode;
         try {
             ruleNode = MAPPER.readTree(coupon.getDiscountRule());
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount_rule 必须是合法 JSON");
         }
         if (ruleNode == null || !ruleNode.isObject()) {

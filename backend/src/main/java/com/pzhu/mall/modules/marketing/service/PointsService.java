@@ -479,12 +479,7 @@ private PointsRecordMapper pointsRecordMapper;
                 // 事务提交/回滚后再释放锁，避免锁提前释放被另一实例读到未过期数据重复扣减
                 if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
                     org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                            new org.springframework.transaction.support.TransactionSynchronization() {
-                                @Override
-                                public void afterCompletion(int status) {
-                                    unlocker.run();
-                                }
-                            });
+                            new UnlockOnCompletion(unlocker));
                 } else {
                     unlocker.run();
                 }
@@ -539,5 +534,21 @@ private PointsRecordMapper pointsRecordMapper;
             }
         }
         log.info("[积分-过期] 清理 {} 个用户过期积分，累计 {} 分", expiredByUser.size(), cleared);
+    }
+
+    /** 事务完成（提交或回滚）后执行解锁动作的同步回调（静态类，避免匿名内部类持有外层引用）。 */
+    private static final class UnlockOnCompletion
+            implements org.springframework.transaction.support.TransactionSynchronization {
+
+        private final Runnable unlocker;
+
+        private UnlockOnCompletion(Runnable unlocker) {
+            this.unlocker = unlocker;
+        }
+
+        @Override
+        public void afterCompletion(int status) {
+            unlocker.run();
+        }
     }
 }

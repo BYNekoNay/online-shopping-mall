@@ -17,3 +17,10 @@ mybatis-plus:
 logging:
   level:
     com.pzhu.mall: DEBUG
+
+# 本地联调/自动化测试（test:api、E2E）从同一 IP 批量注册与登录，
+# 放宽 IP 维度限流；生产环境不加载 dev profile，保持默认阈值（注册 5/小时、IP 登录失败 30 次）
+mall:
+  security:
+    register-max-per-hour: 1000
+    login-ip-max-attempts: 1000

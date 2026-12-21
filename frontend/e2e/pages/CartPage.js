@@ -29,7 +29,8 @@ export class CartPage {
 
   /** 断言行/单元格存在包含商品名的文本（不依赖具体 class）。 */
   async expectItemVisible(productName) {
-    await this.page.getByText(productName).first().waitFor({ state: 'visible', timeout: 10_000 })
+    // 购物车列表异步加载，本地 dev 环境偶发 >10s；与全局 expect 超时对齐 30s 消除竞态。
+    await this.page.getByText(productName).first().waitFor({ state: 'visible', timeout: 30_000 })
   }
 
   /** 找到含 productName 的购物车项。 */

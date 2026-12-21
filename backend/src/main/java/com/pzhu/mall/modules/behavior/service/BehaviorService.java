@@ -150,6 +150,9 @@ public class BehaviorService {
     }
 
     private boolean isBehaviorRateExceeded(Long userId) {
+        if (stringRedisTemplate == null) {
+            return false;
+        }
         try {
             String key = RedisKeyPrefix.BEHAVIOR + ":rate:" + userId;
             // 审计修复（P1-16）：改为 Lua 原子 INCR + EXPIRE。
@@ -162,8 +165,9 @@ public class BehaviorService {
                 return false;
             }
             return count > BEHAVIOR_MAX_PER_WINDOW;
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             // Redis 不可用时降级放行，保证正常业务不受影响
+            log.debug("[行为埋点] 限流脚本执行失败，降级放行 userId={}", userId, e);
             return false;
         }
     }
@@ -212,8 +216,9 @@ public class BehaviorService {
                             log.info("[推荐-准实时] 离线刷新任务正在执行，用户={} 本次刷新跳过", userId);
                             try {
                                 stringRedisTemplate.delete(throttleKey);
-                            } catch (Exception ignored) {
-                                // 失败等待 TTL 自动释放
+                            } catch (Exception deleteEx) {
+                                // 失败等待 TTL 自动释放，仅记日志便于排查 Redis 抖动
+                                log.debug("[推荐-准实时] 释放节流键失败（等待 TTL 过期）userId={}", userId, deleteEx);
                             }
                             return;
                         }
@@ -231,8 +236,9 @@ public class BehaviorService {
                                     if (distributedLock.isHeldByCurrentThread()) {
                                         distributedLock.unlock();
                                     }
-                                } catch (Exception ignored) {
-                                    // watchdog 到期自动释放
+                                } catch (Exception unlockEx) {
+                                    // watchdog 到期自动释放，仅记日志
+                                    log.debug("[推荐-准实时] 释放分布式锁失败（watchdog 自动释放）userId={}", userId, unlockEx);
                                 }
                             }
                         }
@@ -242,8 +248,8 @@ public class BehaviorService {
                     // 有界队列已满：释放节流键，允许后续行为再次尝试
                     try {
                         stringRedisTemplate.delete(throttleKey);
-                    } catch (Exception ignored) {
-                        // ignore
+                    } catch (Exception deleteEx) {
+                        log.debug("[推荐-准实时] 队列满后释放节流键失败（等待 TTL 过期）userId={}", userId, deleteEx);
                     }
                     log.warn("[推荐-准实时] 用户={} 刷新队列已满，本次丢弃（定时任务兜底）", userId);
                 }
@@ -405,13 +411,17 @@ public class BehaviorService {
      * 回填页面离开信息。
      */
     private boolean isPageViewRateExceeded(Long userId) {
+        if (stringRedisTemplate == null) {
+            return false;
+        }
         try {
             String key = RedisKeyPrefix.BEHAVIOR + ":rate:page:" + userId;
             Long count = stringRedisTemplate.execute(RATE_LIMIT_SCRIPT,
                     java.util.Collections.singletonList(key),
                     String.valueOf(BEHAVIOR_WINDOW.getSeconds()));
             return count != null && count > PAGE_VIEW_MAX_PER_WINDOW;
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.debug("[行为埋点] 页面浏览限流脚本执行失败，降级放行 userId={}", userId, e);
             return false;
         }
     }

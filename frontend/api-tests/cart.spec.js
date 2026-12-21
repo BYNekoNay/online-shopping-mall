@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { api, expectOk, expectCode } from './helpers/client.js'
-import { createConsumer } from './helpers/accounts.js'
+import { createConsumer, firstSkuId } from './helpers/accounts.js'
 
 describe('cart', () => {
   let ctx
@@ -14,9 +14,10 @@ describe('cart', () => {
   }, 30_000)
 
   async function addToCart(productId = 101, quantity = 1) {
+    const skuId = await firstSkuId(productId, ctx.session.token)
     const resp = await api('POST', '/cart', {
       token: ctx.session.token,
-      body: { productId, quantity },
+      body: { productId, skuId, quantity },
     })
     expectOk(resp, `加入购物车 ${productId}`)
     const list = expectOk(await api('GET', '/cart', { token: ctx.session.token }), '购物车列表')

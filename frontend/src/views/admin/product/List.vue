@@ -18,7 +18,15 @@
           <el-button v-if="row.status === 2" type="danger" size="small" @click="auditProduct(row, false)"
             >拒绝</el-button
           >
-          <el-button v-if="row.status === 1" type="warning" size="small" :loading="offlineLoadingId === row.id" :disabled="offlineLoadingId !== null" @click="offlineProduct(row)">下架</el-button>
+          <el-button
+            v-if="row.status === 1"
+            type="warning"
+            size="small"
+            :loading="offlineLoadingId === row.id"
+            :disabled="offlineLoadingId !== null"
+            @click="offlineProduct(row)"
+            >下架</el-button
+          >
         </template>
       </AppTable>
     </el-card>

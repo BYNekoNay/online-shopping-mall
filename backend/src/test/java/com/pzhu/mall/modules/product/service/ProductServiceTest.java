@@ -1,6 +1,8 @@
 package com.pzhu.mall.modules.product.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
@@ -17,7 +19,9 @@ import com.pzhu.mall.modules.product.mapper.SkuMapper;
 import com.pzhu.mall.modules.statistics.mapper.SearchHistoryMapper;
 import com.pzhu.mall.modules.product.vo.ProductVO;
 import com.pzhu.mall.security.LoginUserContext;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,6 +49,16 @@ class ProductServiceTest {
     private BehaviorService behaviorService;
     private PromotionService promotionService;
     private ProductService service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        // listPage 内部用 LambdaQueryWrapper<Category/Product> 拼条件，单测无 Spring 上下文，
+        // 须手动初始化 lambda 缓存；否则本类单独运行或排在其他测试类之前时会抛
+        // "can not find lambda cache"（此前靠其他测试类先初始化才偶然通过，属顺序依赖）。
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, Category.class);
+        TableInfoHelper.initTableInfo(assistant, Product.class);
+    }
 
     @BeforeEach
     void setUp() {

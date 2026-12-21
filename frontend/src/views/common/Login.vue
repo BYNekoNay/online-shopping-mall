@@ -7,7 +7,13 @@
           <el-input v-model="form.username" placeholder="请输入用户名" :prefix-icon="User" />
         </el-form-item>
         <el-form-item prop="password">
-          <el-input v-model="form.password" type="password" placeholder="请输入密码" :prefix-icon="Lock" show-password />
+          <el-input
+            v-model="form.password"
+            type="password"
+            placeholder="请输入密码"
+            :prefix-icon="Lock"
+            show-password
+          />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" style="width: 100%" :loading="loading" @click="handleLogin">登录</el-button>
@@ -90,7 +96,12 @@ async function handleLogin() {
     // （原实现直接 router.push(route.query.redirect)：外部 URL / 越权路径会被带去 403 或空白页）
     let target = fallback
     const rawRedirect = Array.isArray(route.query.redirect) ? route.query.redirect[0] : route.query.redirect
-    if (rawRedirect && typeof rawRedirect === 'string' && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+    if (
+      rawRedirect &&
+      typeof rawRedirect === 'string' &&
+      rawRedirect.startsWith('/') &&
+      !rawRedirect.startsWith('//')
+    ) {
       try {
         const resolved = router.resolve(rawRedirect)
         const matched = resolved.matched || []

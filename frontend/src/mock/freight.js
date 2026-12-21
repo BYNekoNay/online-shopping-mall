@@ -14,7 +14,8 @@ export default [
           name: '默认模板',
           defaultFee: 10,
           freeShippingThreshold: 99,
-          regionRuleJson: '[{"regions":["四川","广东"],"firstUnitPrice":10,"firstUnit":1,"additionalUnitPrice":5,"additionalUnit":1}]',
+          regionRuleJson:
+            '[{"regions":["四川","广东"],"firstUnitPrice":10,"firstUnit":1,"additionalUnitPrice":5,"additionalUnit":1}]',
           status: 1
         }
       ]

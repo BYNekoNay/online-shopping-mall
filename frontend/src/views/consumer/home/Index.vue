@@ -53,12 +53,7 @@
         <span class="section-sub">按需浏览商品</span>
       </div>
       <div class="category-grid">
-        <div
-          v-for="cat in categories"
-          :key="cat.id"
-          class="category-card card-hover"
-          @click="goCategory(cat.id)"
-        >
+        <div v-for="cat in categories" :key="cat.id" class="category-card card-hover" @click="goCategory(cat.id)">
           <div class="category-icon">{{ categoryEmoji(cat.name) }}</div>
           <span class="category-name">{{ cat.name }}</span>
         </div>

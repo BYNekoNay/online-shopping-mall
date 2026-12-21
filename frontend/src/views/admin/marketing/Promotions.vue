@@ -33,7 +33,9 @@
       @confirm="submit"
     >
       <el-form :model="form" label-width="100px">
-        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="50" show-word-limit /></el-form-item>
+        <el-form-item label="名称" required
+          ><el-input v-model="form.name" maxlength="50" show-word-limit
+        /></el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type" placeholder="选择类型">
             <el-option label="限时折扣" :value="1" />
@@ -66,10 +68,20 @@
         <!-- 审计修复（P1-5）：满赠（type=3）规则此前未提供任何输入项，ruleJson 恒为空 {} -->
         <!-- 第8批 P0：19 位雪花 ID 必须用字符串输入，避免 el-input-number 的 JS Number 精度截断 -->
         <el-form-item label="赠品商品ID" v-if="form.type === 3">
-          <el-input v-model.trim="form.giftProductId" maxlength="19" inputmode="numeric" placeholder="请输入赠品商品 ID（数字字符串）" />
+          <el-input
+            v-model.trim="form.giftProductId"
+            maxlength="19"
+            inputmode="numeric"
+            placeholder="请输入赠品商品 ID（数字字符串）"
+          />
         </el-form-item>
         <el-form-item label="赠品SKU ID" v-if="form.type === 3">
-          <el-input v-model.trim="form.giftSkuId" maxlength="19" inputmode="numeric" placeholder="请输入赠品 SKU ID（数字字符串）" />
+          <el-input
+            v-model.trim="form.giftSkuId"
+            maxlength="19"
+            inputmode="numeric"
+            placeholder="请输入赠品 SKU ID（数字字符串）"
+          />
         </el-form-item>
         <el-form-item label="赠送数量" v-if="form.type === 3">
           <el-input-number v-model="form.giftQuantity" :min="1" :max="99" />
@@ -78,10 +90,20 @@
           <el-input-number v-model="form.packagePrice" :min="0.01" :step="1" :precision="2" />
         </el-form-item>
         <el-form-item label="开始时间" required>
-          <el-date-picker v-model="form.startTime" type="datetime" format="YYYY-MM-DD HH:mm:ss" value-format="YYYY-MM-DDTHH:mm:ss" />
+          <el-date-picker
+            v-model="form.startTime"
+            type="datetime"
+            format="YYYY-MM-DD HH:mm:ss"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+          />
         </el-form-item>
         <el-form-item label="结束时间" required>
-          <el-date-picker v-model="form.endTime" type="datetime" format="YYYY-MM-DD HH:mm:ss" value-format="YYYY-MM-DDTHH:mm:ss" />
+          <el-date-picker
+            v-model="form.endTime"
+            type="datetime"
+            format="YYYY-MM-DD HH:mm:ss"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+          />
         </el-form-item>
       </el-form>
     </AppDialog>
@@ -192,8 +214,7 @@ function editRow(row) {
 
 // 审计修复（P1-5）：type=3（满赠）此前恒返回 '{}'，等于创建了一张永不生效的促销
 function buildRuleJson() {
-  const { type, discountPercent, threshold, reduce, giftProductId, giftSkuId, giftQuantity, packagePrice } =
-    form.value
+  const { type, discountPercent, threshold, reduce, giftProductId, giftSkuId, giftQuantity, packagePrice } = form.value
   if (type === 1) return JSON.stringify({ discountPercent })
   if (type === 2) return JSON.stringify({ threshold, reduce })
   if (type === 3) {

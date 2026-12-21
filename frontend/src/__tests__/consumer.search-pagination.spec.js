@@ -133,9 +133,7 @@ describe('consumer/search/Index.vue 分页与计数（永久回归）', () => {
     await wrapper.find('.stub-page-3').trigger('click')
     await flushPromises()
 
-    expect(searchProductsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pageNum: 3, pageSize: 12 })
-    )
+    expect(searchProductsMock).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 3, pageSize: 12 }))
     wrapper.unmount()
   })
 

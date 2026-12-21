@@ -43,7 +43,12 @@
         :key="item.productId"
         style="margin-bottom: 20px"
       >
-        <el-card class="product-card-modern" :body-style="{ padding: '0px' }" shadow="never" @click="handleClick(item, index)">
+        <el-card
+          class="product-card-modern"
+          :body-style="{ padding: '0px' }"
+          shadow="never"
+          @click="handleClick(item, index)"
+        >
           <div class="card-image-wrap">
             <img
               :src="resolvedSrc(item)"
@@ -55,12 +60,7 @@
             />
             <span v-if="tagOf(item)" class="card-tag">{{ tagOf(item) }}</span>
             <!-- 可解释推荐：推荐来源角标（algorithmType / reason），tooltip 展示匹配度 -->
-            <span
-              v-if="reasonOf(item)"
-              class="reason-badge"
-              :class="reasonClass(item)"
-              :title="reasonTitle(item)"
-            >
+            <span v-if="reasonOf(item)" class="reason-badge" :class="reasonClass(item)" :title="reasonTitle(item)">
               {{ reasonOf(item) }}
               <em v-if="matchText(item)" class="reason-match">{{ matchText(item) }}</em>
             </span>
@@ -71,7 +71,17 @@
               title="加入购物车"
               @click.stop="handleAddToCart(item)"
             >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
                 <circle cx="9" cy="21" r="1.4" />
                 <circle cx="19" cy="21" r="1.4" />
                 <path d="M2 2h2.5l2.6 12.4a1.8 1.8 0 0 0 1.8 1.4h9.6a1.8 1.8 0 0 0 1.8-1.4L22 6H5.6" />
@@ -470,7 +480,10 @@ onMounted(loadList)
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 .refresh-btn:hover {
   background: #eef2ff;

@@ -42,7 +42,7 @@ public class LogisticsQueryService {
                                 .orderByDesc(Logistics::getId)
                                 .last("LIMIT 1"));
             }
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             log.warn("[物流查询] 读取物流记录失败 orderId={}（降级模拟轨迹）", orderId, e);
         }
 

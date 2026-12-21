@@ -3,7 +3,9 @@
     <el-card>
       <h3>运费模板</h3>
       <el-form :model="form" label-width="120px" style="max-width: 600px; margin-top: 20px">
-        <el-form-item label="模板名称" required><el-input v-model="form.name" placeholder="如：默认运费模板" /></el-form-item>
+        <el-form-item label="模板名称" required
+          ><el-input v-model="form.name" placeholder="如：默认运费模板"
+        /></el-form-item>
         <el-form-item label="默认运费">
           <el-input-number v-model="form.defaultFee" :min="0" :step="0.5" />
         </el-form-item>

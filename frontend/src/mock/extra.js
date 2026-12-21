@@ -68,7 +68,7 @@ export default [
   {
     url: '/api/admin/users/:id(\\d+)',
     method: 'get',
-    response: () => ok({ id: 1, username: 'user01', nickname: '用户A', role: 1, status: 1 }),
+    response: () => ok({ id: 1, username: 'user01', nickname: '用户A', role: 1, status: 1 })
   },
   {
     url: '/api/admin/users/:id(\\d+)/role',
@@ -298,8 +298,7 @@ export default [
   {
     url: '/api/merchant/products',
     method: 'get',
-    response: ({ query = {} } = {}) =>
-      ok(page([mockProduct], Number(query.pageNum) || 1, Number(query.pageSize) || 10))
+    response: ({ query = {} } = {}) => ok(page([mockProduct], Number(query.pageNum) || 1, Number(query.pageSize) || 10))
   },
   {
     url: '/api/merchant/products',

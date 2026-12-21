@@ -1,0 +1,40 @@
+# FullChainIntegrationTest 专用 profile：真实 MySQL + Redis 环境。
+# 启用方式：mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true
+# 前置：本地 MySQL 建库 mall_test 并导入 V1..V6 + seed-test-data.sql，Redis 在 6379 运行。
+# 无此环境时 FullChainIntegrationTest 由 @EnabledIfSystemProperty 跳过，CI 的 mvn verify 不受影响。
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/mall_test?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  redis:
+    host: localhost
+    port: 6379
+    password: ${REDIS_PASSWORD:}
+    database: 0
+  autoconfigure:
+    exclude: []
+
+jwt:
+  secret: fullchain-test-secret-key-at-least-32-bytes-long
+  expire-seconds: 3600
+
+mall:
+  upload:
+    dir: /tmp/mall-fullchain-uploads
+    base-url: http://localhost:8080/uploads
+  security:
+    # 全链路用例同 JVM 批量注册/登录，放宽 IP 维度限流（仅测试 profile）
+    register-max-per-hour: 1000
+    login-ip-max-attempts: 1000
+
+logging:
+  level:
+    com.pzhu.mall: WARN
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

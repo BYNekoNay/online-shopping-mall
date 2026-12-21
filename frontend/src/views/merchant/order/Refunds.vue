@@ -10,7 +10,9 @@
         </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
-            <el-tag :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : row.status === 3 ? 'info' : 'danger'">
+            <el-tag
+              :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : row.status === 3 ? 'info' : 'danger'"
+            >
               {{ statusMap[row.status] }}
             </el-tag>
           </template>

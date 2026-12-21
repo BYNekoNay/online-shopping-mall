@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { api, expectOk, expectCode } from './helpers/client.js'
-import { createConsumer, createMerchant } from './helpers/accounts.js'
+import { createConsumer, createMerchant, firstSkuId } from './helpers/accounts.js'
 
 describe('order', () => {
   let consumer
@@ -56,15 +56,22 @@ describe('order', () => {
   }, 60_000)
 
   async function createOrder(overrides = {}) {
+    const body = {
+      addressId,
+      productItems: [{ productId, quantity: 1 }],
+      usePoints: false,
+      requestId: `e2e-order-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      ...overrides,
+    }
+    // 后端 P1-7：有 SKU 的商品下单必须传 skuId，缺省时补第一个规格
+    if (Array.isArray(body.productItems)) {
+      for (const item of body.productItems) {
+        if (item.skuId == null) item.skuId = await firstSkuId(item.productId, consumer.session.token)
+      }
+    }
     const resp = await api('POST', '/orders', {
       token: consumer.session.token,
-      body: {
-        addressId,
-        productItems: [{ productId, quantity: 1 }],
-        usePoints: false,
-        requestId: `e2e-order-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        ...overrides,
-      },
+      body,
     })
     return resp
   }
@@ -80,7 +87,10 @@ describe('order', () => {
   })
 
   it('ORDER-02 购物车结算下单成功', async () => {
-    await api('POST', '/cart', { token: consumer.session.token, body: { productId: 101, quantity: 1 } })
+    await api('POST', '/cart', {
+      token: consumer.session.token,
+      body: { productId: 101, skuId: await firstSkuId(101, consumer.session.token), quantity: 1 },
+    })
     const cartList = expectOk(await api('GET', '/cart', { token: consumer.session.token }), '购物车列表')
     const selectedItems = cartList.filter((i) => i.selected === 1).map((i) => i.id)
     const resp = await api('POST', '/orders', {
@@ -211,7 +221,8 @@ describe('order', () => {
   })
 
   it('ORDER-13 库存不足下单返回 40001', async () => {
-    const resp = await createOrder({ productItems: [{ productId: 100, quantity: 999999 }] })
+    // 9999 为参数校验上限内数量，仍远超库存，应触发库存不足 40001 而非参数错误
+    const resp = await createOrder({ productItems: [{ productId: 100, quantity: 9999 }] })
     expectCode(resp, 40001)
   })
 
@@ -258,6 +269,8 @@ describe('order', () => {
   it('ORDER-17 退款金额不超过订单项 price×quantity 上限（行级校验）', async () => {
     const created = expectOk(await createOrder({ productItems: [{ productId, quantity: 2 }] }), '下单')
     const orderId = created[0].orderId
+    // 退款申请要求订单已支付，先模拟支付再走退款上限校验
+    expectOk(await api('POST', `/orders/${orderId}/pay`, { token: consumer.session.token, body: { payType: 2 } }), '模拟支付')
     const detail = expectOk(await api('GET', `/orders/${orderId}`, { token: consumer.session.token }), '订单详情')
     const item = detail.items[0]
     const maxRefund = Number(item.price) * Number(item.quantity)

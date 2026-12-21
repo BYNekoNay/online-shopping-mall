@@ -225,7 +225,7 @@ public class UploadController {
                 }
             } catch (BusinessException e) {
                 throw e;
-            } catch (Exception e) {
+            } catch (java.io.IOException | RuntimeException e) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "图片解码失败，请上传合法图片");
             }
         }
