@@ -230,9 +230,6 @@ public class RecommendRefreshTask {
                             .match(RedisKeyPrefix.RECOMMEND + ":*")
                             .count(500)
                             .build());
-            if (cursor == null) {
-                return;
-            }
             java.util.List<String> batch = new java.util.ArrayList<>(EVICT_BATCH_SIZE);
             int totalDeleted = 0;
             try {
@@ -254,8 +251,8 @@ public class RecommendRefreshTask {
             } finally {
                 try {
                     cursor.close();
-                } catch (Exception ignored) {
-                    // 忽略游标关闭异常
+                } catch (RuntimeException closeEx) {
+                    log.debug("[推荐-定时任务] 关闭 SCAN 游标失败", closeEx);
                 }
             }
             if (totalDeleted > 0) {
