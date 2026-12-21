@@ -101,7 +101,8 @@ class AccountStatusServiceTest {
     @Test
     void isActive_redisDown_fallsBackToDb() {
         // Redis 读异常时降级查库，功能正确性优先
-        when(valueOps.get(anyString())).thenThrow(new RuntimeException("redis down"));
+        when(valueOps.get(anyString()))
+                .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("redis down"));
         when(userMapper.selectById(1L)).thenReturn(user(1L, 1));
 
         assertTrue(service.isActive(1L));
