@@ -22,8 +22,8 @@ app.use(createPinia())
 app.use(router)
 app.directive('lazy-img', lazyImg)
 
-// 激活页面访问埋点
-pageViewPlugin(router, (data) => request.post('/behavior/page-view', data))
+// 激活页面访问埋点（L-35 修复：静默通道，埋点失败不弹 toast）
+pageViewPlugin(router, (data) => request.post('/behavior/page-view', data, { silent: true }))
 
 // F-2 全局兜底：路由懒加载失败/未捕获 Promise 异常不白屏
 router.onError((error) => {

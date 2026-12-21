@@ -85,6 +85,26 @@ describe('plugins/page-view 埋点排除规则（P1-15）', () => {
     expect(sessionStorage.getItem('current_page_token')).toBe('tk-1')
   })
 
+  it('超长 URL 发送前截断到 255 字符（L-35）', async () => {
+    // L-35 修复：长查询串 fullPath 超过后端 PageViewDTO 的 255 上限时必须截断，
+    // 否则校验失败经共享拦截器弹 toast 且 PV 丢失
+    localStorage.setItem('role', '1')
+    const requestFn = vi.fn().mockResolvedValue(1)
+    const longPath = `/search?keyword=${'x'.repeat(400)}`
+    sessionStorage.setItem('last_page_path', `/from?${'y'.repeat(400)}`)
+
+    const router = createRouterStub()
+    pageViewPlugin(router, requestFn)
+    router.hooks.afterEach({ path: '/search', fullPath: longPath })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(requestFn).toHaveBeenCalledTimes(1)
+    const payload = requestFn.mock.calls[0][0]
+    expect(payload.pagePath).toHaveLength(255)
+    expect(payload.pagePath.startsWith('/search?keyword=')).toBe(true)
+    expect(payload.referrerPage).toHaveLength(255)
+  })
+
   it('无有效 page_view_id 时 leave 也清理页面标记（避免同页重访被去重漏报）', async () => {
     sessionStorage.setItem('current_page_path', '/product/9')
     sessionStorage.setItem('current_page_enter_time', new Date().toISOString())

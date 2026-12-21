@@ -50,7 +50,8 @@ class ProductControllerTest {
         var vo = new ProductVO();
         vo.setId(1L);
         vo.setName("手机A");
-        when(productService.listPage(any())).thenReturn(
+        // F-15 修复：消费者列表走 consumerView=true（过滤冻结店铺商品）
+        when(productService.listPage(any(), eq(true))).thenReturn(
                 new com.pzhu.mall.common.result.PageResult<>(1L, 1, 10, 1L, List.of(vo)));
 
         Result<?> result = controller.list(query);
@@ -59,20 +60,20 @@ class ProductControllerTest {
         verify(productService).listPage(argThat(q ->
                 "手机".equals(q.getKeyword())
                         && q.getMinPrice().compareTo(new BigDecimal("100")) == 0
-                        && q.getMaxPrice().compareTo(new BigDecimal("500")) == 0));
+                        && q.getMaxPrice().compareTo(new BigDecimal("500")) == 0), eq(true));
     }
 
     @Test
     void search_alias_delegatesToList() {
         // PC-02：/search 别名等价 list
         var query = new com.pzhu.mall.modules.product.dto.ProductQueryDTO();
-        when(productService.listPage(any())).thenReturn(
+        when(productService.listPage(any(), eq(true))).thenReturn(
                 new com.pzhu.mall.common.result.PageResult<>(0L, 1, 10, 0L, List.of()));
 
         Result<?> r = controller.search(query);
 
         assertEquals(0, r.getCode());
-        verify(productService).listPage(query);
+        verify(productService).listPage(query, true);
     }
 
     @Test

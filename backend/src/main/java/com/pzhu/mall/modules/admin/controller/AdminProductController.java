@@ -37,6 +37,9 @@ public class AdminProductController {
     @Resource
     private com.pzhu.mall.modules.admin.service.OperationLogService operationLogService;
 
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     @Operation(summary = "商品列表")
     @GetMapping
     public Result<PageResult<ProductVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
@@ -64,6 +67,17 @@ public class AdminProductController {
         // R3-C1: 仅 PENDING 状态可审核
         if (product.getStatus() != ProductStatus.PENDING.getCode()) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
+        }
+        // F-15 修复：审核通过前校验店铺营业状态（status=1 且未删除）。
+        // 原实现不查店铺，冻结店铺的 PENDING 商品被审核通过即变 ONLINE，出现在搜索/推荐且可加购，
+        // 冻结隔离被部分绕过。驳回不受此限（冻结店铺商品仍可驳回清理）。
+        if (Boolean.TRUE.equals(dto.getApproved())) {
+            var shop = product.getShopId() != null && shopMapper != null
+                    ? shopMapper.selectById(product.getShopId()) : null;
+            if (shop == null || !Integer.valueOf(1).equals(shop.getStatus())
+                    || Integer.valueOf(1).equals(shop.getIsDeleted())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺不存在或已冻结，商品不能审核通过");
+            }
         }
         int newStatus = Boolean.TRUE.equals(dto.getApproved()) ? ProductStatus.ONLINE.getCode() : ProductStatus.REJECTED.getCode();
         // R3-C2: 原子更新 WHERE status=PENDING

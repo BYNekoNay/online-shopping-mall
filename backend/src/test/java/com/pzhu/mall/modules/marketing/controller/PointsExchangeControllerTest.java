@@ -60,7 +60,7 @@ class PointsExchangeControllerTest {
         var result = controller.exchange(dto);
 
         assertEquals(0, result.getCode());
-        verify(pointsExchangeService).exchange(100L, 1L, 1);
+        verify(pointsExchangeService).exchange(100L, 1L, 1, null);
     }
 
     @Test
@@ -73,7 +73,21 @@ class PointsExchangeControllerTest {
 
         controller.exchange(dto);
 
-        verify(pointsExchangeService).exchange(100L, 2L, 3);
+        verify(pointsExchangeService).exchange(100L, 2L, 3, null);
+    }
+
+    @Test
+    void exchange_withRequestId_passesThrough() {
+        // F-13 修复：客户端幂等 requestId 必须透传到服务层
+        LoginUserContext.set(100L, 1);
+        PointsExchangeController.ExchangeDTO dto = new PointsExchangeController.ExchangeDTO();
+        dto.setGoodsId(2L);
+        dto.setQuantity(1);
+        dto.setRequestId("req-abc-123");
+
+        controller.exchange(dto);
+
+        verify(pointsExchangeService).exchange(100L, 2L, 1, "req-abc-123");
     }
 
     @Test

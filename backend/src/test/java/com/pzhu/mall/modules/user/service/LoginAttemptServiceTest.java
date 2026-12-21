@@ -182,4 +182,41 @@ class LoginAttemptServiceTest {
 
         verify(stringRedisTemplate).delete(RedisKeyPrefix.LOGIN_FAIL + ":user:ip:unknown");
     }
+
+    // ==================== F-09：改密限速（userId + IP） ====================
+
+    @Test
+    void recordChangePasswordFailure_usesPwdKeyWithUserIdAndIp() {
+        service.recordChangePasswordFailure(42L);
+
+        List<List> keys = captureKeysOfExecuteCalls(1);
+        assertEquals(RedisKeyPrefix.LOGIN_FAIL + ":pwd:42:unknown", keys.get(0).get(0));
+    }
+
+    @Test
+    void checkChangePasswordAllowed_atThreshold_throws() {
+        // 失败计数达到 5 次阈值 → 锁定拒绝
+        var valueOps = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(RedisKeyPrefix.LOGIN_FAIL + ":pwd:42:unknown")).thenReturn("5");
+
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class,
+                () -> service.checkChangePasswordAllowed(42L));
+    }
+
+    @Test
+    void checkChangePasswordAllowed_belowThreshold_passes() {
+        var valueOps = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(RedisKeyPrefix.LOGIN_FAIL + ":pwd:42:unknown")).thenReturn("4");
+
+        assertDoesNotThrow(() -> service.checkChangePasswordAllowed(42L));
+    }
+
+    @Test
+    void clearChangePassword_deletesPwdKey() {
+        service.clearChangePassword(42L);
+
+        verify(stringRedisTemplate).delete(RedisKeyPrefix.LOGIN_FAIL + ":pwd:42:unknown");
+    }
 }

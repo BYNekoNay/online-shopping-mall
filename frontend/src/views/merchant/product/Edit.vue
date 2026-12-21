@@ -293,12 +293,23 @@ async function handleSubmit() {
       // 审计修复（P1-1）：把已有 SKU 的 id 一并回传，服务端原地更新而非软删重建
       skus: normalizedSkus
     }
+    // L-34 修复：按后端返回的 status 提示。已上架商品编辑后会被退回待审核（status=2），
+    // 新建商品同样先进入待审核；原实现一律弹"更新成功/发布成功"，商家改个错别字商品即
+    // 下线待审而不自知。
     if (isEdit.value) {
-      await request.updateProduct(route.query.id, payload)
-      ElMessage.success('更新成功')
+      const updated = await request.updateProduct(route.query.id, payload)
+      if (Number(updated?.status) === 2) {
+        ElMessage.success('已提交审核，审核通过后上架')
+      } else {
+        ElMessage.success('更新成功')
+      }
     } else {
-      await request.createProduct(payload)
-      ElMessage.success('发布成功')
+      const created = await request.createProduct(payload)
+      if (Number(created?.status) === 2) {
+        ElMessage.success('已提交审核，审核通过后上架')
+      } else {
+        ElMessage.success('发布成功')
+      }
     }
     router.push('/merchant/products')
   } catch {

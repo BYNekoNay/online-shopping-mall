@@ -284,8 +284,8 @@ class MainChainIntegrationTest {
         // ==================== 5. 支付 ====================
         when(orderMapper.selectById(55L)).thenReturn(dbOrder);
         when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
-        // H-4 修复适配：单规格商品支付走商品级原子扣减
-        when(productMapper.deductStock(10L, 2)).thenReturn(true);
+        // H-4 修复适配：单规格商品支付走商品级原子扣减（F-14 后为快照语义 deductStockForOrder）
+        when(productMapper.deductStockForOrder(10L, 2)).thenReturn(true);
         when(orderMapper.update(isNull(), any())).thenAnswer(inv -> {
             dbOrder.setStatus(1); // 模拟原子 UPDATE 成功：待付款 → 待发货
             return 1;

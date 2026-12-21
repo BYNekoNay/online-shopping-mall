@@ -35,6 +35,7 @@ class AdminProductControllerTest {
     private ProductMapper productMapper;
     private ProductService productService;
     private OperationLogService operationLogService;
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
     private AdminProductController controller;
 
     @BeforeAll
@@ -51,10 +52,14 @@ class AdminProductControllerTest {
         productMapper = mock(ProductMapper.class);
         productService = mock(ProductService.class);
         operationLogService = mock(OperationLogService.class);
+        shopMapper = mock(com.pzhu.mall.modules.shop.mapper.ShopMapper.class);
+        // F-15 修复：审核通过须校验店铺营业状态，默认店铺 10 营业中
+        when(shopMapper.selectById(10L)).thenReturn(shop(10L, 1));
         controller = new AdminProductController();
         inject(controller, "productMapper", productMapper);
         inject(controller, "productService", productService);
         inject(controller, "operationLogService", operationLogService);
+        inject(controller, "shopMapper", shopMapper);
         LoginUserContext.set(1L, 3);
     }
 
@@ -129,12 +134,64 @@ class AdminProductControllerTest {
         assertThrows(BusinessException.class, () -> controller.audit(1L, dto));
     }
 
+    @Test
+    void audit_approveFrozenShop_throws() {
+        // F-15：冻结店铺（status=0）的待审核商品不得审核通过（原实现可绕过冻结直接上架）
+        Product p = product(1L, ProductStatus.PENDING.getCode());
+        when(productMapper.selectById(1L)).thenReturn(p);
+        when(shopMapper.selectById(10L)).thenReturn(shop(10L, 0));
+
+        AdminProductController.AuditDTO dto = new AdminProductController.AuditDTO();
+        dto.setApproved(true);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.audit(1L, dto));
+        assertTrue(ex.getMessage().contains("冻结"));
+        verify(productMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void audit_approveMissingShop_throws() {
+        // F-15：店铺不存在（已删除）同样不得审核通过
+        Product p = product(1L, ProductStatus.PENDING.getCode());
+        when(productMapper.selectById(1L)).thenReturn(p);
+        when(shopMapper.selectById(10L)).thenReturn(null);
+
+        AdminProductController.AuditDTO dto = new AdminProductController.AuditDTO();
+        dto.setApproved(true);
+
+        assertThrows(BusinessException.class, () -> controller.audit(1L, dto));
+        verify(productMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void audit_rejectFrozenShop_succeeds() {
+        // F-15：驳回不受店铺状态限制（冻结店铺商品仍可驳回清理）
+        Product p = product(1L, ProductStatus.PENDING.getCode());
+        when(productMapper.selectById(1L)).thenReturn(p);
+        when(shopMapper.selectById(10L)).thenReturn(shop(10L, 0));
+        when(productMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        AdminProductController.AuditDTO dto = new AdminProductController.AuditDTO();
+        dto.setApproved(false);
+
+        assertDoesNotThrow(() -> controller.audit(1L, dto));
+    }
+
     private static Product product(Long id, int status) {
         Product p = new Product();
         p.setId(id);
+        p.setShopId(10L);
         p.setStatus(status);
         p.setIsDeleted(0);
         return p;
+    }
+
+    private static com.pzhu.mall.modules.shop.entity.Shop shop(Long id, int status) {
+        var s = new com.pzhu.mall.modules.shop.entity.Shop();
+        s.setId(id);
+        s.setStatus(status);
+        s.setIsDeleted(0);
+        return s;
     }
 
     private static void inject(Object target, String fieldName, Object value) {

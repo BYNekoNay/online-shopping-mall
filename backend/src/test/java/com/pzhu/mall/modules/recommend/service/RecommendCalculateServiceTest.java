@@ -406,6 +406,151 @@ class RecommendCalculateServiceTest {
         verify(userBehaviorMapper, never()).selectPage(any(Page.class), any());
     }
 
+    // ==================== F-16 / F-17 回归 ====================
+
+    private List<UserBehavior> stubBehaviorsForCacheReuse() {
+        LocalDateTime now = LocalDateTime.now();
+        List<UserBehavior> behaviors = new ArrayList<>();
+        for (long pid = 101; pid <= 106; pid++) {
+            behaviors.add(behavior(1L, pid, 1, now));
+            behaviors.add(behavior(2L, pid, 1, now));
+        }
+        behaviors.add(behavior(3L, 101L, 1, now));
+        behaviors.add(behavior(3L, 107L, 1, now));
+        behaviors.add(behavior(3L, 108L, 1, now));
+        stubBehaviors(behaviors);
+        return behaviors;
+    }
+
+    @Test
+    void calculateForUser_reusesCachedMatrix_withoutReloadingBehaviors() {
+        // F-17：批量增量已构建矩阵后，单用户刷新复用缓存矩阵只算该用户，不再全表加载行为
+        ProductMapper productMapper = mock(ProductMapper.class);
+        RecommendResultService resultService = mock(RecommendResultService.class);
+        inject(service, "productMapper", productMapper);
+        inject(service, "recommendResultService", resultService);
+        List<UserBehavior> behaviors = stubBehaviorsForCacheReuse();
+        when(productMapper.selectList(any())).thenReturn(onlineProducts(101L, 108L));
+        when(userBehaviorMapper.selectList(any())).thenReturn(behaviors);
+
+        service.calculateForUsers(new java.util.LinkedHashSet<>(List.of(1L, 2L)));
+        service.calculateForUser(1L);
+
+        // 行为表只在批量计算时加载一次，单用户刷新走缓存
+        verify(userBehaviorMapper, times(1)).selectPage(any(Page.class), any());
+        // 用户 1 被落库两次（批量一次 + 单用户刷新一次），且结果非空
+        verify(resultService, times(2)).replaceForUser(eq(1L), anyList());
+    }
+
+    @Test
+    void computeSimilarProductsBatch_reusesCachedMatrix() {
+        // F-17：缓存矩阵可用时在线相似批量计算不再全表加载行为
+        ProductMapper productMapper = mock(ProductMapper.class);
+        inject(service, "productMapper", productMapper);
+        inject(service, "recommendResultService", mock(RecommendResultService.class));
+        stubBehaviorsForCacheReuse();
+        when(productMapper.selectList(any())).thenReturn(onlineProducts(101L, 108L));
+
+        service.calculateForUsers(new java.util.LinkedHashSet<>(List.of(1L)));
+        Map<Long, Map<Long, Double>> result =
+                service.computeSimilarProductsBatch(new java.util.LinkedHashSet<>(List.of(101L)), 5);
+
+        verify(userBehaviorMapper, times(1)).selectPage(any(Page.class), any());
+        assertFalse(result.get(101L).isEmpty(), "复用矩阵应算出相似商品");
+        assertFalse(result.get(101L).containsKey(101L), "不得包含种子商品自身");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void loadAllBehaviorsPaged_descOrder_keepsMostRecent() throws Exception {
+        // F-17：倒序加载 + 截断保留最近 N 条（原升序截断保留最旧数据，新行为进不了矩阵）
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 21, 10, 0);
+        UserBehavior b1 = behavior(1L, 101L, 1, t1);
+        b1.setId(1L);
+        UserBehavior b2 = behavior(1L, 102L, 1, t1.plusMinutes(1));
+        b2.setId(2L);
+        UserBehavior b3 = behavior(1L, 103L, 1, t1.plusMinutes(2));
+        b3.setId(3L);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(userBehaviorMapper.selectPage(any(Page.class), any())).thenAnswer(inv -> {
+            Page<UserBehavior> page = inv.getArgument(0);
+            // 数据库按 (create_time, id) 倒序返回：第一页 [b3, b2]，第二页 [b1]
+            page.setRecords(calls.getAndIncrement() == 0 ? List.of(b3, b2) : List.of(b1));
+            return page;
+        });
+
+        Method m = RecommendCalculateService.class.getDeclaredMethod("loadAllBehaviorsPaged", int.class, long.class);
+        m.setAccessible(true);
+        List<UserBehavior> all = (List<UserBehavior>) m.invoke(service, 2, 100L);
+        assertEquals(List.of(3L, 2L, 1L), all.stream().map(UserBehavior::getId).toList());
+
+        // 截断：maxRows=2 时保留最近 2 条而非最旧 2 条
+        calls.set(0);
+        List<UserBehavior> truncated = (List<UserBehavior>) m.invoke(service, 2, 2L);
+        assertEquals(List.of(3L, 2L), truncated.stream().map(UserBehavior::getId).toList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void pruneTopK_keepsHighestScores() throws Exception {
+        // F-17：相似度行 Top-K 剪枝保留最高分
+        Map<Long, Double> sim = new HashMap<>();
+        for (long i = 1; i <= 60; i++) {
+            sim.put(i, i / 100.0);
+        }
+        Method m = RecommendCalculateService.class.getDeclaredMethod("pruneTopK", Map.class, int.class);
+        m.setAccessible(true);
+        Map<Long, Double> pruned = (Map<Long, Double>) m.invoke(null, sim, 50);
+        assertEquals(50, pruned.size());
+        assertTrue(pruned.containsKey(60L), "最高分必须保留");
+        assertFalse(pruned.containsKey(1L), "最低分应被剪掉");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void capUsersByRating_limitsPairingAndKeepsStrongest() throws Exception {
+        // F-17：单商品配对用户上限（爆款商品配对数不随用户数平方爆炸）
+        Map<Long, Map<Long, Double>> matrix = new HashMap<>();
+        List<Long> users = new ArrayList<>();
+        for (long u = 1; u <= 501; u++) {
+            matrix.put(u, Map.of(9L, u / 1000.0));
+            users.add(u);
+        }
+        Method m = RecommendCalculateService.class.getDeclaredMethod("capUsersByRating", List.class, Map.class, Long.class);
+        m.setAccessible(true);
+        List<Long> capped = (List<Long>) m.invoke(null, users, matrix, 9L);
+        assertEquals(500, capped.size());
+        assertTrue(capped.contains(501L), "评分最高的用户必须保留");
+        assertFalse(capped.contains(1L), "评分最低的用户应被剪掉");
+    }
+
+    @Test
+    void writeSimilarCaches_marksEmptyAndIsolatesFailures() throws Exception {
+        // F-16：无相似商品写空标记；单商品写失败不中断整批
+        var redis = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        var zsetOps = mock(org.springframework.data.redis.core.ZSetOperations.class);
+        var valueOps = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redis.opsForZSet()).thenReturn(zsetOps);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        // 商品 1 的临时键写入失败（模拟 Redis 抖动），其余商品应继续处理
+        doThrow(new RuntimeException("redis jitter")).when(zsetOps)
+                .add(argThat((String k) -> k != null && k.startsWith("mall:recommend:similar:1:tmp:")), anySet());
+        inject(service, "stringRedisTemplate", redis);
+
+        Map<Long, Map<Long, Double>> similarity = new HashMap<>();
+        similarity.put(1L, Map.of(2L, 0.9));
+        similarity.put(3L, Map.of());
+        Method m = RecommendCalculateService.class.getDeclaredMethod("writeSimilarCaches", Map.class, java.util.Set.class);
+        m.setAccessible(true);
+        m.invoke(service, similarity, new java.util.LinkedHashSet<>(List.of(1L, 2L, 3L)));
+
+        // 商品 2（无相似条目）与商品 3（空相似）均写空标记，且清掉陈旧相似缓存键
+        verify(valueOps).set(eq("mall:recommend:similar:empty:2"), eq("1"), any(java.time.Duration.class));
+        verify(valueOps).set(eq("mall:recommend:similar:empty:3"), eq("1"), any(java.time.Duration.class));
+        verify(redis).delete("mall:recommend:similar:2");
+        verify(redis).delete("mall:recommend:similar:3");
+    }
+
     // ==================== helpers ====================
 
     private static Product onlineProduct(Long id, Long categoryId) {

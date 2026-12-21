@@ -10,6 +10,17 @@
  */
 const PAGE_VIEW_SESSION_KEY = 'page_view_session_id'
 
+// L-35 修复：后端 PageViewDTO 对 pagePath/referrerPage 的上限为 255 字符，
+// 长查询串页面（筛选参数多时 fullPath 很容易超限）原样上报会被校验拒绝并经共享拦截器
+// 给用户弹错误 toast、PV 同时丢失。发送前统一截断到上限内（埋点口径保留路径主体即可）。
+const MAX_PAGE_PATH_LENGTH = 255
+
+function truncatePagePath(value) {
+  if (!value) return ''
+  const text = String(value)
+  return text.length > MAX_PAGE_PATH_LENGTH ? text.slice(0, MAX_PAGE_PATH_LENGTH) : text
+}
+
 function getOrCreateSessionId() {
   let sid = localStorage.getItem(PAGE_VIEW_SESSION_KEY)
   if (!sid) {
@@ -46,8 +57,9 @@ function reportPageEnter(to, requestFn) {
 
   requestFn({
     sessionId: getOrCreateSessionId(),
-    pagePath: to.fullPath,
-    referrerPage: sessionStorage.getItem('last_page_path') || ''
+    // L-35 修复：发送前截断到后端 255 字符上限，避免校验失败弹 toast 且 PV 丢失
+    pagePath: truncatePagePath(to.fullPath),
+    referrerPage: truncatePagePath(sessionStorage.getItem('last_page_path') || '')
   })
     .then((id) => {
       if (seq !== pageViewSeq) return

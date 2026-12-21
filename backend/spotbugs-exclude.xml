@@ -73,4 +73,12 @@
     <Class name="~com\.pzhu\.mall\.modules\.recommend\.service\.RecommendCalculateService" />
     <Method name="~compute(User|Item)Similarity" />
   </Match>
+  <!-- F-07：OrderService.createOrder 外层 RuntimeException 兜底为有意边界捕获——
+       幂等键已写入后任一未预料异常都须清理键（全失败）或保留已成功订单（部分成功），
+       所有路径均记录日志并重抛/包装为业务异常，不存在静默吞异常 -->
+  <Match>
+    <Bug pattern="REC_CATCH_EXCEPTION" />
+    <Class name="~com\.pzhu\.mall\.modules\.order\.service\.OrderService" />
+    <Method name="createOrder" />
+  </Match>
 </FindBugsFilter>

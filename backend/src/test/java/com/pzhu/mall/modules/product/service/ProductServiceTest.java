@@ -48,6 +48,7 @@ class ProductServiceTest {
     private com.pzhu.mall.modules.product.mapper.ReviewMapper reviewMapper;
     private BehaviorService behaviorService;
     private PromotionService promotionService;
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
     private ProductService service;
 
     @BeforeAll
@@ -58,6 +59,8 @@ class ProductServiceTest {
         var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, Category.class);
         TableInfoHelper.initTableInfo(assistant, Product.class);
+        // F-15 修复：listPage 消费者视角按 Shop 的 LambdaQueryWrapper 查营业店铺，须初始化其 lambda 缓存
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.mall.modules.shop.entity.Shop.class);
     }
 
     @BeforeEach
@@ -81,6 +84,10 @@ class ProductServiceTest {
         inject(service, "reviewMapper", reviewMapper);
         inject(service, "behaviorService", behaviorService);
         inject(service, "promotionService", promotionService);
+        // F-15 修复：详情/列表的店铺营业校验，默认任意店铺营业中，具体用例再覆盖冻结/缺失
+        shopMapper = mock(com.pzhu.mall.modules.shop.mapper.ShopMapper.class);
+        when(shopMapper.selectById(anyLong())).thenAnswer(inv -> activeShop(inv.getArgument(0)));
+        inject(service, "shopMapper", shopMapper);
         when(promotionService.matchActive(any())).thenReturn(Collections.emptyList());
     }
 
@@ -141,14 +148,52 @@ class ProductServiceTest {
 
     @Test
     void getDetail_consumerView_offlineProduct_throws() {
-        // P-01 修复验证：消费者视角直链访问下架/待审核商品 → PRODUCT_OFFLINE_ORDER
+        // P-01 修复验证：消费者视角直链访问下架/待审核商品 → 下架错误
+        // L-33 修复：查看场景错误码由 PRODUCT_OFFLINE_ORDER(40002,"无法下单") 改为 PRODUCT_OFFLINE(30002)
         Product p = product(1L, 2); // status=2 下架
         when(productMapper.selectById(1L)).thenReturn(p);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.getDetail(1L, true));
-        assertEquals(ErrorCode.PRODUCT_OFFLINE_ORDER.getCode(), ex.getCode());
+        assertEquals(ErrorCode.PRODUCT_OFFLINE.getCode(), ex.getCode());
         // 下架商品不记浏览行为
         verify(behaviorService, never()).record(anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void getDetail_consumerView_frozenShop_throwsOffline() {
+        // F-15：店铺冻结时其上架商品详情同样按已下架处理（30002）
+        Product p = product(1L, 1);
+        when(productMapper.selectById(1L)).thenReturn(p);
+        var frozen = activeShop(5L);
+        frozen.setStatus(0);
+        when(shopMapper.selectById(5L)).thenReturn(frozen);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.getDetail(1L, true));
+        assertEquals(ErrorCode.PRODUCT_OFFLINE.getCode(), ex.getCode());
+        verify(behaviorService, never()).record(anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void getDetail_consumerView_missingShop_throwsOffline() {
+        // F-15：店铺查不到（已删除）不再放行（原实现 shop==null 放行、isDeleted 分支为死分支）
+        Product p = product(1L, 1);
+        when(productMapper.selectById(1L)).thenReturn(p);
+        when(shopMapper.selectById(5L)).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.getDetail(1L, true));
+        assertEquals(ErrorCode.PRODUCT_OFFLINE.getCode(), ex.getCode());
+    }
+
+    @Test
+    void getDetail_merchantView_frozenShop_stillVisible() {
+        // F-15：商家视角不受店铺冻结影响（商家仍需管理自家商品）
+        Product p = product(1L, 1);
+        when(productMapper.selectById(1L)).thenReturn(p);
+        var frozen = activeShop(5L);
+        frozen.setStatus(0);
+        when(shopMapper.selectById(5L)).thenReturn(frozen);
+
+        assertNotNull(service.getDetail(1L, false));
     }
 
     @Test
@@ -260,6 +305,69 @@ class ProductServiceTest {
         service.listPage(query);
 
         verify(productMapper).selectPage(any(Page.class), any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listPage_consumerView_filtersByActiveShops() {
+        // F-15：消费者列表必须按营业店铺集合过滤（冻结店铺商品不出现在搜索结果）
+        ProductQueryDTO query = new ProductQueryDTO();
+        query.setPageNum(1);
+        query.setPageSize(10);
+        query.setStatus(1);
+        when(shopMapper.selectList(any())).thenReturn(List.of(activeShop(5L), activeShop(6L)));
+        Page<Product> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        page.setTotal(0);
+        when(productMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listPage(query, true);
+
+        org.mockito.ArgumentCaptor<LambdaQueryWrapper<Product>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(productMapper).selectPage(any(Page.class), captor.capture());
+        String segment = captor.getValue().getSqlSegment();
+        assertTrue(segment.toLowerCase().contains("shop_id in"), "实际: " + segment);
+        assertTrue(captor.getValue().getParamNameValuePairs().values().containsAll(List.of(5L, 6L)),
+                "应按营业店铺集合过滤: " + captor.getValue().getParamNameValuePairs().values());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listPage_consumerView_noActiveShops_returnsEmptyCondition() {
+        // F-15：无营业店铺时以恒假条件返回空页（不生成非法空 IN）
+        ProductQueryDTO query = new ProductQueryDTO();
+        query.setPageNum(1);
+        query.setPageSize(10);
+        when(shopMapper.selectList(any())).thenReturn(Collections.emptyList());
+        Page<Product> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        page.setTotal(0);
+        when(productMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listPage(query, true);
+
+        org.mockito.ArgumentCaptor<LambdaQueryWrapper<Product>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(productMapper).selectPage(any(Page.class), captor.capture());
+        assertTrue(captor.getValue().getSqlSegment().contains("1 = 0"),
+                "实际: " + captor.getValue().getSqlSegment());
+    }
+
+    @Test
+    void listPage_merchantView_doesNotFilterShops() {
+        // F-15：商家视角不过滤店铺状态（冻结后仍能管理自家商品），不查店铺表
+        ProductQueryDTO query = new ProductQueryDTO();
+        query.setPageNum(1);
+        query.setPageSize(10);
+        Page<Product> page = new Page<>(1, 10);
+        page.setRecords(Collections.emptyList());
+        page.setTotal(0);
+        when(productMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.listPage(query);
+
+        verify(shopMapper, never()).selectList(any());
     }
 
     @Test
@@ -457,6 +565,7 @@ class ProductServiceTest {
     private static Product product(Long id, Integer status) {
         Product p = new Product();
         p.setId(id);
+        p.setShopId(5L);
         p.setName("商品" + id);
         p.setPrice(new BigDecimal("99.00"));
         p.setStock(10);
@@ -464,6 +573,14 @@ class ProductServiceTest {
         p.setStatus(status);
         p.setIsDeleted(0);
         return p;
+    }
+
+    private static com.pzhu.mall.modules.shop.entity.Shop activeShop(Long id) {
+        var s = new com.pzhu.mall.modules.shop.entity.Shop();
+        s.setId(id);
+        s.setStatus(1);
+        s.setIsDeleted(0);
+        return s;
     }
 
     private static void inject(Object target, String fieldName, Object value) {

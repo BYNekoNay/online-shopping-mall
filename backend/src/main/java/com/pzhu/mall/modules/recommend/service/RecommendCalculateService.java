@@ -90,6 +90,42 @@ public class RecommendCalculateService {
     /** 算法类型：热门兜底 */
     private static final int ALGO_HOT = 4;
 
+    /**
+     * F-17 修复：UserCF 单商品配对的用户数上限。
+     * <p>爆款商品被上万用户交互时，两两配对数按平方爆炸；超过上限时仅保留对该商品评分最高的
+     * {@value} 个用户参与配对（IIF 惩罚仍按全量用户数计算），把单商品配对数钳制在约 12.5 万以内。</p>
+     */
+    private static final int MAX_USERS_PER_ITEM = 500;
+
+    /**
+     * F-17 修复：ItemCF 单用户配对的商品数上限。
+     * <p>重度活跃用户交互上千商品时配对数同样爆炸；超过上限时仅保留该用户评分最高的
+     * {@value} 个商品参与配对（IUF 惩罚仍按全量商品数计算）。</p>
+     */
+    private static final int MAX_ITEMS_PER_USER = 200;
+
+    /**
+     * F-17 修复：相似度矩阵每行保留的 Top-K。
+     * <p>下游实际只用 UserCF Top-{@value #USERCF_K} 近邻与 ItemCF Top-{@value #ITEMCF_M} 相似商品，
+     * 矩阵行保留 {@value} 已留足余量，剪枝显著降低内存与后续排序成本。</p>
+     */
+    private static final int SIMILARITY_TOP_K = 50;
+
+    /** F-17 修复：离线评分矩阵内存缓存有效期（与离线全量任务的每日节奏对齐） */
+    private static final long MATRIX_CACHE_TTL_MILLIS = java.time.Duration.ofHours(24).toMillis();
+
+    /**
+     * F-17 修复：最近一次全量/批量计算的评分矩阵缓存。
+     * <p>单用户准实时刷新（calculateForUser）与在线相似批量计算优先复用该矩阵，
+     * 只重算目标用户/目标商品涉及的相似度行，不再每次全表加载行为并重建双矩阵；
+     * 缓存缺失或过期时回退全量加载并回填缓存。目标用户的新行为在复用前合并进矩阵副本。</p>
+     */
+    private volatile Map<Long, Map<Long, Double>> cachedRatingMatrix;
+
+    private volatile long cachedMatrixAtMillis;
+
+    private final Object matrixCacheLock = new Object();
+
     @Resource
     private UserBehaviorMapper userBehaviorMapper;
 
@@ -122,6 +158,8 @@ public class RecommendCalculateService {
 
         // 2. 构建评分矩阵（稀疏存储：userId -> (productId -> score)）
         Map<Long, Map<Long, Double>> ratingMatrix = buildRatingMatrix(allBehaviors);
+        // F-17 修复：全量矩阵入内存缓存，供单用户刷新与在线相似计算复用
+        cacheRatingMatrix(ratingMatrix);
         int activeUserCount = ratingMatrix.keySet().size();
         log.info("[推荐-全量计算] 构建评分矩阵完成，活跃用户数={}", activeUserCount);
 
@@ -333,9 +371,12 @@ public class RecommendCalculateService {
         Map<Long, Map<Long, Double>> coRate = new HashMap<>();
         for (Map.Entry<Long, List<Long>> itemEntry : itemUsers.entrySet()) {
             Long itemId = itemEntry.getKey();
-            List<Long> users = itemEntry.getValue();
-            // IIF 热门惩罚：1 / ln(1 + |N(i)|)
-            double iif = useIIF ? 1.0 / Math.log(1 + users.size()) : 1.0;
+            List<Long> allUsers = itemEntry.getValue();
+            // IIF 热门惩罚：1 / ln(1 + |N(i)|)（按全量用户数，配对剪枝不改变惩罚口径）
+            double iif = useIIF ? 1.0 / Math.log(1 + allUsers.size()) : 1.0;
+            // F-17 修复：单商品配对上限——爆款商品用户数超限时仅保留评分最高的用户参与配对，
+            // 避免配对数随用户数平方爆炸（保留强信号用户，弱信号配对贡献本就被 IIF 压低）
+            List<Long> users = capUsersByRating(allUsers, ratingMatrix, itemId);
             for (int i = 0; i < users.size(); i++) {
                 for (int j = i + 1; j < users.size(); j++) {
                     Long u = users.get(i);
@@ -361,7 +402,8 @@ public class RecommendCalculateService {
                 double sim = e.getValue() / (userNorm.get(u) * userNorm.get(v));
                 simMap.put(v, sim);
             }
-            similarity.put(u, simMap);
+            // F-17 修复：每行 Top-K 剪枝（下游仅用 Top-USERCF_K 近邻）
+            similarity.put(u, pruneTopK(simMap, SIMILARITY_TOP_K));
         }
 
         return similarity;
@@ -410,13 +452,14 @@ public class RecommendCalculateService {
         // 仅对同一用户交互过的商品对累加内积
         Map<Long, Map<Long, Double>> coRate = new HashMap<>();
         for (Map.Entry<Long, List<Long>> entry : userItems.entrySet()) {
-            List<Long> items = entry.getValue();
             Map<Long, Double> userRatings = ratingMatrix.get(entry.getKey());
-            if (userRatings == null || items.size() < 2) {
+            if (userRatings == null || entry.getValue().size() < 2) {
                 continue;
             }
-            // IUF 活跃用户惩罚：1 / ln(1 + |N(u)|)
-            double iuf = useIUF ? 1.0 / Math.log(1 + items.size()) : 1.0;
+            // IUF 活跃用户惩罚：1 / ln(1 + |N(u)|)（按全量商品数，配对剪枝不改变惩罚口径）
+            double iuf = useIUF ? 1.0 / Math.log(1 + entry.getValue().size()) : 1.0;
+            // F-17 修复：单用户配对上限——重度用户商品数超限时仅保留评分最高的商品参与配对
+            List<Long> items = capItemsByRating(entry.getValue(), userRatings);
             for (int i = 0; i < items.size(); i++) {
                 for (int j = i + 1; j < items.size(); j++) {
                     Long pi = items.get(i);
@@ -447,10 +490,218 @@ public class RecommendCalculateService {
                     simMap.put(pj, sim);
                 }
             }
-            similarity.put(pi, simMap);
+            // F-17 修复：每行 Top-K 剪枝（下游仅用 Top-ITEMCF_M 相似商品）
+            similarity.put(pi, pruneTopK(simMap, SIMILARITY_TOP_K));
         }
 
         return similarity;
+    }
+
+    /**
+     * F-17 修复：相似度行 Top-K 剪枝（保留相似度最高的 k 个，降序）。
+     * <p>行长不超过 k 时原样返回（小矩阵口径与剪枝前完全一致）。</p>
+     */
+    private static Map<Long, Double> pruneTopK(Map<Long, Double> simMap, int k) {
+        if (simMap == null || simMap.size() <= k) {
+            return simMap;
+        }
+        Map<Long, Double> pruned = new LinkedHashMap<>();
+        simMap.entrySet().stream()
+                .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
+                .limit(k)
+                .forEach(e -> pruned.put(e.getKey(), e.getValue()));
+        return pruned;
+    }
+
+    /**
+     * F-17 修复：单商品配对用户剪枝——用户数超过 {@link #MAX_USERS_PER_ITEM} 时，
+     * 按对该商品的评分降序保留前 {@value #MAX_USERS_PER_ITEM} 个（强信号优先，确定性排序）。
+     */
+    private static List<Long> capUsersByRating(List<Long> users,
+                                               Map<Long, Map<Long, Double>> ratingMatrix,
+                                               Long itemId) {
+        if (users == null || users.size() <= MAX_USERS_PER_ITEM) {
+            return users;
+        }
+        List<Long> sorted = new ArrayList<>(users);
+        sorted.sort((a, b) -> Double.compare(
+                ratingMatrix.getOrDefault(b, Map.of()).getOrDefault(itemId, 0.0),
+                ratingMatrix.getOrDefault(a, Map.of()).getOrDefault(itemId, 0.0)));
+        return sorted.subList(0, MAX_USERS_PER_ITEM);
+    }
+
+    /**
+     * F-17 修复：单用户配对商品剪枝——商品数超过 {@link #MAX_ITEMS_PER_USER} 时，
+     * 按该用户评分降序保留前 {@value #MAX_ITEMS_PER_USER} 个。
+     */
+    private static List<Long> capItemsByRating(List<Long> items, Map<Long, Double> userRatings) {
+        if (items == null || items.size() <= MAX_ITEMS_PER_USER) {
+            return items;
+        }
+        List<Long> sorted = new ArrayList<>(items);
+        sorted.sort((a, b) -> Double.compare(
+                userRatings.getOrDefault(b, 0.0), userRatings.getOrDefault(a, 0.0)));
+        return sorted.subList(0, MAX_ITEMS_PER_USER);
+    }
+
+    // ==================== F-17：离线矩阵复用（单用户/单商品行计算） ====================
+
+    /** F-17 修复：全量/批量计算后回填评分矩阵缓存。 */
+    private void cacheRatingMatrix(Map<Long, Map<Long, Double>> ratingMatrix) {
+        if (ratingMatrix == null) {
+            return;
+        }
+        synchronized (matrixCacheLock) {
+            cachedRatingMatrix = ratingMatrix;
+            cachedMatrixAtMillis = System.currentTimeMillis();
+        }
+    }
+
+    /**
+     * F-17 修复：取未过期的缓存矩阵并合并目标用户的最新评分行（浅拷贝外层 Map，
+     * 内层评分 Map 构建后不再修改，可安全共享）。缓存缺失/过期返回 null，调用方回退全量加载。
+     */
+    private Map<Long, Map<Long, Double>> cachedMatrixWithUser(Long userId, Map<Long, Double> freshRatings) {
+        synchronized (matrixCacheLock) {
+            if (cachedRatingMatrix == null
+                    || System.currentTimeMillis() - cachedMatrixAtMillis > MATRIX_CACHE_TTL_MILLIS) {
+                return null;
+            }
+            Map<Long, Map<Long, Double>> merged = new HashMap<>(cachedRatingMatrix);
+            merged.put(userId, freshRatings);
+            cachedRatingMatrix = merged;
+            return merged;
+        }
+    }
+
+    /** F-17 修复：取未过期的缓存矩阵（在线相似批量计算复用），缺失/过期返回 null。 */
+    private Map<Long, Map<Long, Double>> freshCachedMatrix() {
+        Map<Long, Map<Long, Double>> cached = cachedRatingMatrix;
+        if (cached == null || System.currentTimeMillis() - cachedMatrixAtMillis > MATRIX_CACHE_TTL_MILLIS) {
+            return null;
+        }
+        return cached;
+    }
+
+    /**
+     * F-17 修复：只计算目标用户与他人的相似度行（复用离线矩阵，口径与全量
+     * {@link #computeUserSimilarity(Map, boolean)} 一致：IIF 按全量用户数、配对上限与 Top-K 剪枝相同）。
+     */
+    private Map<Long, Double> computeUserSimilarityRow(Map<Long, Map<Long, Double>> ratingMatrix,
+                                                       Long targetUserId, boolean useIIF) {
+        Map<Long, Double> targetRatings = ratingMatrix.get(targetUserId);
+        if (targetRatings == null || targetRatings.isEmpty()) {
+            return Map.of();
+        }
+        // 目标商品的交互用户倒排（仅扫目标商品，复杂度远低于全矩阵两两配对）
+        Map<Long, List<Long>> itemUsers = new HashMap<>();
+        for (Map.Entry<Long, Map<Long, Double>> entry : ratingMatrix.entrySet()) {
+            for (Long itemId : targetRatings.keySet()) {
+                if (entry.getValue().containsKey(itemId)) {
+                    itemUsers.computeIfAbsent(itemId, k -> new ArrayList<>()).add(entry.getKey());
+                }
+            }
+        }
+        double targetNorm = normOf(targetRatings);
+        Map<Long, Double> coRate = new HashMap<>();
+        for (Map.Entry<Long, List<Long>> itemEntry : itemUsers.entrySet()) {
+            Long itemId = itemEntry.getKey();
+            List<Long> allUsers = itemEntry.getValue();
+            double iif = useIIF ? 1.0 / Math.log(1 + allUsers.size()) : 1.0;
+            List<Long> users = capUsersByRating(allUsers, ratingMatrix, itemId);
+            if (!users.contains(targetUserId)) {
+                continue;
+            }
+            double ri = targetRatings.getOrDefault(itemId, 0.0);
+            for (Long v : users) {
+                if (v.equals(targetUserId)) {
+                    continue;
+                }
+                double rj = ratingMatrix.getOrDefault(v, Map.of()).getOrDefault(itemId, 0.0);
+                double productScore = ri * rj * iif;
+                if (productScore > 0) {
+                    coRate.merge(v, productScore, Double::sum);
+                }
+            }
+        }
+        Map<Long, Double> simMap = new HashMap<>();
+        for (Map.Entry<Long, Double> e : coRate.entrySet()) {
+            double denom = targetNorm * normOf(ratingMatrix.getOrDefault(e.getKey(), Map.of()));
+            if (denom > 0) {
+                simMap.put(e.getKey(), e.getValue() / denom);
+            }
+        }
+        return pruneTopK(simMap, SIMILARITY_TOP_K);
+    }
+
+    /**
+     * F-17 修复：只计算目标商品集合的 ItemCF 相似度行（复用离线矩阵，口径与全量
+     * {@link #computeItemSimilarity(Map, boolean)} 一致：商品模长按全矩阵、IUF 按全量商品数、
+     * 配对上限与 Top-K 剪枝相同）。
+     */
+    private Map<Long, Map<Long, Double>> computeItemSimilarityRows(Map<Long, Map<Long, Double>> ratingMatrix,
+                                                                   Set<Long> targetItems, boolean useIUF) {
+        Map<Long, Map<Long, Double>> result = new HashMap<>();
+        if (targetItems == null || targetItems.isEmpty()) {
+            return result;
+        }
+        // 商品模长（全矩阵，与全量计算一致）
+        Map<Long, Double> itemNorm = new HashMap<>();
+        for (Map<Long, Double> userRatings : ratingMatrix.values()) {
+            for (Map.Entry<Long, Double> e : userRatings.entrySet()) {
+                itemNorm.merge(e.getKey(), e.getValue() * e.getValue(), Double::sum);
+            }
+        }
+        itemNorm.replaceAll((k, v) -> Math.sqrt(v));
+
+        // 目标商品 → 交互用户（仅统计配对剪枝后仍含目标商品的用户，与全量配对口径一致）
+        Map<Long, List<Long>> itemUsers = new HashMap<>();
+        Map<Long, List<Long>> cappedItemsByUser = new HashMap<>();
+        Map<Long, Double> iufByUser = new HashMap<>();
+        for (Map.Entry<Long, Map<Long, Double>> entry : ratingMatrix.entrySet()) {
+            List<Long> items = new ArrayList<>(entry.getValue().keySet());
+            iufByUser.put(entry.getKey(), useIUF ? 1.0 / Math.log(1 + items.size()) : 1.0);
+            List<Long> capped = capItemsByRating(items, entry.getValue());
+            cappedItemsByUser.put(entry.getKey(), capped);
+            for (Long itemId : capped) {
+                if (targetItems.contains(itemId)) {
+                    itemUsers.computeIfAbsent(itemId, k -> new ArrayList<>()).add(entry.getKey());
+                }
+            }
+        }
+
+        for (Long targetItem : targetItems) {
+            Map<Long, Double> coRate = new HashMap<>();
+            for (Long userId : itemUsers.getOrDefault(targetItem, List.of())) {
+                Map<Long, Double> userRatings = ratingMatrix.get(userId);
+                double ri = userRatings.getOrDefault(targetItem, 0.0);
+                double iuf = iufByUser.getOrDefault(userId, 1.0);
+                for (Long pj : cappedItemsByUser.getOrDefault(userId, List.of())) {
+                    if (pj.equals(targetItem)) {
+                        continue;
+                    }
+                    double productScore = ri * userRatings.getOrDefault(pj, 0.0) * iuf;
+                    if (productScore > 0) {
+                        coRate.merge(pj, productScore, Double::sum);
+                    }
+                }
+            }
+            Map<Long, Double> simMap = new HashMap<>();
+            double normI = itemNorm.getOrDefault(targetItem, 1.0);
+            for (Map.Entry<Long, Double> e : coRate.entrySet()) {
+                double denom = normI * itemNorm.getOrDefault(e.getKey(), 1.0);
+                if (denom > 0) {
+                    simMap.put(e.getKey(), e.getValue() / denom);
+                }
+            }
+            result.put(targetItem, pruneTopK(simMap, SIMILARITY_TOP_K));
+        }
+        return result;
+    }
+
+    private static double normOf(Map<Long, Double> ratings) {
+        double norm = Math.sqrt(ratings.values().stream().mapToDouble(v -> v * v).sum());
+        return norm > 0 ? norm : 1.0;
     }
 
     // ==================== 热门排序 ====================
@@ -725,26 +976,36 @@ public class RecommendCalculateService {
      * Redis 不可用时仅告警，不影响主流程。
      */
     private void writeSimilarCaches(Map<Long, Map<Long, Double>> itemSimilarity, Set<Long> onlineProductIds) {
-        if (stringRedisTemplate == null || itemSimilarity == null || itemSimilarity.isEmpty()) {
+        if (stringRedisTemplate == null || onlineProductIds == null || onlineProductIds.isEmpty()) {
             return;
         }
+        Map<Long, Map<Long, Double>> similarity = itemSimilarity == null ? Map.of() : itemSimilarity;
         int written = 0;
+        int markedEmpty = 0;
+        int failed = 0;
         String prefix = com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND + ":similar:";
-        try {
-            for (Long pid : onlineProductIds) {
-                Map<Long, Double> sims = itemSimilarity.get(pid);
-                if (sims == null || sims.isEmpty()) {
-                    continue;
-                }
-                List<Map.Entry<Long, Double>> top = sims.entrySet().stream()
+        // F-16 修复：无相似结果的商品写空标记（与 RecommendService 在线负缓存同键），
+        // 原实现直接跳过，在线请求仍会为这些商品反复触发全量 ItemCF 实时计算
+        String emptyPrefix = com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND + ":similar:empty:";
+        for (Long pid : onlineProductIds) {
+            // F-16 修复：单商品写失败只记录并继续整批（原实现抛异常中断整批，
+            // 一个商品的 Redis 抖动会让其余全部商品失去离线缓存）
+            try {
+                Map<Long, Double> sims = similarity.get(pid);
+                List<Map.Entry<Long, Double>> top = sims == null ? List.of() : sims.entrySet().stream()
                         .filter(e -> e.getValue() != null && e.getValue() > 0 && onlineProductIds.contains(e.getKey()))
                         .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
                         .limit(ITEMCF_M)
                         .toList();
+                String key = prefix + pid;
                 if (top.isEmpty()) {
+                    // 清掉上一轮的陈旧相似缓存并写空标记（24h 与相似缓存 TTL 对齐，次日全量重算刷新）
+                    stringRedisTemplate.delete(key);
+                    stringRedisTemplate.opsForValue()
+                            .set(emptyPrefix + pid, "1", java.time.Duration.ofHours(24));
+                    markedEmpty++;
                     continue;
                 }
-                String key = prefix + pid;
                 // 第8批 P1：临时键批量写入 + TTL + 原子 rename 覆盖，避免 delete→add 空窗与无 TTL 陈旧键
                 String tmpKey = key + ":tmp:" + java.util.UUID.randomUUID();
                 try {
@@ -757,6 +1018,8 @@ public class RecommendCalculateService {
                     stringRedisTemplate.opsForZSet().add(tmpKey, tuples);
                     stringRedisTemplate.expire(tmpKey, java.time.Duration.ofHours(24));
                     stringRedisTemplate.rename(tmpKey, key);
+                    // 已有相似结果时清除旧空标记，避免在线路径误判无相似
+                    stringRedisTemplate.delete(emptyPrefix + pid);
                 } catch (Exception ex) {
                     try {
                         stringRedisTemplate.delete(tmpKey);
@@ -766,11 +1029,12 @@ public class RecommendCalculateService {
                     throw ex;
                 }
                 written++;
+            } catch (Exception e) {
+                failed++;
+                log.warn("[推荐-全量计算] 回写相似商品缓存失败 productId={}（继续其余商品，在线请求将回退实时计算）", pid, e);
             }
-            log.info("[推荐-全量计算] 回写相似商品缓存 {} 个商品", written);
-        } catch (Exception e) {
-            log.warn("[推荐-全量计算] 回写相似商品缓存失败（在线请求将回退实时计算）", e);
         }
+        log.info("[推荐-全量计算] 回写相似商品缓存 {} 个商品，空标记 {} 个，失败 {} 个", written, markedEmpty, failed);
     }
 
     /**
@@ -964,13 +1228,6 @@ public class RecommendCalculateService {
             return;
         }
 
-        // 2. 加载全量数据计算相似度（R3: 加阈值检查，超量记录告警）
-        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
-        if (allBehaviors.size() > 100_000) {
-            log.warn("[推荐-单用户计算] 全量行为数据 {} 条，单用户增量计算可能性能不足，建议使用全量重算定时任务", allBehaviors.size());
-        }
-        Map<Long, Map<Long, Double>> fullMatrix = buildRatingMatrix(allBehaviors);
-
         List<Product> allProducts = productMapper.selectList(
                 new LambdaQueryWrapper<Product>()
                         .eq(Product::getStatus, 1)
@@ -978,6 +1235,31 @@ public class RecommendCalculateService {
         );
         Map<Long, Product> productMap = allProducts.stream()
                 .collect(Collectors.toMap(Product::getId, p -> p));
+
+        // F-17 修复：优先复用离线评分矩阵，只重算目标用户涉及的相似度行
+        // （目标用户的 UserCF 行 + 其交互商品的 ItemCF 行），不再为一个用户全表加载行为并重建双矩阵。
+        // 下游 buildUserResults 只消费这两部分（computeUserCFScore 取目标用户行、
+        // computeItemCFScore 取用户交互商品行），与全量计算结果口径一致。
+        Map<Long, Map<Long, Double>> cachedMatrix = cachedMatrixWithUser(userId, userRatings);
+        if (cachedMatrix != null) {
+            Map<Long, Map<Long, Double>> userSim = Map.of(userId,
+                    computeUserSimilarityRow(cachedMatrix, userId, true));
+            Map<Long, Map<Long, Double>> itemSim = computeItemSimilarityRows(
+                    cachedMatrix, userRatings.keySet(), true);
+            List<RecommendResult> cachedResults = buildUserResults(
+                    userId, userRatings, cachedMatrix, userSim, itemSim, allProducts, productMap, null);
+            persistForUser(userId, cachedResults, start);
+            log.info("[推荐-单用户计算] 用户={} 复用离线矩阵完成（未全表加载行为）", userId);
+            return;
+        }
+
+        // 2. 缓存缺失/过期时回退全量加载（R3: 加阈值检查，超量记录告警），并回填矩阵缓存
+        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
+        if (allBehaviors.size() > 100_000) {
+            log.warn("[推荐-单用户计算] 全量行为数据 {} 条，单用户增量计算可能性能不足，建议使用全量重算定时任务", allBehaviors.size());
+        }
+        Map<Long, Map<Long, Double>> fullMatrix = buildRatingMatrix(allBehaviors);
+        cacheRatingMatrix(fullMatrix);
 
         Map<Long, Map<Long, Double>> userSim = computeUserSimilarity(fullMatrix, true);
         Map<Long, Map<Long, Double>> itemSim = computeItemSimilarity(fullMatrix, true);
@@ -1018,6 +1300,8 @@ public class RecommendCalculateService {
             log.warn("[推荐-批量增量] 全量行为数据 {} 条，建议优先使用全量重算定时任务", allBehaviors.size());
         }
         Map<Long, Map<Long, Double>> fullMatrix = buildRatingMatrix(allBehaviors);
+        // F-17 修复：批量增量矩阵同样入缓存，供后续单用户刷新复用
+        cacheRatingMatrix(fullMatrix);
 
         // 2. 单次加载上架商品 + 构建全局相似度矩阵（UserCF/ItemCF 各一次）
         List<Product> allProducts = productMapper.selectList(
@@ -1127,44 +1411,85 @@ public class RecommendCalculateService {
     }
 
     /**
-     * 第10批 P1：基于主键 id > lastId 的游标分页加载行为数据（关闭 COUNT(*)），
-     * 每批固定取第 1 页（OFFSET 恒为 0），彻底消除深度 OFFSET 的 O(N²) 扫描。
-     * 保留 selectPage 调用以兼容分页插件对 maxLimit 的截断，并用实际生效的 page.getSize() 判断续页。
+     * 第10批 P1：游标分页加载行为数据（关闭 COUNT(*)），每批固定取第 1 页（OFFSET 恒为 0），
+     * 彻底消除深度 OFFSET 的 O(N²) 扫描。保留 selectPage 调用以兼容分页插件对 maxLimit 的截断，
+     * 并用实际生效的 page.getSize() 判断续页。
+     *
+     * <p>F-17 修复：加载方向由 id 升序改为 (create_time, id) 倒序的复合游标。原实现升序加载、
+     * 超过 maxRows 截断，保留的是最旧的 50 万条——行为量超限后新行为永远进不了矩阵，
+     * 推荐冻结在旧数据。倒序加载后截断保留最近 maxRows 条；评分矩阵构建与加载顺序无关，
+     * 时间衰减仍按 create_time 计算，不受影响。</p>
      */
     private List<UserBehavior> loadAllBehaviorsPaged(int requestedPageSize, long maxRows) {
         List<UserBehavior> allBehaviors = new ArrayList<>();
-        long lastId = 0L;
-        boolean hasMore;
-        List<UserBehavior> pageData;
-        do {
+        long lastId = Long.MAX_VALUE;
+        LocalDateTime lastCreateTime = null;
+        boolean firstPage = true;
+        while (true) {
+            LambdaQueryWrapper<UserBehavior> qw = new LambdaQueryWrapper<UserBehavior>()
+                    .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
+                    .orderByDesc(UserBehavior::getCreateTime)
+                    .orderByDesc(UserBehavior::getId);
+            if (!firstPage) {
+                if (lastCreateTime != null) {
+                    // 复合游标：(create_time, id) 严格小于上一批末行，保证倒序分页不重不漏
+                    LocalDateTime cursorTime = lastCreateTime;
+                    long cursorId = lastId;
+                    qw.and(w -> w.lt(UserBehavior::getCreateTime, cursorTime)
+                            .or()
+                            .eq(UserBehavior::getCreateTime, cursorTime)
+                            .lt(UserBehavior::getId, cursorId));
+                } else {
+                    // 上一批末行无 create_time（异常数据）时退化为 id 游标
+                    qw.lt(UserBehavior::getId, lastId);
+                }
+            }
             Page<UserBehavior> page = new Page<>(1, requestedPageSize, false);
-            Page<UserBehavior> result = userBehaviorMapper.selectPage(page,
-                    new LambdaQueryWrapper<UserBehavior>()
-                            .in(UserBehavior::getBehaviorType, 1, 2, 3, 4)
-                            .gt(UserBehavior::getId, lastId)
-                            .orderByAsc(UserBehavior::getId)
-            );
-            pageData = result != null ? result.getRecords() : null;
+            Page<UserBehavior> result = userBehaviorMapper.selectPage(page, qw);
+            List<UserBehavior> pageData = result != null ? result.getRecords() : null;
             if (pageData == null || pageData.isEmpty()) {
                 break;
             }
             allBehaviors.addAll(pageData);
+            if (allBehaviors.size() >= maxRows) {
+                log.warn("[推荐-分页加载] 行为数据达到阈值 {}，保留最近 {} 条提前终止加载", maxRows, maxRows);
+                break;
+            }
             long actualSize = result.getSize();
             int effectivePageSize = actualSize > 0 ? (int) actualSize : requestedPageSize;
-            hasMore = pageData.size() >= effectivePageSize;
+            if (pageData.size() < effectivePageSize) {
+                break;
+            }
             UserBehavior last = pageData.get(pageData.size() - 1);
-            Long lastRecordId = last != null ? last.getId() : null;
-            if (lastRecordId == null || lastRecordId <= lastId) {
-                // 测试桩/异常数据无主键时停止，避免死循环
+            if (!cursorProgressed(firstPage, last, lastCreateTime, lastId)) {
+                // 测试桩/异常数据游标未前进时停止，避免死循环
                 break;
             }
-            lastId = lastRecordId;
-            if (allBehaviors.size() > maxRows) {
-                log.warn("[推荐-分页加载] 行为数据超过阈值 {}，提前终止加载", maxRows);
-                break;
-            }
-        } while (hasMore);
+            lastId = last.getId();
+            lastCreateTime = last.getCreateTime();
+            firstPage = false;
+        }
+        // 倒序加载下截断保留最近 maxRows 条（末批可能整页带入而超限）
+        if (allBehaviors.size() > maxRows) {
+            return new ArrayList<>(allBehaviors.subList(0, (int) Math.min(maxRows, Integer.MAX_VALUE)));
+        }
         return allBehaviors;
+    }
+
+    /** F-17 修复：倒序复合游标是否严格前进（(create_time, id) 字典序变小）。 */
+    private static boolean cursorProgressed(boolean firstPage, UserBehavior last,
+                                            LocalDateTime lastCreateTime, long lastId) {
+        if (last == null || last.getId() == null) {
+            return false;
+        }
+        if (firstPage) {
+            return true;
+        }
+        if (lastCreateTime != null && last.getCreateTime() != null) {
+            return last.getCreateTime().isBefore(lastCreateTime)
+                    || (last.getCreateTime().equals(lastCreateTime) && last.getId() < lastId);
+        }
+        return last.getId() < lastId;
     }
 
     /**
@@ -1184,18 +1509,25 @@ public class RecommendCalculateService {
         if (productIds == null || productIds.isEmpty()) {
             return result;
         }
-        List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
-        if (allBehaviors.isEmpty()) {
-            for (Long pid : productIds) {
-                if (pid != null) {
-                    result.put(pid, Collections.emptyMap());
+        // F-17 修复：优先复用离线矩阵，只算种子商品的相似度行，不再每次在线请求全表加载行为重建矩阵
+        Map<Long, Map<Long, Double>> itemSimilarity;
+        Map<Long, Map<Long, Double>> cachedMatrix = freshCachedMatrix();
+        if (cachedMatrix != null) {
+            itemSimilarity = computeItemSimilarityRows(cachedMatrix, productIds, true);
+        } else {
+            List<UserBehavior> allBehaviors = loadAllBehaviorsPaged();
+            if (allBehaviors.isEmpty()) {
+                for (Long pid : productIds) {
+                    if (pid != null) {
+                        result.put(pid, Collections.emptyMap());
+                    }
                 }
+                return result;
             }
-            return result;
+            Map<Long, Map<Long, Double>> ratingMatrix = buildRatingMatrix(allBehaviors);
+            cacheRatingMatrix(ratingMatrix);
+            itemSimilarity = computeItemSimilarity(ratingMatrix, true);
         }
-
-        Map<Long, Map<Long, Double>> ratingMatrix = buildRatingMatrix(allBehaviors);
-        Map<Long, Map<Long, Double>> itemSimilarity = computeItemSimilarity(ratingMatrix, true);
 
         for (Long pid : productIds) {
             if (pid == null) {

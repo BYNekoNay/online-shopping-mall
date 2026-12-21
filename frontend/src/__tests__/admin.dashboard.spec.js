@@ -106,7 +106,9 @@ describe('admin/dashboard/Index.vue 看板页（F-08）', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('25.00%')
-    expect(wrapper.text()).toContain('PV（页面浏览量）')
+    // F-19 修复：PV/UV 标注登录用户口径（匿名访问不落库）
+    expect(wrapper.text()).toContain('PV（页面浏览量 · 登录用户）')
+    expect(wrapper.text()).toContain('UV（独立访客 · 登录用户）')
     expect(wrapper.find('.stub-chart').exists()).toBe(true)
     wrapper.unmount()
   })

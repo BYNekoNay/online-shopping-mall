@@ -69,9 +69,36 @@ public class PointsExchangeService {
 
     /**
      * 兑换商品（原子扣库存 + 原子扣积分，不足回滚）。
+     * <p>兼容旧调用方：无 requestId 时不做幂等去重（仅 DB 唯一键对带 requestId 的请求生效）。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void exchange(Long userId, Long goodsId, int quantity) {
+        exchange(userId, goodsId, quantity, null);
+    }
+
+    /**
+     * 兑换商品（原子扣库存 + 原子扣积分，不足回滚）。
+     * <p>F-13 修复：客户端 requestId 幂等——同一用户同一 requestId 只允许成功兑换一次，
+     * 由兑换记录表唯一键 {@code uk_user_request(user_id, request_id)} 兜底并发重复提交；
+     * 重复请求抛业务异常并回滚本次库存/积分扣减。requestId 为空时不去重（兼容旧客户端）。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void exchange(Long userId, Long goodsId, int quantity, String requestId) {
+        String normalizedRequestId = (requestId == null || requestId.isBlank()) ? null : requestId.trim();
+        if (normalizedRequestId != null && normalizedRequestId.length() > 64) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "requestId 最长64字符");
+        }
+        if (normalizedRequestId != null) {
+            // 快速路径：已存在同 (userId, requestId) 的兑换记录 → 重复提交直接拒绝
+            // （并发下两请求同时通过此处时，由落库唯一键兜底，见下方 DuplicateKeyException 处理）
+            Long existing = pointsExchangeLogMapper.selectCount(
+                    new LambdaQueryWrapper<PointsExchangeLog>()
+                            .eq(PointsExchangeLog::getUserId, userId)
+                            .eq(PointsExchangeLog::getRequestId, normalizedRequestId));
+            if (existing != null && existing > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "已提交过兑换申请，请勿重复操作");
+            }
+        }
         if (quantity <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换数量必须大于0");
         }
@@ -122,9 +149,18 @@ public class PointsExchangeService {
         logEntry.setUserId(userId);
         logEntry.setGoodsId(goodsId);
         logEntry.setPointsCost(cost);
+        // L-07 修复：记录兑换数量，保证数量可追溯（不再只能靠总积分反推）
+        logEntry.setQuantity(quantity);
+        // F-13 修复：记录客户端幂等请求 ID（唯一键 uk_user_request 兜底并发重复提交）
+        logEntry.setRequestId(normalizedRequestId);
         logEntry.setGoodsName(goods.getName());
         logEntry.setCreateTime(LocalDateTime.now());
-        pointsExchangeLogMapper.insert(logEntry);
+        try {
+            pointsExchangeLogMapper.insert(logEntry);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发重复提交：另一事务已写入同 (userId, requestId) 记录；抛出以回滚本次库存/积分扣减
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "已提交过兑换申请，请勿重复操作");
+        }
         log.info("[积分商城] 用户={} 兑换商品={} x{} 消耗{}积分", userId, goods.getName(), quantity, cost);
     }
 

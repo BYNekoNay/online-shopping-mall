@@ -2,10 +2,14 @@ package com.pzhu.mall.modules.order.component;
 
 import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
+import com.pzhu.mall.modules.order.entity.StockCompensation;
+import com.pzhu.mall.modules.order.mapper.OrderItemMapper;
+import com.pzhu.mall.modules.order.mapper.StockCompensationMapper;
 import com.pzhu.mall.modules.product.entity.Product;
 import com.pzhu.mall.modules.product.entity.Sku;
 import com.pzhu.mall.modules.product.mapper.ProductMapper;
 import com.pzhu.mall.modules.product.mapper.SkuMapper;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RLock;
@@ -31,6 +35,8 @@ class StockServiceTest {
     private ValueOperations<String, String> valueOperations;
     private SkuMapper skuMapper;
     private ProductMapper productMapper;
+    private OrderItemMapper orderItemMapper;
+    private StockCompensationMapper stockCompensationMapper;
     private RLock lock;
     private StockService service;
 
@@ -41,12 +47,16 @@ class StockServiceTest {
         valueOperations = mock(ValueOperations.class);
         skuMapper = mock(SkuMapper.class);
         productMapper = mock(ProductMapper.class);
+        orderItemMapper = mock(OrderItemMapper.class);
+        stockCompensationMapper = mock(StockCompensationMapper.class);
         lock = mock(RLock.class);
         service = new StockService();
         inject(service, "redissonClient", redissonClient);
         inject(service, "stringRedisTemplate", stringRedisTemplate);
         inject(service, "skuMapper", skuMapper);
         inject(service, "productMapper", productMapper);
+        inject(service, "orderItemMapper", orderItemMapper);
+        inject(service, "stockCompensationMapper", stockCompensationMapper);
         inject(service, "lockWaitSeconds", 3L);
         inject(service, "lockLeaseSeconds", 10L);
         inject(service, "alertThreshold", 10);
@@ -323,6 +333,224 @@ class StockServiceTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.deductProduct(1L, -1));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         verify(stringRedisTemplate, never()).execute(any(), anyList(), anyString(), anyString());
+    }
+
+    // ==================== F-01：懒加载扣除未支付预留 ====================
+
+    @Test
+    void deduct_keyAbsent_subtractsUnpaidReservation() {
+        // F-01：DB 库存 50、未支付订单已预留 8 → 懒加载可售量必须为 42，
+        // 否则商家改库存失效 key 后已预留的 8 件会被再次售出
+        Sku sku = new Sku();
+        sku.setId(1L);
+        sku.setStock(50);
+        when(stringRedisTemplate.hasKey("mall:stock:1")).thenReturn(false);
+        when(skuMapper.selectById(1L)).thenReturn(sku);
+        when(orderItemMapper.sumUnpaidReservedBySku(1L)).thenReturn(8);
+        when(stringRedisTemplate.execute(any(), anyList(), anyString(), anyString()))
+                .thenReturn(39L);
+
+        boolean ok = service.deduct(1L, 3);
+
+        assertTrue(ok);
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:1")),
+                eq("3"), eq("42"));
+    }
+
+    @Test
+    void deduct_keyAbsent_reservationExceedsStock_fallbackZero() {
+        // 预留量超过账面库存（商家改小库存等）时可售量下限为 0，不得为负
+        Sku sku = new Sku();
+        sku.setId(1L);
+        sku.setStock(5);
+        when(stringRedisTemplate.hasKey("mall:stock:1")).thenReturn(false);
+        when(skuMapper.selectById(1L)).thenReturn(sku);
+        when(orderItemMapper.sumUnpaidReservedBySku(1L)).thenReturn(8);
+        when(stringRedisTemplate.execute(any(), anyList(), anyString(), anyString()))
+                .thenReturn(-1L);
+
+        assertFalse(service.deduct(1L, 1));
+        verify(stringRedisTemplate).execute(any(), anyList(), eq("1"), eq("0"));
+    }
+
+    @Test
+    void deductProduct_keyAbsent_subtractsUnpaidReservation() {
+        Product p = new Product();
+        p.setId(10L);
+        p.setStock(20);
+        when(stringRedisTemplate.hasKey("mall:stock:product:10")).thenReturn(false);
+        when(productMapper.selectById(10L)).thenReturn(p);
+        when(orderItemMapper.sumUnpaidReservedByProduct(10L)).thenReturn(5);
+        when(stringRedisTemplate.execute(any(), anyList(), anyString(), anyString()))
+                .thenReturn(14L);
+
+        assertTrue(service.deductProduct(10L, 1));
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:product:10")),
+                eq("1"), eq("15"));
+    }
+
+    // ==================== F-01：商家改库存差值调整 ====================
+
+    @Test
+    void adjustSkuStock_executesDeltaScriptUnderLock() throws InterruptedException {
+        service.adjustSkuStock(1L, -3);
+
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:1")), eq("-3"));
+        verify(lock).tryLock(eq(3L), eq(-1L), any(TimeUnit.class));
+        verify(lock).unlock();
+    }
+
+    @Test
+    void adjustSkuStock_zeroDelta_skips() {
+        service.adjustSkuStock(1L, 0);
+
+        verify(stringRedisTemplate, never()).execute(any(), anyList(), anyString());
+        verify(redissonClient, never()).getLock(anyString());
+    }
+
+    @Test
+    void adjustProductStock_lockNotAcquired_throwsSystemBusy() throws InterruptedException {
+        when(lock.tryLock(anyLong(), anyLong(), any(TimeUnit.class))).thenReturn(false);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.adjustProductStock(10L, 5));
+        assertEquals(ErrorCode.SYSTEM_BUSY.getCode(), ex.getCode());
+    }
+
+    // ==================== F-04：归还失败补偿记录 ====================
+
+    @Test
+    void rollbackWithCompensation_success_noCompensationRecord() {
+        service.rollbackWithCompensation(1L, 5);
+
+        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:1")), eq("5"));
+        verify(stockCompensationMapper, never()).insert(any());
+    }
+
+    @Test
+    void rollbackWithCompensation_lockFail_recordsCompensation() throws InterruptedException {
+        // 归还抢锁失败（Redis 抖动）→ 不抛异常，落补偿记录待定时任务重试
+        when(lock.tryLock(anyLong(), anyLong(), any(TimeUnit.class))).thenReturn(false);
+
+        assertDoesNotThrow(() -> service.rollbackWithCompensation(1L, 5));
+
+        ArgumentCaptor<StockCompensation> captor = ArgumentCaptor.forClass(StockCompensation.class);
+        verify(stockCompensationMapper).insert(captor.capture());
+        StockCompensation record = captor.getValue();
+        assertEquals(StockCompensation.DIMENSION_SKU, record.getDimension());
+        assertEquals(1L, record.getTargetId());
+        assertEquals(5, record.getQuantity());
+        assertEquals(StockCompensation.STATUS_PENDING, record.getStatus());
+        assertEquals(0, record.getRetryCount());
+    }
+
+    @Test
+    void rollbackProductWithCompensation_redisFail_recordsCompensation() {
+        when(stringRedisTemplate.execute(any(), anyList(), anyString()))
+                .thenThrow(new RuntimeException("redis down"));
+
+        assertDoesNotThrow(() -> service.rollbackProductWithCompensation(10L, 3));
+
+        ArgumentCaptor<StockCompensation> captor = ArgumentCaptor.forClass(StockCompensation.class);
+        verify(stockCompensationMapper).insert(captor.capture());
+        assertEquals(StockCompensation.DIMENSION_PRODUCT, captor.getValue().getDimension());
+        assertEquals(10L, captor.getValue().getTargetId());
+        assertEquals(3, captor.getValue().getQuantity());
+    }
+
+    // ==================== F-04：库存对账 ====================
+
+    @Test
+    void reconcileSku_drift_correctedToSellable() {
+        Sku sku = new Sku();
+        sku.setId(1L);
+        sku.setStock(50);
+        when(skuMapper.selectById(1L)).thenReturn(sku);
+        when(orderItemMapper.sumUnpaidReservedBySku(1L)).thenReturn(8);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("mall:stock:1")).thenReturn("30");
+
+        assertTrue(service.reconcileSku(1L));
+        verify(valueOperations).set("mall:stock:1", "42");
+    }
+
+    @Test
+    void reconcileSku_noDrift_returnsFalse() {
+        Sku sku = new Sku();
+        sku.setId(1L);
+        sku.setStock(50);
+        when(skuMapper.selectById(1L)).thenReturn(sku);
+        when(orderItemMapper.sumUnpaidReservedBySku(1L)).thenReturn(8);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("mall:stock:1")).thenReturn("42");
+
+        assertFalse(service.reconcileSku(1L));
+        verify(valueOperations, never()).set(anyString(), anyString());
+    }
+
+    @Test
+    void reconcileSku_keyAbsent_returnsFalse() {
+        // key 不存在时对账不主动创建，留给懒加载按正确口径重建
+        Sku sku = new Sku();
+        sku.setId(1L);
+        sku.setStock(50);
+        when(skuMapper.selectById(1L)).thenReturn(sku);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("mall:stock:1")).thenReturn(null);
+
+        assertFalse(service.reconcileSku(1L));
+        verify(valueOperations, never()).set(anyString(), anyString());
+    }
+
+    @Test
+    void reconcileSku_skuDeleted_deletesStaleKey() {
+        when(skuMapper.selectById(1L)).thenReturn(null);
+        when(stringRedisTemplate.delete("mall:stock:1")).thenReturn(true);
+
+        assertTrue(service.reconcileSku(1L));
+        verify(stringRedisTemplate).delete("mall:stock:1");
+    }
+
+    @Test
+    void reconcileProduct_drift_correctedToSellable() {
+        Product p = new Product();
+        p.setId(10L);
+        p.setStock(20);
+        when(productMapper.selectById(10L)).thenReturn(p);
+        when(orderItemMapper.sumUnpaidReservedByProduct(10L)).thenReturn(5);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("mall:stock:product:10")).thenReturn("99");
+
+        assertTrue(service.reconcileProduct(10L));
+        verify(valueOperations).set("mall:stock:product:10", "15");
+    }
+
+    @Test
+    void reconcileAllExistingKeys_parsesSkuAndProductKeys() {
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.Cursor<String> cursor =
+                mock(org.springframework.data.redis.core.Cursor.class);
+        when(stringRedisTemplate.scan(any())).thenReturn(cursor);
+        when(cursor.hasNext()).thenReturn(true, true, false);
+        when(cursor.next()).thenReturn("mall:stock:1", "mall:stock:product:10");
+
+        Sku sku = new Sku();
+        sku.setId(1L);
+        sku.setStock(50);
+        when(skuMapper.selectById(1L)).thenReturn(sku);
+        Product p = new Product();
+        p.setId(10L);
+        p.setStock(20);
+        when(productMapper.selectById(10L)).thenReturn(p);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("mall:stock:1")).thenReturn("50");
+        when(valueOperations.get("mall:stock:product:10")).thenReturn("5");
+
+        int adjusted = service.reconcileAllExistingKeys();
+
+        assertEquals(1, adjusted);
+        verify(valueOperations).set("mall:stock:product:10", "20");
+        verify(valueOperations, never()).set(eq("mall:stock:1"), anyString());
     }
 
     private static void inject(Object target, String fieldName, Object value) {

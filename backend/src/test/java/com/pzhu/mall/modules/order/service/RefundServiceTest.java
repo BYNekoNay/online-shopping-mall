@@ -52,6 +52,7 @@ class RefundServiceTest {
     private com.pzhu.mall.modules.product.mapper.ProductMapper productMapper;
     private com.pzhu.mall.modules.product.mapper.SkuMapper skuMapper;
     private com.pzhu.mall.modules.logistics.mapper.LogisticsMapper logisticsMapper;
+    private com.pzhu.mall.modules.order.component.StockService stockService;
     private RefundService service;
 
     @BeforeAll
@@ -77,6 +78,7 @@ class RefundServiceTest {
         productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
         skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
         logisticsMapper = mock(com.pzhu.mall.modules.logistics.mapper.LogisticsMapper.class);
+        stockService = mock(com.pzhu.mall.modules.order.component.StockService.class);
         // 审计修复（P1-9）：apply() 需把订单原子置为"退款中(6)"，默认放行（单测可覆盖）
         when(orderMapper.update(isNull(), any())).thenReturn(1);
 
@@ -89,6 +91,7 @@ class RefundServiceTest {
         inject(service, "productMapper", productMapper);
         inject(service, "skuMapper", skuMapper);
         inject(service, "logisticsMapper", logisticsMapper);
+        inject(service, "stockService", stockService);
 
         LoginUserContext.set(100L, 1);
     }
@@ -305,11 +308,12 @@ class RefundServiceTest {
         service.audit(1L, true, "同意退款", 8L);
 
         // DB 层：SKU + 商品主表双还
-        verify(skuMapper).restoreStock(700L, 2);
-        verify(productMapper).restoreStock(900L, 2);
-        // Redis：改用 Lua（仅 key 已存在时 INCRBY），不再直接 INCRBY（key 不存在时会污染库存上限）
-        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:700")), eq("2"));
-        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:product:900")), eq("2"));
+        verify(skuMapper).restoreStockForOrder(700L, 2);
+        verify(productMapper).restoreStockForOrder(900L, 2);
+        // F-04 修复：Redis 归还走 StockService 补偿路径（带锁归还，失败落补偿记录重试），
+        // 不再直连 Lua 且失败仅记 debug
+        verify(stockService).rollbackWithCompensation(700L, 2);
+        verify(stockService).rollbackProductWithCompensation(900L, 2);
         verify(valueOperations, never()).increment(anyString(), anyLong());
     }
 
@@ -330,9 +334,10 @@ class RefundServiceTest {
 
         service.audit(1L, true, "同意退款", 8L);
 
-        verify(productMapper).restoreStock(900L, 3);
-        verify(skuMapper, never()).restoreStock(anyLong(), anyInt());
-        verify(stringRedisTemplate).execute(any(), eq(Collections.singletonList("mall:stock:product:900")), eq("3"));
+        verify(productMapper).restoreStockForOrder(900L, 3);
+        verify(skuMapper, never()).restoreStockForOrder(anyLong(), anyInt());
+        verify(stockService).rollbackProductWithCompensation(900L, 3);
+        verify(stockService, never()).rollbackWithCompensation(anyLong(), anyInt());
         verify(valueOperations, never()).increment(anyString(), anyLong());
     }
 
@@ -655,6 +660,237 @@ class RefundServiceTest {
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         assertTrue(ex.getMessage().contains("无可退金额"));
         verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
+    // ==================== F-05：行级退款按实付分摊 ====================
+
+    @Test
+    void apply_lineRefundCap_allocatedByPaidShare_rejectsAboveShare() {
+        // F-05 触发场景：A 60 + B 40、券减 50、实付 50。旧口径 A 行可退 50（min(60,50)）拿回全款白得 B；
+        // 分摊口径 A 上限 = 60×50/100 = 30，申请 50 必须拒绝
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        Order o = order(5L, 100L, 8L, new BigDecimal("50.00"));
+        o.setTotalAmount(new BigDecimal("100.00"));
+        o.setFreightAmount(BigDecimal.ZERO);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        when(refundMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderItemMapper.selectById(30L)).thenReturn(lineItem(30L, 5L, new BigDecimal("60.00"), 1));
+        when(orderItemMapper.selectList(any())).thenReturn(List.of(
+                lineItem(30L, 5L, new BigDecimal("60.00"), 1),
+                lineItem(31L, 5L, new BigDecimal("40.00"), 1)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, 30L, new BigDecimal("50.00"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("30.00"), "应提示分摊上限 30.00，实际: " + ex.getMessage());
+        verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
+    @Test
+    void apply_lineRefundCap_atAllocatedShare_succeeds() {
+        // 分摊上限内申请（A 退 30）正常通过
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        Order o = order(5L, 100L, 8L, new BigDecimal("50.00"));
+        o.setTotalAmount(new BigDecimal("100.00"));
+        o.setFreightAmount(BigDecimal.ZERO);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        when(refundMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderItemMapper.selectById(30L)).thenReturn(lineItem(30L, 5L, new BigDecimal("60.00"), 1));
+        when(orderItemMapper.selectList(any())).thenReturn(List.of(
+                lineItem(30L, 5L, new BigDecimal("60.00"), 1),
+                lineItem(31L, 5L, new BigDecimal("40.00"), 1)));
+
+        service.apply(applyDto(5L, 30L, new BigDecimal("30.00")));
+
+        ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
+        verify(refundMapper).insert(captor.capture());
+        assertEquals(new BigDecimal("30.00"), captor.getValue().getAmount());
+    }
+
+    @Test
+    void apply_lineRefundCap_lastLineAbsorbsTailDifference() {
+        // 尾差处理：两行各 50、实付 33.33。首行分摊 50×33.33/100=16.665 向下取整 16.66；
+        // 首行退完后末行上限 = 剩余可退 16.67（吸收尾差），两行上限之和恰为实付 33.33
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        Order o = order(5L, 100L, 8L, new BigDecimal("33.33"));
+        o.setTotalAmount(new BigDecimal("100.00"));
+        o.setFreightAmount(BigDecimal.ZERO);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        when(orderItemMapper.selectList(any())).thenReturn(List.of(
+                lineItem(30L, 5L, new BigDecimal("50.00"), 1),
+                lineItem(31L, 5L, new BigDecimal("50.00"), 1)));
+        when(orderItemMapper.selectById(30L)).thenReturn(lineItem(30L, 5L, new BigDecimal("50.00"), 1));
+        when(orderItemMapper.selectById(31L)).thenReturn(lineItem(31L, 5L, new BigDecimal("50.00"), 1));
+
+        // 首行申请 16.67 超过向下取整后的分摊上限 16.66 → 拒绝
+        when(refundMapper.selectList(any())).thenReturn(Collections.emptyList());
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, 30L, new BigDecimal("16.67"))));
+        assertTrue(ex.getMessage().contains("16.66"), "应提示分摊上限 16.66，实际: " + ex.getMessage());
+
+        // 首行已退 16.66 后，末行可退满剩余 16.67（公式分摊只给 16.66，尾差由末行吸收）
+        Refund approvedFirst = refund(90L, 5L, 1);
+        approvedFirst.setOrderItemId(30L);
+        approvedFirst.setAmount(new BigDecimal("16.66"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(approvedFirst));
+
+        assertDoesNotThrow(() -> service.apply(applyDto(5L, 31L, new BigDecimal("16.67"))));
+        verify(refundMapper).insert(any(Refund.class));
+    }
+
+    @Test
+    void audit_approve_cumulativeEqualsPayButLineUnrefunded_notFullyRefunded() {
+        // F-05 修复：累计退款金额达实付不再单独判定"全部退完"——仍有未退行时订单不得置已退款(7)
+        // （历史未分摊数据：一行退满 200=实付，另一行未退，旧口径会误判结清致未退行库存永不回补）
+        Refund refund = refund(1L, 5L, 0);
+        refund.setOrderItemId(1001L);
+        refund.setPrevOrderStatus(3);
+        refund.setAmount(new BigDecimal("200.00"));
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(6);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        when(refundMapper.selectList(any())).thenReturn(Collections.singletonList(refund));
+        when(orderItemMapper.selectList(any())).thenReturn(List.of(
+                lineItem(1001L, 5L, new BigDecimal("100.00"), 1),
+                lineItem(1002L, 5L, new BigDecimal("100.00"), 1)));
+
+        service.audit(1L, true, "同意退款", 8L);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> orderUpdate =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(orderMapper).update(isNull(), orderUpdate.capture());
+        assertTrue(orderUpdate.getValue().getParamNameValuePairs().containsValue(3),
+                "仍有未退行时应还原申请前状态 3，而非置已退款 7");
+        verify(pointsService).clawbackForRefund(eq(5L),
+                argThat(r -> r.compareTo(new BigDecimal("1.000000")) == 0), eq(false));
+    }
+
+    // ==================== F-12：部分退款后整单退剩余 ====================
+
+    @Test
+    void apply_wholeOrderAfterPartialRefund_amountEqualsRemaining_succeeds() {
+        // 已退 A 行 30（实付 50），整单退剩余 20 应可申请（旧口径要求等于实付 50 恒失败）
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("50.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        Refund approved = refund(90L, 5L, 1);
+        approved.setOrderItemId(30L);
+        approved.setAmount(new BigDecimal("30.00"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(approved));
+
+        service.apply(applyDto(5L, null, new BigDecimal("20.00")));
+
+        ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
+        verify(refundMapper).insert(captor.capture());
+        assertEquals(new BigDecimal("20.00"), captor.getValue().getAmount());
+        assertNull(captor.getValue().getOrderItemId());
+    }
+
+    @Test
+    void apply_wholeOrderAfterPartialRefund_amountNotRemaining_throws() {
+        // 整单金额必须等于剩余可退：退 10（剩余 20）仍属"部分金额整单结清"，拒绝
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("50.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+        Refund approved = refund(90L, 5L, 1);
+        approved.setOrderItemId(30L);
+        approved.setAmount(new BigDecimal("30.00"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(approved));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, null, new BigDecimal("10.00"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("剩余可退金额"));
+        verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
+    @Test
+    void apply_wholeOrderDuplicateGuard_onlyBlocksPendingOrApprovedWholeOrder() {
+        // F-12 修复：整单查重条件应为"任一待审核 OR 已通过的整单退款"，
+        // 已通过的行级退款不再阻塞整单入口（捕获查询条件验证结构）
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+
+        service.apply(applyDto(5L, null, new BigDecimal("200.00")));
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(refundMapper).selectCount(captor.capture());
+        String sqlSegment = captor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("order_item_id IS NULL"),
+                "整单查重应包含 order_item_id IS NULL 条件，实际: " + sqlSegment);
+    }
+
+    @Test
+    void audit_approve_wholeOrderAfterPartial_excludesRefundedLineAndTopsUpPoints() {
+        // F-12 修复：整单退剩余审核通过时，库存回补排除已退行（防二次回补虚增），
+        // 积分走累计目标补齐（clawback 的订单级幂等守卫会因 type=3 已存在而整笔跳过）
+        Refund whole = refund(1L, 5L, 0);
+        whole.setAmount(new BigDecimal("20.00"));
+        when(refundMapper.selectById(1L)).thenReturn(whole);
+        Order o = order(5L, 100L, 8L, new BigDecimal("50.00"));
+        o.setStatus(6);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        Refund priorLine = refund(90L, 5L, 1);
+        priorLine.setOrderItemId(1001L);
+        priorLine.setAmount(new BigDecimal("30.00"));
+        when(refundMapper.selectList(any())).thenReturn(List.of(priorLine, whole));
+
+        OrderItem refundedLine = lineItem(1001L, 5L, new BigDecimal("60.00"), 1);
+        refundedLine.setProductId(900L);
+        OrderItem remainingLine = lineItem(1002L, 5L, new BigDecimal("40.00"), 2);
+        remainingLine.setProductId(901L);
+        when(orderItemMapper.selectList(any())).thenReturn(List.of(refundedLine, remainingLine));
+
+        service.audit(1L, true, "同意整单退剩余", 8L);
+
+        // 已退行 1001 不再回补，仅回补未退行 1002
+        verify(productMapper).restoreStockForOrder(901L, 2);
+        verify(productMapper, never()).restoreStockForOrder(eq(900L), anyInt());
+        // 积分补齐到全额目标，而非被幂等守卫跳过的 clawback
+        verify(pointsService).clawbackForRefund(5L, BigDecimal.ONE, true);
+        verify(pointsService).refundDeductForRefund(5L, BigDecimal.ONE, true);
+        verify(pointsService, never()).clawback(anyLong());
+        verify(pointsService, never()).refundDeduct(anyLong());
+    }
+
+    // ==================== L-06：退款金额精度 ====================
+
+    @Test
+    void apply_amountScaleExceedsTwoDecimals_throws() {
+        // 10.999 落库会被 DECIMAL(10,2) 舍入为 11.00 致账实不符 → 入口直接拒绝
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, null, new BigDecimal("10.999"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("2位小数"));
+        verify(refundMapper, never()).insert(any(Refund.class));
+        verify(valueOperations, never()).setIfAbsent(anyString(), anyString(), anyLong(), any());
+    }
+
+    @Test
+    void apply_amountTrailingZero_normalizedToTwoDecimals() {
+        // 10.990 实质为 2 位精度：归一化为 10.99 后通过并按归一化金额落库
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("10.99")));
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+
+        service.apply(applyDto(5L, null, new BigDecimal("10.990")));
+
+        ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
+        verify(refundMapper).insert(captor.capture());
+        assertEquals(new BigDecimal("10.99"), captor.getValue().getAmount());
+        assertEquals(2, captor.getValue().getAmount().scale());
     }
 
     // ==================== helpers ====================

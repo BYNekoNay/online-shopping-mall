@@ -84,10 +84,25 @@ public class ProductService {
 
     /**
      * 分页查询商品列表（批量加载 Category 和 SKU 消除 N+1）。
+     * <p>商家/管理视角：不过滤店铺状态，商家在自家店铺被冻结后仍能看到并管理自家商品。</p>
      */
     public PageResult<ProductVO> listPage(ProductQueryDTO query) {
+        return listPage(query, false);
+    }
+
+    /**
+     * 分页查询商品列表。
+     *
+     * @param consumerView true=消费者视角（F-15：过滤冻结/已删店铺的商品，与详情/下单口径统一；
+     *                     原实现列表不查店铺状态，冻结店铺商品仍出现在搜索结果，点详情才报错）；
+     *                     false=商家/管理视角（不过滤店铺状态）
+     */
+    public PageResult<ProductVO> listPage(ProductQueryDTO query, boolean consumerView) {
         LambdaQueryWrapper<Product> qw = new LambdaQueryWrapper<>();
         qw.eq(Product::getIsDeleted, 0);
+        if (consumerView) {
+            applyActiveShopFilter(qw);
+        }
 
         if (query.getCategoryId() != null) {
             // 审计修复（P0-7）：商城一级分类点击恒返回 0 商品——商品实际挂在二级分类下，
@@ -192,6 +207,31 @@ public class ProductService {
     private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
 
     /**
+     * F-15 修复：消费者列表仅保留营业中店铺（status=1 且未删除）的商品。
+     * <p>店铺量级小，一次查出营业店铺 ID 集合后以 IN 条件过滤；无营业店铺时以恒假条件返回空页，
+     * 避免空 IN 生成非法 SQL。shopMapper 未注入（单测手工装配）时跳过过滤，保持既有装配方式兼容。</p>
+     */
+    private void applyActiveShopFilter(LambdaQueryWrapper<Product> qw) {
+        if (shopMapper == null) {
+            return;
+        }
+        List<com.pzhu.mall.modules.shop.entity.Shop> activeShops = shopMapper.selectList(
+                new LambdaQueryWrapper<com.pzhu.mall.modules.shop.entity.Shop>()
+                        .select(com.pzhu.mall.modules.shop.entity.Shop::getId)
+                        .eq(com.pzhu.mall.modules.shop.entity.Shop::getStatus, 1)
+                        .eq(com.pzhu.mall.modules.shop.entity.Shop::getIsDeleted, 0));
+        List<Long> activeShopIds = activeShops == null ? List.of() : activeShops.stream()
+                .map(com.pzhu.mall.modules.shop.entity.Shop::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        if (activeShopIds.isEmpty()) {
+            qw.apply("1 = 0");
+        } else {
+            qw.in(Product::getShopId, activeShopIds);
+        }
+    }
+
+    /**
      * 商品详情（消费者视角：校验 ONLINE + 记浏览行为）。
      * <p>P-01/P-03 修复：拆分消费者与商家/管理员视角——
      * 消费者端直链下架/待审核商品返回下架错误；商家/管理员查看自家商品详情放行且不记浏览行为（避免污染推荐矩阵）。</p>
@@ -211,15 +251,19 @@ public class ProductService {
             throw new BusinessException(ErrorCode.PRODUCT_NOT_FOUND);
         }
         // P-01 修复：消费者视角下，非上架商品（下架/待审核/已拒绝）通过直链访问返回下架错误
+        // L-33 修复：查看场景改用 PRODUCT_OFFLINE(30002)，原 PRODUCT_OFFLINE_ORDER(40002)
+        // 文案为"无法下单"，与"查看下架商品"语义错位（下单场景仍用 40002）
         if (consumerView && ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
-            throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+            throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
         }
         // 第11批 P1：消费者浏览链路校验店铺营业状态（冻结店铺商品视为下架）
-        if (consumerView && shopMapper != null && product.getShopId() != null) {
-            var shop = shopMapper.selectById(product.getShopId());
-            if (shop != null && (Integer.valueOf(1).equals(shop.getIsDeleted())
-                    || (shop.getStatus() != null && shop.getStatus() != 1))) {
-                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+        // F-15 修复：店铺查不到（已删除/数据异常）同样视为下架。原实现 shop==null 时放行，
+        // 且 isDeleted==1 分支在逻辑删除下 selectById 恒返回 null 而成为死分支，删除店铺商品仍可直链查看
+        if (consumerView && shopMapper != null) {
+            var shop = product.getShopId() != null ? shopMapper.selectById(product.getShopId()) : null;
+            if (shop == null || Integer.valueOf(1).equals(shop.getIsDeleted())
+                    || !Integer.valueOf(1).equals(shop.getStatus())) {
+                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
             }
         }
         ProductVO vo = toVO(product);

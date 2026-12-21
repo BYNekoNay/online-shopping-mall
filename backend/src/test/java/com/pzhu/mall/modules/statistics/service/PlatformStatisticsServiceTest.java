@@ -199,6 +199,36 @@ class PlatformStatisticsServiceTest {
     }
 
     @Test
+    void getStatisticsDetail_uvUsesLoggedInUserScopeOnly() {
+        // F-19：UV 只按 user_id 去重（登录用户口径），不得再出现匿名 session 死分支；
+        // 结果须以 trafficScope 明示口径供看板标注
+        java.time.LocalDate start = java.time.LocalDate.of(2026, 8, 1);
+        java.time.LocalDate end = java.time.LocalDate.of(2026, 8, 15);
+        when(pageViewLogMapper.selectCount(any())).thenReturn(1000L);
+        when(pageViewLogMapper.selectObjs(any())).thenReturn(Collections.singletonList(300L));
+        when(pageViewLogMapper.selectSessionBounceStats(any(), any()))
+                .thenReturn(java.util.Map.of("totalSessions", 50L, "bounceSessions", 30L));
+        when(userBehaviorMapper.selectCount(any())).thenReturn(800L);
+        when(orderMapper.selectCount(any())).thenReturn(200L);
+
+        java.util.Map<String, Object> result = service.getStatisticsDetail(start, end);
+
+        assertEquals(1000L, result.get("pv"));
+        assertEquals(300L, result.get("uv"));
+        assertEquals("登录用户口径", result.get("trafficScope"));
+        // UV 查询的 select 片段只能是 COUNT(DISTINCT user_id)，不含 session_id 匿名分支
+        var captor = org.mockito.ArgumentCaptor.forClass(
+                com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
+        verify(pageViewLogMapper, atLeastOnce()).selectObjs(captor.capture());
+        boolean uvQueryFound = captor.getAllValues().stream().anyMatch(qw -> {
+            String select = qw.getSqlSelect();
+            return select != null && select.contains("COUNT(DISTINCT user_id)")
+                    && !select.contains("session_id");
+        });
+        assertTrue(uvQueryFound, "UV 查询应为 COUNT(DISTINCT user_id) 且不含 session_id");
+    }
+
+    @Test
     void getStatisticsDetail_emptyData_returnsZeros() {
         java.time.LocalDate start = java.time.LocalDate.of(2026, 8, 1);
         java.time.LocalDate end = java.time.LocalDate.of(2026, 8, 15);

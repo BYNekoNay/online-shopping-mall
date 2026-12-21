@@ -2,10 +2,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { parseApiJsonSafe } from '@/utils/safeJson'
 
 // 模拟 ElMessage（避免直接导入未使用的 vue/element-plus）
+const { messageErrorMock, pushMock, logoutMock } = vi.hoisted(() => ({
+  messageErrorMock: vi.fn(),
+  pushMock: vi.fn(),
+  logoutMock: vi.fn()
+}))
+
 vi.mock('element-plus', () => ({
   ElMessage: {
-    error: vi.fn()
+    error: messageErrorMock
   }
+}))
+
+// L-28 / L-35 真实拦截器测试需要 router 与 user store 替身
+vi.mock('@/router', () => ({
+  default: {
+    currentRoute: { value: { path: '/' } },
+    push: pushMock
+  }
+}))
+
+vi.mock('@/store/user', () => ({
+  useUserStore: () => ({ logout: logoutMock })
 }))
 
 // 由于 request.js 依赖 router（需要完整 Vue 环境），这里改为测试拦截器逻辑本身
@@ -50,6 +68,56 @@ describe('Request interceptor logic', () => {
     const { code, message } = response.data
     expect(code).not.toBe(0)
     expect(message).toBe('Not logged in')
+  })
+})
+
+// L-28 / L-35：真实响应拦截器行为（20002 登录失效、业务错误码透传、静默通道不弹 toast）
+describe('request response interceptor (real)', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+  })
+
+  async function loadFulfilled() {
+    const mod = await import('@/utils/request')
+    return mod.default.interceptors.response.handlers[0].fulfilled
+  }
+
+  it('20002 账号禁用按登录失效处理：明示原因、登出并跳登录页', async () => {
+    const fulfilled = await loadFulfilled()
+    const err = await fulfilled({
+      data: { code: 20002, message: '账号已被禁用，请联系客服', data: null },
+      config: {}
+    }).catch((e) => e)
+
+    expect(err.code).toBe(20002)
+    expect(messageErrorMock).toHaveBeenCalledWith('账号已被禁用，请联系客服')
+    expect(logoutMock).toHaveBeenCalled()
+    expect(pushMock).toHaveBeenCalledWith('/login')
+  })
+
+  it('业务错误把错误码挂到 Error 上供页面按码处理', async () => {
+    const fulfilled = await loadFulfilled()
+    const err = await fulfilled({
+      data: { code: 30002, message: '商品已下架', data: null },
+      config: {}
+    }).catch((e) => e)
+
+    expect(err.code).toBe(30002)
+    expect(err.businessCode).toBe(30002)
+    expect(err.message).toBe('商品已下架')
+    expect(messageErrorMock).toHaveBeenCalledWith('商品已下架')
+  })
+
+  it('silent 请求失败不弹 toast（埋点静默通道）', async () => {
+    const fulfilled = await loadFulfilled()
+    const err = await fulfilled({
+      data: { code: 10001, message: '参数有误，请检查后重试', data: null },
+      config: { silent: true }
+    }).catch((e) => e)
+
+    expect(err.code).toBe(10001)
+    expect(messageErrorMock).not.toHaveBeenCalled()
   })
 })
 

@@ -167,6 +167,7 @@ public class PlatformStatisticsService {
 
     /**
      * 细项统计（PV/UV/跳出率/停留时长/转化漏斗）。
+     * <p>F-19：PV/UV/跳出率/停留时长均为登录用户口径（匿名访问不落库），结果以 trafficScope 明示。</p>
      */
     @Transactional(readOnly = true)
     public Map<String, Object> getStatisticsDetail(LocalDate startDate, LocalDate endDate) {
@@ -176,15 +177,18 @@ public class PlatformStatisticsService {
         LocalDateTime end = endDate.plusDays(1).atStartOfDay();
 
         // PV / UV — 使用 selectCount 统计
+        // F-19 修复：统一为"登录用户口径"。匿名 page-enter 在 BehaviorService 直接返回 null 不落库，
+        // page_view_log 中不存在匿名行；原 UV 的匿名 session 分支（COALESCE 拼 's:' 前缀）
+        // 因此永远走不到，与注释声称的"UV 纳入匿名访客"矛盾。现删除死分支，UV 只按 user_id 去重，
+        // PV/UV/跳出率/停留时长均为登录用户口径，看板标签同步标注（前端 admin/dashboard）。
         long pv = pageViewLogMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PageViewLog>()
                         .ge(PageViewLog::getEnterTime, start)
                         .lt(PageViewLog::getEnterTime, end)
         );
-        // 第10批 P1：UV 纳入匿名访客（session_id），与同方法 PV/跳出率口径对齐
         long uv = firstLong(pageViewLogMapper.selectObjs(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PageViewLog>()
-                        .select("COUNT(DISTINCT COALESCE(CONCAT('u:', user_id), CONCAT('s:', session_id)))")
+                        .select("COUNT(DISTINCT user_id)")
                         .ge("enter_time", start)
                         .lt("enter_time", end)
         ));
@@ -246,6 +250,8 @@ public class PlatformStatisticsService {
         Map<String, Object> result = new HashMap<>();
         result.put("pv", pv);
         result.put("uv", uv);
+        // F-19 修复：流量口径随接口返回，前端看板据此标注，避免口径只写在注释里与展示脱节
+        result.put("trafficScope", "登录用户口径");
         result.put("bounceRate", BigDecimal.valueOf(bounceRate).setScale(2, RoundingMode.HALF_UP).doubleValue());
         result.put("avgStayDuration", avgStayDuration);
         Map<String, Object> funnel = new HashMap<>();

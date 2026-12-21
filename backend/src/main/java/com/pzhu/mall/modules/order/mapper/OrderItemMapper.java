@@ -37,4 +37,27 @@ public interface OrderItemMapper extends BaseMapper<OrderItem> {
             "ORDER BY amount DESC " +
             "LIMIT #{limit}")
     List<Map<String, Object>> selectTopProductsByShop(@Param("shopId") Long shopId, @Param("limit") int limit);
+
+    /**
+     * F-01 修复：统计某 SKU 在未支付订单（status=0）中的预留总量。
+     * <p>Redis 可售库存的语义是"DB 账面库存 − 未支付订单预留"（DB 库存支付时才实扣），
+     * StockService 懒加载与库存对账都以此重算可售量。赠品行同样预扣过库存，一并计入。</p>
+     *
+     * @return 预留总量（无预留时为 0）
+     */
+    @Select("SELECT COALESCE(SUM(oi.quantity), 0) FROM order_item oi " +
+            "JOIN orders o ON o.id = oi.order_id " +
+            "WHERE oi.sku_id = #{skuId} AND o.status = 0 AND o.is_deleted = 0")
+    int sumUnpaidReservedBySku(@Param("skuId") Long skuId);
+
+    /**
+     * F-01 修复：统计某无 SKU 商品在未支付订单（status=0）中的预留总量（口径同上）。
+     *
+     * @return 预留总量（无预留时为 0）
+     */
+    @Select("SELECT COALESCE(SUM(oi.quantity), 0) FROM order_item oi " +
+            "JOIN orders o ON o.id = oi.order_id " +
+            "WHERE oi.product_id = #{productId} AND oi.sku_id IS NULL " +
+            "AND o.status = 0 AND o.is_deleted = 0")
+    int sumUnpaidReservedByProduct(@Param("productId") Long productId);
 }

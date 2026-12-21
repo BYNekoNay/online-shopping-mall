@@ -69,6 +69,7 @@
         <el-tab-pane label="兑换记录" name="logs">
           <el-table :data="logs" style="width: 100%" empty-text="暂无兑换记录">
             <el-table-column prop="goodsName" label="商品" />
+            <el-table-column prop="quantity" label="数量" width="80" />
             <el-table-column prop="pointsCost" label="消耗积分" width="120" />
             <el-table-column prop="createTime" label="兑换时间" width="180" />
           </el-table>
@@ -145,6 +146,21 @@ async function loadMyPoints() {
   }
 }
 
+// F-13 修复：每个商品的未完成兑换意图保留一个 requestId——双击/超时后重试复用同一 ID，
+// 后端按 (userId, requestId) 唯一键去重，避免重复扣积分；兑换成功后清除，下次兑换生成新 ID。
+const pendingRequestIds = new Map()
+
+function requestIdFor(goodsId) {
+  if (!pendingRequestIds.has(goodsId)) {
+    const uuid =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`
+    pendingRequestIds.set(goodsId, uuid)
+  }
+  return pendingRequestIds.get(goodsId)
+}
+
 async function exchange(goods) {
   if (exchangingId.value) return
   try {
@@ -152,13 +168,14 @@ async function exchange(goods) {
       type: 'warning'
     })
     exchangingId.value = goods.id
-    await exchangeGoods({ goodsId: goods.id, quantity: 1 })
+    await exchangeGoods({ goodsId: goods.id, quantity: 1, requestId: requestIdFor(goods.id) })
+    pendingRequestIds.delete(goods.id)
     ElMessage.success('兑换成功')
     loadGoods()
     loadLogs()
     loadMyPoints()
   } catch {
-    // 取消/业务错误由拦截器提示
+    // 取消/业务错误由拦截器提示；保留 requestId，同一意图重试时后端可去重
   } finally {
     exchangingId.value = null
   }

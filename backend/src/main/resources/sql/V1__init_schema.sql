@@ -4,7 +4,7 @@
 -- MySQL 8.0+, utf8mb4, InnoDB
 -- ============================================================
 
--- M-37 设计决策（非疏漏）：全库 30 张表均不建物理外键（FOREIGN KEY）。
+-- M-37 设计决策（非疏漏）：全库 31 张表均不建物理外键（FOREIGN KEY）。
 -- 取舍说明：互联网电商架构惯例——引用完整性由应用层（Service 校验 + 事务）保证，
 -- 避免外键带来的级联锁、写入性能损耗与分库分表/结构演进阻力；
 -- 跨表一致性已在代码中对齐（如下单校验商品/SKU/地址归属、退款校验订单归属）。
@@ -131,24 +131,23 @@ CREATE TABLE IF NOT EXISTS `freight_template` (
 -- 2.3 购物车与订单
 -- ============================================================
 
--- M-34 设计决策（非疏漏）：uk_user_product_sku 含可空列 sku_id。
--- MySQL 唯一键语义：NULL 不参与唯一约束（NULL != NULL），即同一用户对同一无 SKU 商品
--- 理论上可插入多条 sku_id=NULL 的行。此为有意保留——无 SKU 商品与多 SKU 商品共用本表，
--- sku_id 必须可空。应用层已做双重规避（见 CartService）：
---   1) 加购前按 user_id + product_id + sku_id IS NULL 匹配已有行并合并数量；
---   2) 并发加购命中唯一键时捕获 DuplicateKeyException 回退为合并更新。
--- 故不改表结构（将 sku_id 改为非空或函数索引会破坏无 SKU 商品的加购语义）。
+-- F-03 修复（2026-12-21，V7 并入）：sku_id 必须可空（无 SKU 商品与多 SKU 商品共用本表），
+-- 但 MySQL 唯一键对 NULL 不生效（NULL != NULL），旧 uk_user_product_sku 对 sku_id=NULL
+-- 的行永不撞键，并发加购会产生重复行。改用生成列 sku_id_key（IFNULL(sku_id,0)）参与
+-- 唯一键：应用层仍按 sku_id IS NULL 语义读写，并发插入第二条 NULL 行时命中唯一键，
+-- CartService 捕获 DuplicateKeyException 后按行 id 回退合并。
 CREATE TABLE IF NOT EXISTS `cart` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
   `sku_id` BIGINT UNSIGNED DEFAULT NULL,
+  `sku_id_key` BIGINT UNSIGNED GENERATED ALWAYS AS (IFNULL(`sku_id`, 0)) STORED COMMENT '唯一键归一列：sku_id 为空时取 0',
   `quantity` INT NOT NULL DEFAULT 1,
   `selected` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否选中：0-否，1-是',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_product_sku` (`user_id`,`product_id`,`sku_id`),
+  UNIQUE KEY `uk_user_product_sku_key` (`user_id`,`product_id`,`sku_id_key`),
   KEY `idx_user_id` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='购物车表';
 
@@ -194,6 +193,21 @@ CREATE TABLE IF NOT EXISTS `order_item` (
   KEY `idx_order_id` (`order_id`),
   KEY `idx_product_id` (`product_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单明细表';
+
+-- F-04 修复（2026-12-21，V7 并入）：取消/退款事务提交后归还 Redis 预扣库存失败时
+-- 落补偿记录，StockReconcileTask 定时重试归还（status: 0-待重试，1-已完成，2-已放弃）。
+CREATE TABLE IF NOT EXISTS `stock_compensation` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `dimension` TINYINT NOT NULL COMMENT '库存维度：1-SKU，2-商品（无 SKU）',
+  `target_id` BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID 或商品 ID（按 dimension 区分）',
+  `quantity` INT NOT NULL COMMENT '待归还数量',
+  `retry_count` INT NOT NULL DEFAULT 0 COMMENT '已重试次数',
+  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0-待重试，1-已完成，2-已放弃（重试超限）',
+  `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_status_id` (`status`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Redis 库存归还补偿记录表';
 
 CREATE TABLE IF NOT EXISTS `address` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -351,8 +365,12 @@ CREATE TABLE IF NOT EXISTS `user_behavior` (
   `product_id` BIGINT UNSIGNED NOT NULL,
   `behavior_type` TINYINT NOT NULL COMMENT '1-浏览，2-收藏，3-购买，4-评价',
   `behavior_weight` DECIMAL(5,2) NOT NULL DEFAULT 1.00 COMMENT '行为权重',
+  -- F-18 修复（2026-12-21，V7 并入）：收藏去重唯一键。生成列仅在 type=2 时非空，
+  -- 浏览/购买/评价的多行记录不受唯一约束影响（唯一键允许多个 NULL）。
+  `favorite_key` VARCHAR(64) GENERATED ALWAYS AS (IF(`behavior_type` = 2, CONCAT(`user_id`, '-', `product_id`), NULL)) STORED COMMENT '收藏唯一键归一列：仅 type=2 非空',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_favorite` (`favorite_key`),
   KEY `idx_user_product_type` (`user_id`,`product_id`,`behavior_type`),
   KEY `idx_product_id` (`product_id`),
   KEY `idx_user_type_time` (`user_id`,`behavior_type`,`create_time`) COMMENT 'E-4 行为推荐/浏览历史按行为类型+时间排序'
@@ -518,10 +536,13 @@ CREATE TABLE IF NOT EXISTS `points_exchange_log` (
   `user_id` BIGINT UNSIGNED NOT NULL,
   `goods_id` BIGINT UNSIGNED NOT NULL,
   `points_cost` INT NOT NULL COMMENT '消耗积分',
+  `quantity` INT NOT NULL DEFAULT 1 COMMENT '兑换数量（L-07）',
+  `request_id` VARCHAR(64) DEFAULT NULL COMMENT '客户端幂等请求ID（F-13）',
   `goods_name` VARCHAR(100) NOT NULL COMMENT '商品名称快照',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_user_id` (`user_id`)
+  KEY `idx_user_id` (`user_id`),
+  UNIQUE KEY `uk_user_request` (`user_id`, `request_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分兑换记录表';
 
 -- ============ C-4 物流公司字典 ============
