@@ -23,10 +23,9 @@ test.describe('consumer browse', () => {
 
     // 价格升序排序后，首个商品价格应 <= 末个商品价格
     await search.sortByPriceAsc()
-    await consumerPage.waitForTimeout(1000)
-    const prices = await search
-      .productCards()
-      .evaluateAll((cards) =>
+    // 排序后列表异步刷新：轮询等价格渲染出来，避免固定等待的竞态（原 waitForTimeout 偶发读到空列表）。
+    const readPrices = () =>
+      search.productCards().evaluateAll((cards) =>
         cards
           .map((c) => {
             const m = c.textContent.match(/¥\s*([\d.]+)/)
@@ -34,7 +33,8 @@ test.describe('consumer browse', () => {
           })
           .filter((v) => v !== null)
       )
-    expect(prices.length).toBeGreaterThan(0)
+    await expect.poll(async () => (await readPrices()).length, { timeout: 15000 }).toBeGreaterThan(0)
+    const prices = await readPrices()
     for (let i = 1; i < prices.length; i += 1) {
       expect(prices[i]).toBeGreaterThanOrEqual(prices[i - 1] - 0.01)
     }

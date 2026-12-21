@@ -51,9 +51,7 @@ test.describe('consumer cart', () => {
     await cart.goto()
     await cart.expectItemVisible('修身弹力牛仔裤')
     await cart.removeItem('修身弹力牛仔裤')
-    // 等待移除后该项目不再可见
-    await consumerPage.waitForTimeout(1000)
-    const remaining = await consumerPage.getByText('修身弹力牛仔裤').count()
-    expect(remaining).toBe(0)
+    // 轮询等待移除生效，避免固定等待的竞态。
+    await expect.poll(async () => consumerPage.getByText('修身弹力牛仔裤').count(), { timeout: 15000 }).toBe(0)
   })
 })
