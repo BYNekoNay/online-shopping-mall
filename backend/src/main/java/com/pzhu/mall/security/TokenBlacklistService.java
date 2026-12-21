@@ -115,7 +115,8 @@ public class TokenBlacklistService {
                 sb.append(String.format("%02x", b));
             }
             return sb.toString();
-        } catch (Exception e) {
+        } catch (java.security.NoSuchAlgorithmException e) {
+            // SHA-256 为 JCA 必备算法，实际不会缺失；兜底用 hashCode 保证黑名单键仍可生成
             return KEY_PREFIX + Integer.toHexString(token.hashCode());
         }
     }

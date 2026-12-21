@@ -26,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class AccountStatusService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AccountStatusService.class);
+
     /** 状态缓存 TTL：5 分钟（缓存失效兜底窗口，主动 evict 可立即生效） */
     private static final long CACHE_SECONDS = 300;
 
@@ -55,8 +57,9 @@ public class AccountStatusService {
             if (cached != null) {
                 return cached.startsWith("1");
             }
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             // Redis 不可用：降级查库
+            log.debug("[账号状态] 读状态缓存失败，降级查库 userId={}", userId, e);
         }
         // 2. 查库（MyBatis-Plus 逻辑删除会自动过滤 is_deleted=1 的记录）
         User user = userMapper.selectById(userId);
@@ -64,8 +67,9 @@ public class AccountStatusService {
         // 3. 回填缓存（失败不影响本次判定）
         try {
             stringRedisTemplate.opsForValue().set(k, active ? "1" : "0", CACHE_SECONDS, TimeUnit.SECONDS);
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             // 缓存写失败：下次重新查库即可
+            log.debug("[账号状态] 回填状态缓存失败 userId={}", userId, e);
         }
         return active;
     }
@@ -101,8 +105,9 @@ public class AccountStatusService {
                 }
                 // 旧格式 "1"（仅状态无角色）：回源查库补全角色
             }
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             // Redis 不可用：降级查库
+            log.debug("[账号状态] 读角色缓存失败，降级查库 userId={}", userId, e);
         }
         // 2. 查库
         User user = userMapper.selectById(userId);
@@ -113,8 +118,9 @@ public class AccountStatusService {
         // 3. 回填缓存
         try {
             stringRedisTemplate.opsForValue().set(k, cacheActive ? ("1:" + role) : "0", CACHE_SECONDS, TimeUnit.SECONDS);
-        } catch (Exception e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             // 缓存写失败：下次重新查库即可
+            log.debug("[账号状态] 回填状态缓存失败 userId={}", userId, e);
         }
         return role;
     }
@@ -128,8 +134,9 @@ public class AccountStatusService {
         }
         try {
             stringRedisTemplate.delete(key(userId));
-        } catch (Exception e) {
-            // 清除失败：最坏情况下 5 分钟后缓存自然过期
+        } catch (org.springframework.dao.DataAccessException e) {
+            // 清除失败：最坏情况下 5 分钟后缓存自然过期；禁用账号的即时性受影响，记 warn 便于排查
+            log.warn("[账号状态] 清除状态缓存失败 userId={}（最迟 5 分钟后自然过期）", userId, e);
         }
     }
 }
