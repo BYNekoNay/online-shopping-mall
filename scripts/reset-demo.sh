@@ -79,7 +79,7 @@ DROP DATABASE IF EXISTS \`$MYSQL_DATABASE\`;
 CREATE DATABASE \`$MYSQL_DATABASE\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 SQL
 
-echo "[2/4] 导入表结构（V1__init_schema.sql，30 张表）..."
+echo "[2/4] 导入表结构（V1__init_schema.sql，31 张表）..."
 run_sql_file "$SCHEMA_SQL" "$MYSQL_DATABASE"
 
 echo "[3/4] 导入初始化数据（backend/scripts/seed-test-data.sql）..."
@@ -87,7 +87,7 @@ run_sql_file "$DATA_SQL" "$MYSQL_DATABASE"
 
 echo "[4/4] 校验表数量..."
 TABLE_COUNT="$(run_mysql "$MYSQL_DATABASE" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$MYSQL_DATABASE';")"
-echo "  当前表数量: $TABLE_COUNT（预期 30）"
+echo "  当前表数量: $TABLE_COUNT（预期 31）"
 
 # 可选：推荐预热（调用后端刷新接口，需容器启动）
 if [[ "$WARMUP" == "warmup" && -n "${DEMO_ADMIN_TOKEN:-}" ]]; then

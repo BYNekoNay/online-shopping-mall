@@ -192,44 +192,66 @@ public class CartService {
         // 非 SKU 商品则可能插入出重复行。
         List<Cart> existingRows = cartMapper.selectList(existingRowQuery(userId, cart.getProductId(), cart.getSkuId()));
         if (existingRows != null && !existingRows.isEmpty()) {
-            if (existingRows.size() > 1) {
-                log.warn("[购物车] 用户={} 商品={} SKU={} 存在 {} 条重复行，按第一条合并",
-                        userId, cart.getProductId(), cart.getSkuId(), existingRows.size());
-            }
-            Cart exist = existingRows.get(0);
-            int existingQty = exist.getQuantity() != null ? exist.getQuantity() : 0;
-            int addedQty = cart.getQuantity();
-            if (existingQty + addedQty > MAX_CART_QUANTITY) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR,
-                        "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY + "（已有 " + existingQty + " 件）");
-            }
-            if (existingQty + addedQty > stock) {
-                throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
-            }
-            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), addedQty, maxAllowed);
-            if (updated == 0) {
-                // 并发累加后超库存/超上限：按真实原因显式报错，不再跌入 insert 产生重复行
-                throw incrementConflictException(stock);
-            }
+            mergeIntoExistingRows(existingRows, cart.getQuantity(), stock, maxAllowed);
             return;
         }
 
-        // 无已有行：新增（并发下唯一键冲突则回退为原子累加）
+        // 无已有行：新增（并发下唯一键冲突则回退为原子累加）。
+        // F-03 修复：cart.sku_id_key 生成列唯一键使无 SKU 商品的并发插入同样撞键，
+        // 此前 sku_id=NULL 永不撞键，两请求会各插入一行形成重复行。
         cart.setSelected(1);
         cart.setCreateTime(LocalDateTime.now());
         try {
             cartMapper.insert(cart);
         } catch (DuplicateKeyException e) {
-            int updated = incrementQuantity(userId, cart.getProductId(), cart.getSkuId(), cart.getQuantity(), maxAllowed);
-            if (updated == 0) {
-                // 第10批 P0：唯一键冲突回退累加也必须校验库存，按库存不足/上限超限返回明确错误
+            List<Cart> rows = cartMapper.selectList(existingRowQuery(userId, cart.getProductId(), cart.getSkuId()));
+            if (rows == null || rows.isEmpty()) {
                 throw incrementConflictException(stock);
             }
+            mergeIntoExistingRows(rows, cart.getQuantity(), stock, maxAllowed);
         }
     }
 
     /**
-     * 构造"用户 + 商品 + SKU"的已有行查询条件（skuId 为空时用 IS NULL 匹配）。
+     * 把本次加购数量合并进已有购物车行（F-03 修复）。
+     * <p>多行（历史重复行，V7 迁移前产生）时按总量校验，保留最小 id 的行并把数量
+     * 置为合并总量，其余行删除；单行时按行 id 原子累加——此前按 user+product+sku
+     * 条件更新会同时累加所有重复行，合计可突破上限与库存。</p>
+     */
+    private void mergeIntoExistingRows(List<Cart> existingRows, int addedQty, int stock, int maxAllowed) {
+        Cart exist = existingRows.get(0);
+        int existingQty = 0;
+        for (Cart row : existingRows) {
+            existingQty += row.getQuantity() != null ? row.getQuantity() : 0;
+        }
+        if (existingQty + addedQty > MAX_CART_QUANTITY) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY + "（已有 " + existingQty + " 件）");
+        }
+        if (existingQty + addedQty > stock) {
+            throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH);
+        }
+        if (existingRows.size() > 1) {
+            log.warn("[购物车] 商品={} SKU={} 存在 {} 条重复行，合并为一行（保留 id={}）",
+                    exist.getProductId(), exist.getSkuId(), existingRows.size(), exist.getId());
+            cartMapper.update(null, new LambdaUpdateWrapper<Cart>()
+                    .set(Cart::getQuantity, existingQty + addedQty)
+                    .eq(Cart::getId, exist.getId()));
+            for (int i = 1; i < existingRows.size(); i++) {
+                cartMapper.deleteById(existingRows.get(i).getId());
+            }
+            return;
+        }
+        int updated = incrementQuantity(exist.getId(), addedQty, maxAllowed);
+        if (updated == 0) {
+            // 并发累加后超库存/超上限：按真实原因显式报错，不再跌入 insert 产生重复行
+            throw incrementConflictException(stock);
+        }
+    }
+
+    /**
+     * 构造"用户 + 商品 + SKU"的已有行查询条件（skuId 为空时用 IS NULL 匹配，
+     * 按 id 升序保证合并时保留最早的行）。
      */
     private LambdaQueryWrapper<Cart> existingRowQuery(Long userId, Long productId, Long skuId) {
         LambdaQueryWrapper<Cart> qw = new LambdaQueryWrapper<Cart>()
@@ -240,15 +262,17 @@ public class CartService {
         } else {
             qw.eq(Cart::getSkuId, skuId);
         }
+        qw.orderByAsc(Cart::getId);
         return qw;
     }
 
     /**
-     * 对指定（用户+商品+SKU）的购物车行原子累加数量。
+     * 对指定购物车行（按行 id）原子累加数量（F-03 修复）。
      * <p>CR-01 修复：setSql 改用参数化占位，消除字符串拼接数值。
-     * <p>CR-03 修复：累加条件附加 {@code quantity + n <= MAX_CART_QUANTITY}，
-     * 并发累加（如两次各加 60）无法超过 99 上限——超限时 UPDATE 影响 0 行返回 0，由调用方处理。</p>
-     * <p>skuId 可为空，为空时使用 IS NULL 匹配，避免生成 {@code sku_id = NULL} 恒假条件。</p>
+     * <p>CR-03 修复：累加条件附加 {@code quantity + n <= maxAllowed}，
+     * 并发累加（如两次各加 60）无法超过上限——超限时 UPDATE 影响 0 行返回 0，由调用方处理。</p>
+     * <p>按行 id 更新而非 user+product+sku 条件：历史重复行存在时条件更新会同时
+     * 累加多行，合计突破 99/库存上限。</p>
      */
     private BusinessException incrementConflictException(int stock) {
         if (stock < MAX_CART_QUANTITY) {
@@ -258,20 +282,14 @@ public class CartService {
                 "购物车中该商品数量已达上限 " + MAX_CART_QUANTITY);
     }
 
-    private int incrementQuantity(Long userId, Long productId, Long skuId, int quantity, int maxAllowed) {
+    private int incrementQuantity(Long cartId, int quantity, int maxAllowed) {
         if (quantity <= 0 || maxAllowed < quantity) {
             return 0;
         }
         LambdaUpdateWrapper<Cart> uw = new LambdaUpdateWrapper<Cart>()
                 .setSql("quantity = quantity + {0}", quantity)
                 .le(Cart::getQuantity, maxAllowed - quantity)
-                .eq(Cart::getUserId, userId)
-                .eq(Cart::getProductId, productId);
-        if (skuId == null) {
-            uw.isNull(Cart::getSkuId);
-        } else {
-            uw.eq(Cart::getSkuId, skuId);
-        }
+                .eq(Cart::getId, cartId);
         return cartMapper.update(null, uw);
     }
 

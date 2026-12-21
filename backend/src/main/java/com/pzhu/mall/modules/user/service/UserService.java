@@ -198,9 +198,15 @@ public class UserService {
         if (user == null || Integer.valueOf(1).equals(user.getIsDeleted())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "用户不存在");
         }
+        // F-09 修复：旧密码校验前先查改密限速（userId+IP），锁定期内即便旧密码正确也拒绝，
+        // 防止窃得 JWT 后无限次爆破旧密码接管账号
+        loginAttemptService.checkChangePasswordAllowed(userId);
         if (!ENCODER.matches(oldPassword, user.getPassword())) {
+            loginAttemptService.recordChangePasswordFailure(userId);
             throw new BusinessException(ErrorCode.PARAM_ERROR, "旧密码不正确");
         }
+        // 旧密码已校验通过，清掉失败计数（新旧相同等后续校验失败不计入爆破计数）
+        loginAttemptService.clearChangePassword(userId);
         if (ENCODER.matches(newPassword, user.getPassword())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "新密码不能与旧密码相同");
         }

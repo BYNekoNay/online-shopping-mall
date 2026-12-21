@@ -29,7 +29,7 @@
             :loading="batchLoading"
             :disabled="batchLoading"
             @click="batchOperate('on')"
-            >批量上架</el-button
+            >批量提交审核</el-button
           >
           <el-button
             v-if="selectedIds.length > 0"
@@ -149,7 +149,9 @@ function handleSelectionChange(selection) {
 
 async function batchOperate(action) {
   if (batchLoading.value) return
-  const actionName = { on: '上架', off: '下架', delete: '删除' }[action] || action
+  // L-34 修复：商家"上架"实际是提交审核（后端 on 动作只把商品置为待审核 status=2，
+  // 管理员审核通过才真正上架），按钮与提示文案统一改"提交审核"，不再误导商家以为已上架
+  const actionName = { on: '提交审核', off: '下架', delete: '删除' }[action] || action
   if (action === 'delete') {
     try {
       await ElMessageBox.confirm(`确认批量删除选中的 ${selectedIds.value.length} 个商品？`, '批量删除', {
@@ -166,6 +168,11 @@ async function batchOperate(action) {
     // 原实现一律提示"操作成功"，部分失败（如非本店商品）完全不可见
     const failedCount = Number(res?.failedCount ?? res?.failed?.length ?? 0)
     const successCount = Number(res?.success ?? 0)
+    // L-34 修复：批量接口返回 { success, failedCount, failed } 计数（不含逐条 status）；
+    // on 动作的成功项在后端统一进入待审核（status=2），若返回中带 status/resultStatus 则以其为准，
+    // 提示语统一为"已提交审核，审核通过后上架"，不再报"批量上架成功"
+    const resultStatus = Number(res?.status ?? res?.resultStatus ?? (action === 'on' ? 2 : NaN))
+    const submittedForAudit = action === 'on' && resultStatus === 2
     if (failedCount > 0) {
       const reasons = Array.isArray(res?.failed)
         ? res.failed
@@ -174,8 +181,12 @@ async function batchOperate(action) {
             .join('；')
         : ''
       ElMessage.warning(
-        `批量${actionName}完成：成功 ${successCount} 个，失败 ${failedCount} 个${reasons ? `（${reasons}）` : ''}`
+        `批量${actionName}完成：成功 ${successCount} 个，失败 ${failedCount} 个${reasons ? `（${reasons}）` : ''}${
+          submittedForAudit ? '；成功项已提交审核，审核通过后上架' : ''
+        }`
       )
+    } else if (submittedForAudit) {
+      ElMessage.success(`已提交审核${successCount ? `（${successCount} 个）` : ''}，审核通过后上架`)
     } else {
       ElMessage.success(`批量${actionName}成功${successCount ? `（${successCount} 个）` : ''}`)
     }

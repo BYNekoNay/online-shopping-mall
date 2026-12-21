@@ -21,14 +21,52 @@ import static org.junit.jupiter.api.Assertions.*;
 class UploadControllerTest {
 
     private UploadController controller;
+    private FakeRedisTemplate fakeRedis;
 
     @TempDir
     Path tempDir;
 
+    /**
+     * F-10 修复：频控/日配额改为 fail-closed 后，测试须注入可控的 Redis 替身与登录态，
+     * 不再依赖"Redis 缺失即放行"的旧降级路径。按 keys 区分分钟频控（单键）与日配额（双键）。
+     */
+    static class FakeRedisTemplate extends org.springframework.data.redis.core.StringRedisTemplate {
+        boolean fail;
+        long rateCount = 1L;
+        boolean quotaExceeded;
+        int rollbackCalls;
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T execute(org.springframework.data.redis.core.script.RedisScript<T> script,
+                             java.util.List<String> keys, Object... args) {
+            if (fail) {
+                throw new RuntimeException("redis down");
+            }
+            if (keys != null && keys.size() == 2) {
+                // 日配额：预留脚本 4 个参数，归还脚本 1 个参数
+                if (args != null && args.length == 1) {
+                    rollbackCalls++;
+                    return (T) Long.valueOf(1L);
+                }
+                return (T) Long.valueOf(quotaExceeded ? -1L : 1L);
+            }
+            return (T) Long.valueOf(rateCount);
+        }
+    }
+
     @BeforeEach
     void setUp() {
         controller = new UploadController();
+        fakeRedis = new FakeRedisTemplate();
         ReflectionTestUtils.setField(controller, "uploadDir", tempDir.toString());
+        ReflectionTestUtils.setField(controller, "stringRedisTemplate", fakeRedis);
+        com.pzhu.mall.security.LoginUserContext.set(7L, 1);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        com.pzhu.mall.security.LoginUserContext.clear();
     }
 
     // ==================== 扩展名提取 ====================
@@ -140,6 +178,55 @@ class UploadControllerTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         assertTrue(ex.getMessage().contains("文件头"));
+    }
+
+    // ==================== F-10：日配额与 fail-closed ====================
+
+    @Test
+    void uploadImage_dailyQuotaExceeded_throwsAndWritesNothing() throws Exception {
+        // F-10：当日次数/总量任一上限被突破 → 拒绝且不落盘
+        fakeRedis.quotaExceeded = true;
+        MockMultipartFile file = new MockMultipartFile("file", "a.png", "image/png", validImageBytes("png"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("今日图片上传已达上限"));
+        try (var stream = Files.list(tempDir)) {
+            assertEquals(0, stream.count(), "配额超限时不得写入文件");
+        }
+    }
+
+    @Test
+    void uploadImage_redisDown_failClosed() throws Exception {
+        // F-10：Redis 故障时频控 fail-closed（原实现降级放行，故障窗口可无限写入）
+        fakeRedis.fail = true;
+        MockMultipartFile file = new MockMultipartFile("file", "a.png", "image/png", validImageBytes("png"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
+        assertEquals(ErrorCode.SYSTEM_BUSY.getCode(), ex.getCode());
+        try (var stream = Files.list(tempDir)) {
+            assertEquals(0, stream.count(), "fail-closed 时不得写入文件");
+        }
+    }
+
+    @Test
+    void uploadImage_rateLimitExceeded_throws() throws Exception {
+        fakeRedis.rateCount = UploadController.MAX_UPLOADS_PER_MINUTE + 1L;
+        MockMultipartFile file = new MockMultipartFile("file", "a.png", "image/png", validImageBytes("png"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("过于频繁"));
+    }
+
+    @Test
+    void uploadImage_notLoggedIn_throws() throws Exception {
+        // F-10：无登录态直接拒绝（纵深校验，不依赖拦截器单点）
+        com.pzhu.mall.security.LoginUserContext.clear();
+        MockMultipartFile file = new MockMultipartFile("file", "a.png", "image/png", validImageBytes("png"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.uploadImage(file));
+        assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
     }
 
     @Test

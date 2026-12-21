@@ -145,27 +145,33 @@ private PointsRecordMapper pointsRecordMapper;
             log.info("[积分] 订单={} 已扣回过积分，幂等跳过", orderId);
             return;
         }
-        List<PointsRecord> records = pointsRecordMapper.selectList(
-                new LambdaQueryWrapper<PointsRecord>()
-                        .eq(PointsRecord::getRelatedOrderId, orderId)
-                        .eq(PointsRecord::getType, 1)
-                        .last("LIMIT 1")
-        );
-        if (records.isEmpty()) return;
+        // F-11 修复：锁定读取 type=1 获取记录（FOR UPDATE），与积分过期清理的 CAS 占位
+        // 在同一行串行化；锁内复查 type=3 流水与 expired 状态，均为最新已提交值。
+        List<PointsRecord> records = pointsRecordMapper.selectByOrderIdAndTypeForUpdate(orderId, 1);
+        if (records == null || records.isEmpty()) return;
         PointsRecord record = records.get(0);
         int clawbackAmount = record.getChangeAmount() != null ? record.getChangeAmount() : 0;
         if (clawbackAmount <= 0) return;
-
-        // 安全修复：退款扣回不再因积分不足而静默放弃（此前用户可通过花掉积分逃避扣回），
-// 改为原子扣减并允许积分变为负数（欠账），后续获得积分时自动冲抵，同时始终记录 type=3 流水保证账实一致
-        int updated = userMapper.update(null,
-                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
-                        .setSql("points = points - {0}", clawbackAmount)
-                        .eq(User::getId, record.getUserId())
-        );
-        if (updated == 0) {
-            log.warn("[积分] 扣回失败：用户不存在 userId={} amount={}", record.getUserId(), clawbackAmount);
+        List<PointsRecord> clawedRecords = pointsRecordMapper.selectByOrderIdAndTypeForUpdate(orderId, 3);
+        if (clawedRecords != null && !clawedRecords.isEmpty()) {
+            log.info("[积分] 订单={} 已扣回过积分，幂等跳过", orderId);
             return;
+        }
+        // F-11 修复：获取记录已被过期任务清理（expired=1 且无 type=3 流水）时，
+        // 积分已由过期扣减完成，本次只补记 type=3 扣回流水对账，不再重复扣减用户积分。
+        boolean clearedByExpiry = Integer.valueOf(1).equals(record.getExpired());
+        if (!clearedByExpiry) {
+            // 安全修复：退款扣回不再因积分不足而静默放弃（此前用户可通过花掉积分逃避扣回），
+            // 改为原子扣减并允许积分变为负数（欠账），后续获得积分时自动冲抵，同时始终记录 type=3 流水保证账实一致
+            int updated = userMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                            .setSql("points = points - {0}", clawbackAmount)
+                            .eq(User::getId, record.getUserId())
+            );
+            if (updated == 0) {
+                log.warn("[积分] 扣回失败：用户不存在 userId={} amount={}", record.getUserId(), clawbackAmount);
+                return;
+            }
         }
 
         PointsRecord clawback = new PointsRecord();
@@ -186,7 +192,8 @@ private PointsRecordMapper pointsRecordMapper;
                         .set(PointsRecord::getExpired, 1)
                         .eq(PointsRecord::getId, record.getId())
         );
-        log.info("[积分] 订单={} 退款扣回积分={} 用户={}", orderId, clawbackAmount, record.getUserId());
+        log.info("[积分] 订单={} 退款扣回积分={} 用户={} 已过期清理={}",
+                orderId, clawbackAmount, record.getUserId(), clearedByExpiry);
     }
 
     /**
@@ -253,12 +260,9 @@ private PointsRecordMapper pointsRecordMapper;
     @Transactional(rollbackFor = Exception.class)
     public void clawbackForRefund(Long orderId, BigDecimal ratio, boolean finalSettle) {
         if (orderId == null) return;
-        List<PointsRecord> records = pointsRecordMapper.selectList(
-                new LambdaQueryWrapper<PointsRecord>()
-                        .eq(PointsRecord::getRelatedOrderId, orderId)
-                        .eq(PointsRecord::getType, 1)
-                        .last("LIMIT 1")
-        );
+        // F-11 修复：锁定读取 type=1 获取记录（FOR UPDATE），与积分过期清理的 CAS 占位
+        // 在同一行串行化；随后 type=3 流水同样锁定读，保证目标值比较基于最新已提交状态。
+        List<PointsRecord> records = pointsRecordMapper.selectByOrderIdAndTypeForUpdate(orderId, 1);
         if (records == null || records.isEmpty()) return;
         PointsRecord record = records.get(0);
         int total = record.getChangeAmount() != null ? record.getChangeAmount() : 0;
@@ -266,12 +270,7 @@ private PointsRecordMapper pointsRecordMapper;
         int target = finalSettle ? total : proportional(total, ratio);
         if (target <= 0 && !finalSettle) return;
 
-        List<PointsRecord> existings = pointsRecordMapper.selectList(
-                new LambdaQueryWrapper<PointsRecord>()
-                        .eq(PointsRecord::getRelatedOrderId, orderId)
-                        .eq(PointsRecord::getType, 3)
-                        .last("LIMIT 1")
-        );
+        List<PointsRecord> existings = pointsRecordMapper.selectByOrderIdAndTypeForUpdate(orderId, 3);
         PointsRecord existing = (existings == null || existings.isEmpty()) ? null : existings.get(0);
         int already = existing != null && existing.getChangeAmount() != null
                 ? Math.abs(existing.getChangeAmount()) : 0;
@@ -500,7 +499,10 @@ private PointsRecordMapper pointsRecordMapper;
             return;
         }
         // 第6批 P1-8：先逐条原子占位（UPDATE ... WHERE id=? AND expired=0），仅对实际抢占成功
-        // 的记录汇总扣减 user.points，彻底消除并发下同一记录被双扣的窗口
+        // 的记录汇总扣减 user.points，彻底消除并发下同一记录被双扣的窗口。
+        // F-11 修复：退款扣回路径已改为对 type=1 行 SELECT ... FOR UPDATE，与此处 CAS 占位
+        // 在同一行串行化——扣回先行时本 CAS 等其提交后因 expired=1 而落空；本任务先行时
+        // 扣回的锁定读等本事务提交后读到 expired=1，只补记流水不再重复扣减。
         java.util.Map<Long, Integer> expiredByUser = new java.util.HashMap<>();
         for (PointsRecord r : expired) {
             int claimed = pointsRecordMapper.update(null,

@@ -30,6 +30,31 @@
     WHERE id = #{productId}
       AND is_deleted = 0
   </update>
+  <!-- F-14 修复：存量订单支付扣减（快照语义，不带 is_deleted 条件，口径同 SkuMapper.deductStockForOrder） -->
+  <update id="deductStockForOrder">
+    UPDATE product
+    SET stock = stock - #{quantity},
+        update_time = NOW()
+    WHERE id = #{productId}
+      AND stock >= #{quantity}
+  </update>
+
+  <!-- F-14 修复：存量订单退款回补（快照语义，不带 is_deleted 条件） -->
+  <update id="restoreStockForOrder">
+    UPDATE product
+    SET stock = stock + #{quantity},
+        update_time = NOW()
+    WHERE id = #{productId}
+  </update>
+
+  <!-- F-14 修复：SKU 商品支付同步商品总库存的快照语义版本（不带 is_deleted 条件，GREATEST 防负） -->
+  <update id="deductStockUncheckedForOrder">
+    UPDATE product
+    SET stock = GREATEST(stock - #{quantity}, 0),
+        update_time = NOW()
+    WHERE id = #{productId}
+  </update>
+
   <!-- 审计修复（P0-3）：原子累加销量（支付成功后调用，非赠品行） -->
   <update id="incrementSales">
     UPDATE product

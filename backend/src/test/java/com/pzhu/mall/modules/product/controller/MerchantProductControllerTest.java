@@ -35,6 +35,7 @@ class MerchantProductControllerTest {
     private ProductService productService;
     private ShopService shopService;
     private StringRedisTemplate stringRedisTemplate;
+    private com.pzhu.mall.modules.order.component.StockService stockService;
     private MerchantProductController controller;
 
     @BeforeAll
@@ -44,6 +45,13 @@ class MerchantProductControllerTest {
             TableInfoHelper.initTableInfo(
                     new MapperBuilderAssistant(new MybatisConfiguration(), ""), Product.class);
         }
+        // F-02 修复：SKU 列级更新使用 LambdaUpdateWrapper<Sku>，需初始化 Sku 表信息
+        if (!TableInfoHelper.getTableInfos().stream()
+                .anyMatch(t -> t.getEntityType() == com.pzhu.mall.modules.product.entity.Sku.class)) {
+            TableInfoHelper.initTableInfo(
+                    new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                    com.pzhu.mall.modules.product.entity.Sku.class);
+        }
     }
 
     @BeforeEach
@@ -51,10 +59,12 @@ class MerchantProductControllerTest {
         productService = mock(ProductService.class);
         shopService = mock(ShopService.class);
         stringRedisTemplate = mock(StringRedisTemplate.class);
+        stockService = mock(com.pzhu.mall.modules.order.component.StockService.class);
         controller = new MerchantProductController();
         inject(controller, "productService", productService);
         inject(controller, "shopService", shopService);
         inject(controller, "stringRedisTemplate", stringRedisTemplate);
+        inject(controller, "stockService", stockService);
         LoginUserContext.set(200L, 2);
         when(shopService.getMerchantShopIdOrThrow(200L)).thenReturn(1L);
     }
@@ -247,6 +257,144 @@ class MerchantProductControllerTest {
         assertDoesNotThrow(() -> controller.update(9L, dto));
         verify(skuMapper).deleteById(88L);
         verify(skuMapper, never()).updateById(any());
+    }
+
+    // ==================== F-02：列级更新防整行覆盖库存/销量 ====================
+
+    @Test
+    void update_onlineProduct_columnUpdateWithStockDelta() {
+        // F-02：编辑已上架商品只更新可编辑列，stock 按差值原子增减，sales 不参与更新，
+        // 禁止整行 updateById 把并发支付扣减的库存"复活"；ONLINE 编辑后退回待审核
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        var skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        when(productService.getSkuMapper()).thenReturn(skuMapper);
+        Product existing = new Product();
+        existing.setId(9L);
+        existing.setShopId(1L);
+        existing.setStatus(1); // ONLINE
+        existing.setStock(10);
+        existing.setSales(7);
+        when(productMapper.selectById(9L)).thenReturn(existing);
+        when(skuMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        dto.setStock(15); // 目标 15 − 账面 10 = 差值 +5
+        dto.setSkus(Collections.emptyList());
+
+        assertDoesNotThrow(() -> controller.update(9L, dto));
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Product>>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(productMapper).update(isNull(), captor.capture());
+        verify(productMapper, never()).updateById(any());
+        var wrapper = captor.getValue();
+        assertTrue(wrapper.getSqlSet().contains("stock = GREATEST(stock +"),
+                "stock 必须差值原子更新: " + wrapper.getSqlSet());
+        assertFalse(wrapper.getSqlSet().contains("sales"),
+                "销量列不得参与商家编辑更新: " + wrapper.getSqlSet());
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(5),
+                "差值 +5 应作为参数: " + wrapper.getParamNameValuePairs());
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(2),
+                "ONLINE 编辑后应置 PENDING(2): " + wrapper.getParamNameValuePairs());
+        // F-01：提交后按差值调整 Redis 可售量（无活跃事务时立即执行）
+        verify(stockService).adjustProductStock(9L, 5);
+        verify(stringRedisTemplate, never()).delete(com.pzhu.mall.common.config.RedisKeyPrefix.STOCK + ":product:9");
+    }
+
+    @Test
+    void update_stockUnchanged_noRedisAdjust() {
+        // 商家未改库存（目标值=账面值）时差值为 0，不触碰 Redis 库存 key
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        var skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        when(productService.getSkuMapper()).thenReturn(skuMapper);
+        Product existing = new Product();
+        existing.setId(9L);
+        existing.setShopId(1L);
+        existing.setStatus(0);
+        existing.setStock(10);
+        when(productMapper.selectById(9L)).thenReturn(existing);
+        when(skuMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        MerchantProductController.CreateProductDTO dto = baseDto(); // stock=10
+        dto.setSkus(Collections.emptyList());
+
+        assertDoesNotThrow(() -> controller.update(9L, dto));
+        verify(stockService, never()).adjustProductStock(anyLong(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void update_withSku_skuColumnUpdateWithDelta() {
+        // F-02：SKU 原地更新同样走列级更新 + stock 差值，商品汇总库存差值同步调整 Redis
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        var skuMapper = mock(com.pzhu.mall.modules.product.mapper.SkuMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        when(productService.getSkuMapper()).thenReturn(skuMapper);
+        Product existing = new Product();
+        existing.setId(9L);
+        existing.setShopId(1L);
+        existing.setStatus(0);
+        existing.setStock(10);
+        when(productMapper.selectById(9L)).thenReturn(existing);
+
+        com.pzhu.mall.modules.product.entity.Sku oldSku = new com.pzhu.mall.modules.product.entity.Sku();
+        oldSku.setId(88L);
+        oldSku.setProductId(9L);
+        oldSku.setStock(10);
+        oldSku.setIsDeleted(0);
+        when(skuMapper.selectList(any())).thenReturn(List.of(oldSku));
+
+        MerchantProductController.CreateProductDTO dto = baseDto();
+        MerchantProductController.SkuDTO skuDto = new MerchantProductController.SkuDTO();
+        skuDto.setId(88L);
+        skuDto.setSpecJson("颜色:红");
+        skuDto.setPrice(new BigDecimal("88"));
+        skuDto.setStock(4); // 目标 4 − 账面 10 = 差值 -6
+        dto.setSkus(List.of(skuDto));
+
+        assertDoesNotThrow(() -> controller.update(9L, dto));
+
+        verify(skuMapper).update(isNull(), any());
+        verify(skuMapper, never()).updateById(any());
+        verify(skuMapper, never()).deleteById(anyLong());
+        verify(stockService).adjustSkuStock(88L, -6);
+        // 商品汇总库存 10 → 4，差值 -6
+        verify(stockService).adjustProductStock(9L, -6);
+    }
+
+    @Test
+    void batchOperate_off_statusOnlyUpdate() {
+        // F-02：批量下架只更新 status 列，禁止整行覆盖 stock/sales
+        var productMapper = mock(com.pzhu.mall.modules.product.mapper.ProductMapper.class);
+        when(productService.getProductMapper()).thenReturn(productMapper);
+        Product product = new Product();
+        product.setId(1L);
+        product.setShopId(1L);
+        product.setStatus(1);
+        product.setStock(20);
+        product.setSales(5);
+        when(productMapper.selectById(1L)).thenReturn(product);
+
+        var dto = new MerchantProductController.BatchOperateDTO();
+        dto.setAction("off");
+        dto.setProductIds(List.of(1L));
+
+        var result = controller.batchOperate(dto);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Product>>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(productMapper).update(isNull(), captor.capture());
+        verify(productMapper, never()).updateById(any());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(0),
+                "下架应置 OFFLINE(0): " + captor.getValue().getParamNameValuePairs());
+        assertFalse(captor.getValue().getSqlSet().contains("stock"),
+                "批量状态变更不得触碰库存列: " + captor.getValue().getSqlSet());
+        assertEquals(1, result.getData().get("success"));
     }
 
     private static MerchantProductController.CreateProductDTO baseDto() {

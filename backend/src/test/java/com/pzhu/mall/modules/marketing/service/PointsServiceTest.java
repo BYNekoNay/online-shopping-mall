@@ -159,11 +159,14 @@ class PointsServiceTest {
         earn.setUserId(1L);
         earn.setChangeAmount(100);
         earn.setType(1);
-        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        // F-11 修复：type=1 获取记录改走锁定读（FOR UPDATE），与过期清理串行化
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
         when(userMapper.update(isNull(), any())).thenReturn(1);
 
         service.clawback(55L);
 
+        verify(pointsRecordMapper).selectByOrderIdAndTypeForUpdate(55L, 1);
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(-100, captor.getValue().getChangeAmount());
@@ -177,7 +180,8 @@ class PointsServiceTest {
         PointsRecord earn = new PointsRecord();
         earn.setUserId(1L);
         earn.setChangeAmount(100);
-        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
         when(userMapper.update(isNull(), any())).thenReturn(0);
 
         assertDoesNotThrow(() -> service.clawback(55L));
@@ -190,7 +194,8 @@ class PointsServiceTest {
         PointsRecord earn = new PointsRecord();
         earn.setUserId(1L);
         earn.setChangeAmount(100);
-        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
         when(userMapper.update(isNull(), any())).thenReturn(1);
 
         assertDoesNotThrow(() -> service.clawback(55L));
@@ -202,7 +207,8 @@ class PointsServiceTest {
 
     @Test
     void clawback_noEarnRecord_noop() {
-        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.emptyList());
         assertDoesNotThrow(() -> service.clawback(55L));
         verify(userMapper, never()).update(any(), any());
     }
@@ -216,7 +222,7 @@ class PointsServiceTest {
 
         service.clawback(55L);
 
-        verify(pointsRecordMapper, never()).selectList(any());
+        verify(pointsRecordMapper, never()).selectByOrderIdAndTypeForUpdate(any(), any());
         verify(userMapper, never()).update(any(), any());
         verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
     }
@@ -230,7 +236,8 @@ class PointsServiceTest {
         earn.setUserId(1L);
         earn.setChangeAmount(100);
         earn.setType(1);
-        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
         when(userMapper.update(isNull(), any())).thenReturn(1);
 
         service.clawback(55L);
@@ -252,7 +259,8 @@ class PointsServiceTest {
         earn.setUserId(1L);
         earn.setChangeAmount(100);
         earn.setType(1);
-        when(pointsRecordMapper.selectList(any())).thenReturn(Collections.singletonList(earn));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
         when(userMapper.update(isNull(), any())).thenReturn(1);
         when(pointsRecordMapper.insert(any(PointsRecord.class)))
                 .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_order_type"));
@@ -335,8 +343,9 @@ class PointsServiceTest {
         earned.setUserId(1L);
         earned.setChangeAmount(100);
         earned.setType(1);
-        when(pointsRecordMapper.selectList(any()))
-                .thenReturn(java.util.Collections.singletonList(earned))
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(java.util.Collections.singletonList(earned));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 3))
                 .thenReturn(java.util.Collections.emptyList());
         when(userMapper.update(isNull(), any())).thenReturn(1);
 
@@ -361,11 +370,84 @@ class PointsServiceTest {
         existing.setId(11L);
         existing.setChangeAmount(-25);
         existing.setType(3);
-        when(pointsRecordMapper.selectList(any()))
-                .thenReturn(java.util.Collections.singletonList(earned))
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(java.util.Collections.singletonList(earned));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 3))
                 .thenReturn(java.util.Collections.singletonList(existing));
 
         service.clawbackForRefund(55L, new java.math.BigDecimal("0.25"), false);
+
+        verify(userMapper, never()).update(any(), any());
+        verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
+    }
+
+    // ==================== F-11：过期清理与退款扣回串行化 ====================
+
+    @Test
+    void clawback_alreadyClearedByExpiry_skipsUserDeductionButWritesLedger() {
+        // F-11 修复：type=1 记录已被过期任务清理（expired=1、无 type=3 流水）时，
+        // 积分已由过期扣减完成，整单扣回只补记 type=3 流水对账，不得再扣用户积分（原实现会双扣）
+        PointsRecord earn = new PointsRecord();
+        earn.setId(9L);
+        earn.setUserId(1L);
+        earn.setChangeAmount(100);
+        earn.setType(1);
+        earn.setExpired(1);
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 3))
+                .thenReturn(Collections.emptyList());
+
+        service.clawback(55L);
+
+        verify(userMapper, never()).update(any(), any());
+        ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(captor.capture());
+        assertEquals(-100, captor.getValue().getChangeAmount());
+        assertEquals(3, captor.getValue().getType());
+    }
+
+    @Test
+    void clawbackForRefund_alreadyClearedByExpiry_writesLedgerOnly() {
+        // F-11 修复：部分退款扣回在获取记录已被过期清理时同样只补齐 type=3 流水，不重复扣减
+        PointsRecord earned = new PointsRecord();
+        earned.setId(10L);
+        earned.setUserId(1L);
+        earned.setChangeAmount(100);
+        earned.setType(1);
+        earned.setExpired(1);
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(java.util.Collections.singletonList(earned));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 3))
+                .thenReturn(java.util.Collections.emptyList());
+
+        service.clawbackForRefund(55L, new java.math.BigDecimal("0.50"), false);
+
+        verify(userMapper, never()).update(any(), any());
+        ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(captor.capture());
+        assertEquals(-50, captor.getValue().getChangeAmount());
+        assertEquals(3, captor.getValue().getType());
+    }
+
+    @Test
+    void clawback_lockingReadSeesExistingClawback_skips() {
+        // F-11 修复：锁内复查发现 type=3 流水已存在（并发扣回先行提交）→ 跳过，不双扣
+        PointsRecord earn = new PointsRecord();
+        earn.setId(9L);
+        earn.setUserId(1L);
+        earn.setChangeAmount(100);
+        earn.setType(1);
+        PointsRecord clawed = new PointsRecord();
+        clawed.setId(11L);
+        clawed.setChangeAmount(-100);
+        clawed.setType(3);
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 1))
+                .thenReturn(Collections.singletonList(earn));
+        when(pointsRecordMapper.selectByOrderIdAndTypeForUpdate(55L, 3))
+                .thenReturn(Collections.singletonList(clawed));
+
+        service.clawback(55L);
 
         verify(userMapper, never()).update(any(), any());
         verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));

@@ -107,12 +107,85 @@ class CartServiceTest {
     }
 
     @Test
+    void add_existingRow_incrementsByRowIdNotByUserProductSku() {
+        // F-03：累加必须按行 id 更新。原实现按 user+product+sku 条件更新，
+        // 历史重复行存在时会同时累加多行，合计突破 99/库存上限
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(cartMapper.selectList(any())).thenReturn(Collections.singletonList(cartRow(1L, 10L, null, 3)));
+        when(cartMapper.update(isNull(), any())).thenReturn(1);
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(2);
+        service.add(req);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Cart>>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(cartMapper).update(isNull(), captor.capture());
+        var wrapper = captor.getValue();
+        // MP 的条件参数在 getSqlSegment() 时才生成，先取 SQL 段再查参数表
+        String segment = wrapper.getSqlSegment();
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(1L),
+                "累加应按购物车行 id=1 更新: " + wrapper.getParamNameValuePairs());
+        assertFalse(segment.contains("user_id"),
+                "累加条件不得再按 user_id 匹配（会同时累加重复行）: " + segment);
+    }
+
+    @Test
+    void add_duplicateRows_mergesIntoFirstRowAndDeletesExtras() {
+        // F-03：历史重复行（V7 迁移前 sku_id=NULL 并发插入产生）加购时合并：
+        // 保留最小 id 行、数量置为总量+本次，其余行删除，下单时不再数量翻倍
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(cartMapper.selectList(any()))
+                .thenReturn(java.util.List.of(cartRow(1L, 10L, null, 3), cartRow(2L, 10L, null, 4)));
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(2);
+        service.add(req);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Cart>>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(cartMapper).update(isNull(), captor.capture());
+        // MP 的条件参数在 getSqlSegment() 时才生成，先取 SQL 段再查参数表
+        captor.getValue().getSqlSegment();
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(9),
+                "合并后数量应为 3+4+2=9: " + captor.getValue().getParamNameValuePairs());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(1L),
+                "合并应保留最小 id 行: " + captor.getValue().getParamNameValuePairs());
+        verify(cartMapper).deleteById(2L);
+        verify(cartMapper, never()).insert(any(Cart.class));
+    }
+
+    @Test
+    void add_duplicateRows_totalOverStock_throws() {
+        // 重复行按总量校验库存：3+48+2 > 库存 50 → 库存不足（原实现只看第一行会放行）
+        when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
+        when(cartMapper.selectList(any()))
+                .thenReturn(java.util.List.of(cartRow(1L, 10L, null, 3), cartRow(2L, 10L, null, 48)));
+
+        Cart req = new Cart();
+        req.setProductId(10L);
+        req.setQuantity(2);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.add(req));
+        assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
+        verify(cartMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
     void add_duplicateKeyConflict_fallsBackToIncrement() {
         // M-05 修复验证：并发加购时 INSERT 撞唯一键 → 回退为原子累加
+        // F-03：回退时重新查询并发插入的行并按行 id 累加（sku_id_key 生成列使无 SKU 商品同样撞键）
         when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
-        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.selectList(any()))
+                .thenReturn(Collections.emptyList(), Collections.singletonList(cartRow(7L, 10L, null, 1)));
         when(cartMapper.update(isNull(), any())).thenReturn(1);
-        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku"));
+        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku_key"));
 
         Cart req = new Cart();
         req.setProductId(10L);
@@ -127,9 +200,10 @@ class CartServiceTest {
         // 第 3 批 P1-7：唯一键冲突后的回退累加若仍超限（UPDATE 影响 0 行），
         // 必须显式报错，不得静默吞掉（否则用户看到"加购成功"但数量没变）
         when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 50));
-        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.selectList(any()))
+                .thenReturn(Collections.emptyList(), Collections.singletonList(cartRow(7L, 10L, null, 49)));
         when(cartMapper.update(isNull(), any())).thenReturn(0);
-        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku"));
+        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku_key"));
 
         Cart req = new Cart();
         req.setProductId(10L);
@@ -144,9 +218,10 @@ class CartServiceTest {
     void add_duplicateKeyConflict_incrementOverCartLimit_throwsParamError() {
         // 第10批 P0：库存充足但并发累加超过购物车上限 99 时返回 PARAM_ERROR
         when(productMapper.selectById(10L)).thenReturn(onlineProduct(10L, 500));
-        when(cartMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(cartMapper.selectList(any()))
+                .thenReturn(Collections.emptyList(), Collections.singletonList(cartRow(7L, 10L, null, 98)));
         when(cartMapper.update(isNull(), any())).thenReturn(0);
-        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku"));
+        when(cartMapper.insert(any(Cart.class))).thenThrow(new DuplicateKeyException("uk_user_product_sku_key"));
 
         Cart req = new Cart();
         req.setProductId(10L);

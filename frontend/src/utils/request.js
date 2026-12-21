@@ -40,6 +40,20 @@ service.interceptors.request.use((config) => {
 
 let lastAuthRedirectAt = 0
 
+// L-28 修复：登录失效类错误码统一处理。20002（账号已被禁用）与 10002（登录过期）同等对待：
+// 清除登录态并跳转登录页。原实现只处理 10002/10003，20002 落入普通 toast，用户保持"已登录"
+// 状态、每个请求弹一次错且无法自愈。
+const LOGIN_INVALID_CODES = new Set([10002, 20002])
+
+// 业务错误对象：保留后端错误码供页面按码处理（如商品详情页按 30002 渲染下架状态页），
+// 原实现只抛 Error(message) 会把错误码丢掉，页面只能靠文案猜测。
+function businessError(message, code) {
+  const error = new Error(message)
+  error.code = code
+  error.businessCode = code
+  return error
+}
+
 // 第8批 P1：并发请求同时 401 / 10002 时只执行一次登出与跳转，防止路由风暴
 function handleAuthExpired() {
   const now = Date.now()
@@ -64,9 +78,11 @@ function handleAuthExpired() {
 service.interceptors.response.use(
   (response) => {
     const body = response?.data
+    // L-35 修复：静默通道——埋点等后台请求带 silent 标记，失败不弹 toast 打扰用户
+    const silent = response?.config?.silent === true
     // 第8批 P1：响应体可能为空/非对象（代理错误页、空 204），禁止直接解构崩溃
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      ElMessage.error('服务响应格式异常，请稍后重试')
+      if (!silent) ElMessage.error('服务响应格式异常，请稍后重试')
       return Promise.reject(new Error('Invalid response body'))
     }
     const { code, message, data } = body
@@ -74,27 +90,31 @@ service.interceptors.response.use(
       // 权限不足 → 跳转 403 页面
       if (code === 10003) {
         if (router.currentRoute.value?.path !== '/403') router.push('/403')
-        return Promise.reject(new Error(message))
+        return Promise.reject(businessError(message, code))
       }
-      // 未登录/登录过期 → 跳转登录页（并发去重）
-      if (code === 10002) {
+      // 未登录/登录过期/账号禁用 → 跳转登录页（并发去重）
+      if (LOGIN_INVALID_CODES.has(code)) {
+        // L-28 修复：账号禁用时先明示原因再登出跳转，否则用户只看到被踢回登录页不知缘由
+        if (code === 20002) ElMessage.error(message || '账号已被禁用，请联系客服')
         handleAuthExpired()
-        return Promise.reject(new Error(message))
+        return Promise.reject(businessError(message, code))
       }
-      // 其他业务错误 → toast 提示
-      ElMessage.error(message || '请求失败')
-      return Promise.reject(new Error(message))
+      // 其他业务错误 → toast 提示（静默通道不弹）
+      if (!silent) ElMessage.error(message || '请求失败')
+      return Promise.reject(businessError(message, code))
     }
     return data
   },
   (error) => {
+    // L-35 修复：静默通道的网络/服务异常同样不弹 toast（登录失效跳转仍照常处理）
+    const silent = error?.config?.silent === true
     if (error.response?.status === 401) {
       handleAuthExpired()
     } else if (error.response?.status === 403) {
       if (router.currentRoute.value?.path !== '/403') router.push('/403')
-    } else if (error.code === 'ECONNABORTED' || !error.response) {
+    } else if (!silent && (error.code === 'ECONNABORTED' || !error.response)) {
       ElMessage.error('网络连接失败，请检查网络后重试')
-    } else {
+    } else if (!silent) {
       ElMessage.error('服务异常，请稍后重试')
     }
     return Promise.reject(error)

@@ -201,6 +201,58 @@ class UserServiceTest {
         assertThrows(BusinessException.class, () -> service.login("user1", "12345678"));
     }
 
+    // ==================== changePassword（F-09 改密限速） ====================
+
+    private com.pzhu.mall.modules.user.entity.User passwordUser() {
+        com.pzhu.mall.modules.user.entity.User user = new com.pzhu.mall.modules.user.entity.User();
+        user.setId(1L);
+        user.setUsername("user1");
+        user.setPassword(new BCryptPasswordEncoder().encode("correct-pw"));
+        user.setStatus(1);
+        user.setIsDeleted(0);
+        when(userMapper.selectById(1L)).thenReturn(user);
+        return user;
+    }
+
+    @Test
+    void changePassword_wrongOldPassword_recordsFailure() {
+        // F-09：旧密码错误必须计入改密失败计数（此前无限速，可凭 JWT 无限爆破）
+        passwordUser();
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.changePassword(1L, "wrong-pw", "new-password-1"));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(loginAttemptService).checkChangePasswordAllowed(1L);
+        verify(loginAttemptService).recordChangePasswordFailure(1L);
+        verify(loginAttemptService, never()).clearChangePassword(anyLong());
+        verify(userMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void changePassword_locked_rejectedEvenWithCorrectOldPassword() {
+        // F-09：锁定期内即便旧密码正确也拒绝，且不再执行密码比对后的更新
+        passwordUser();
+        doThrow(new BusinessException(ErrorCode.SYSTEM_BUSY, "旧密码校验失败次数过多"))
+                .when(loginAttemptService).checkChangePasswordAllowed(1L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.changePassword(1L, "correct-pw", "new-password-1"));
+        assertEquals(ErrorCode.SYSTEM_BUSY.getCode(), ex.getCode());
+        verify(userMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void changePassword_success_clearsFailureCount() {
+        // F-09：旧密码校验通过后清除失败计数并更新密码
+        passwordUser();
+
+        assertDoesNotThrow(() -> service.changePassword(1L, "correct-pw", "new-password-1"));
+        verify(loginAttemptService).checkChangePasswordAllowed(1L);
+        verify(loginAttemptService).clearChangePassword(1L);
+        verify(loginAttemptService, never()).recordChangePasswordFailure(anyLong());
+        verify(userMapper).update(any(), any());
+    }
+
     // ==================== updateProfile（第 3 批 P1-10） ====================
 
     @Test

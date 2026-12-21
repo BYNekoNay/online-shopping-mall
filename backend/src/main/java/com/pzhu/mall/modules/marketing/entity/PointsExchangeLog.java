@@ -11,6 +11,10 @@ public class PointsExchangeLog {
     private Long userId;
     private Long goodsId;
     private Integer pointsCost;
+    // L-07 修复：兑换数量（此前只存总积分，商品积分价变更后数量不可追溯）
+    private Integer quantity;
+    // F-13 修复：客户端幂等请求 ID，与 (user_id, request_id) 唯一键配合防重复兑换
+    private String requestId;
     private String goodsName;
     private LocalDateTime createTime;
 
@@ -22,6 +26,10 @@ public class PointsExchangeLog {
     public void setGoodsId(Long goodsId) { this.goodsId = goodsId; }
     public Integer getPointsCost() { return pointsCost; }
     public void setPointsCost(Integer pointsCost) { this.pointsCost = pointsCost; }
+    public Integer getQuantity() { return quantity; }
+    public void setQuantity(Integer quantity) { this.quantity = quantity; }
+    public String getRequestId() { return requestId; }
+    public void setRequestId(String requestId) { this.requestId = requestId; }
     public String getGoodsName() { return goodsName; }
     public void setGoodsName(String goodsName) { this.goodsName = goodsName; }
     public LocalDateTime getCreateTime() { return createTime; }

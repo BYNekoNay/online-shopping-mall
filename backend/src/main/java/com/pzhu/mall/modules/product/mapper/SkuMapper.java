@@ -19,4 +19,17 @@ public interface SkuMapper extends BaseMapper<Sku> {
      * 用于退款审核通过后的库存恢复（O-01 修复）。
      */
     int restoreStock(@Param("skuId") Long skuId, @Param("quantity") int quantity);
+
+    /**
+     * F-14 修复：存量订单支付的库存扣减（快照语义，不带 {@code is_deleted = 0} 条件）。
+     * <p>订单下单时已按当时 SKU 快照预留库存，商家事后软删该 SKU 不应让存量订单
+     * 永远支付失败；软删行仍在表中，扣减照常落账（stock &gt;= ? 防超卖条件保留）。</p>
+     */
+    boolean deductStockForOrder(@Param("skuId") Long skuId, @Param("quantity") int quantity);
+
+    /**
+     * F-14 修复：存量订单退款的库存回补（快照语义，不带 {@code is_deleted = 0} 条件）。
+     * <p>与支付扣减口径一致：已软删 SKU 的退款回补必须落账，否则库存账面漂移。</p>
+     */
+    int restoreStockForOrder(@Param("skuId") Long skuId, @Param("quantity") int quantity);
 }

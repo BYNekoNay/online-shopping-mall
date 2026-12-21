@@ -75,7 +75,69 @@ class PointsExchangeServiceTest {
         verify(pointsGoodsMapper).update(isNull(), any());   // 库存扣 2
         verify(userMapper).update(isNull(), any());          // 积分扣 200
         verify(pointsRecordMapper).insert(any());            // type=5 流水
-        verify(pointsExchangeLogMapper).insert(any());       // 兑换记录
+        // L-07 修复：兑换记录必须落库数量（此前只存总积分，数量不可追溯）
+        org.mockito.ArgumentCaptor<PointsExchangeLog> logCaptor =
+                org.mockito.ArgumentCaptor.forClass(PointsExchangeLog.class);
+        verify(pointsExchangeLogMapper).insert(logCaptor.capture());
+        assertEquals(2, logCaptor.getValue().getQuantity());
+        assertEquals(200, logCaptor.getValue().getPointsCost());
+        assertNull(logCaptor.getValue().getRequestId());
+    }
+
+    // ==================== F-13：requestId 幂等 ====================
+
+    @Test
+    void exchange_withRequestId_writesRequestIdAndQuantity() {
+        when(pointsExchangeLogMapper.selectCount(any())).thenReturn(0L);
+        when(pointsGoodsMapper.selectById(1L)).thenReturn(goods(1L, 100, 10, 1));
+        when(pointsGoodsMapper.update(isNull(), any())).thenReturn(1);
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+
+        service.exchange(100L, 1L, 3, "req-001");
+
+        org.mockito.ArgumentCaptor<PointsExchangeLog> logCaptor =
+                org.mockito.ArgumentCaptor.forClass(PointsExchangeLog.class);
+        verify(pointsExchangeLogMapper).insert(logCaptor.capture());
+        assertEquals("req-001", logCaptor.getValue().getRequestId());
+        assertEquals(3, logCaptor.getValue().getQuantity());
+        assertEquals(300, logCaptor.getValue().getPointsCost());
+    }
+
+    @Test
+    void exchange_duplicateRequestId_rejectedBeforeAnyDeduct() {
+        // 同 (userId, requestId) 已有兑换记录 → 重复提交直接拒绝，库存/积分均不动
+        when(pointsExchangeLogMapper.selectCount(any())).thenReturn(1L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.exchange(100L, 1L, 1, "req-001"));
+        assertTrue(ex.getMessage().contains("重复"));
+        verify(pointsGoodsMapper, never()).update(isNull(), any());
+        verify(userMapper, never()).update(isNull(), any());
+        verify(pointsExchangeLogMapper, never()).insert(any());
+    }
+
+    @Test
+    void exchange_concurrentDuplicateKey_throwsForRollback() {
+        // 并发下两请求同时通过快速查重：落库唯一键冲突必须抛业务异常回滚本次扣减
+        when(pointsExchangeLogMapper.selectCount(any())).thenReturn(0L);
+        when(pointsGoodsMapper.selectById(1L)).thenReturn(goods(1L, 100, 10, 1));
+        when(pointsGoodsMapper.update(isNull(), any())).thenReturn(1);
+        when(userMapper.update(isNull(), any())).thenReturn(1);
+        when(pointsExchangeLogMapper.insert(any()))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_user_request"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.exchange(100L, 1L, 1, "req-001"));
+        assertTrue(ex.getMessage().contains("重复"));
+    }
+
+    @Test
+    void exchange_requestIdTooLong_throws() {
+        String tooLong = "x".repeat(65);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.exchange(100L, 1L, 1, tooLong));
+        assertTrue(ex.getMessage().contains("64"));
+        verify(pointsGoodsMapper, never()).update(isNull(), any());
     }
 
     @Test

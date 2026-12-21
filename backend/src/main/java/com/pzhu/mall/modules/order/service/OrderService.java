@@ -259,136 +259,174 @@ public class OrderService {
         boolean couponProcessed = false;
         List<String> failedShops = new ArrayList<>();
 
-        // 4. 按分组创建订单（每组独立事务，单组失败跳过并记录，其余组继续）
-        for (Map.Entry<Long, List<ProductItemDTO>> entry : byShop.entrySet()) {
-            Long shopId = entry.getKey();
-            List<ProductItemDTO> groupItems = entry.getValue();
+        // F-07 修复：幂等键已写入后，分组处理全程纳入外层兜底——
+        // 任一未预料异常导致全失败时删除幂等键允许同 requestId 重试（原实现异常冒泡后
+        // 幂等键被锁 24h）；已有成功分组时按部分成功语义返回成功订单，不吞已落库订单。
+        try {
+            // 4. 按分组创建订单（每组独立事务，单组失败跳过并记录，其余组继续）
+            for (Map.Entry<Long, List<ProductItemDTO>> entry : byShop.entrySet()) {
+                Long shopId = entry.getKey();
+                List<ProductItemDTO> groupItems = entry.getValue();
 
-            List<Long> deductedSkus = new ArrayList<>();
-            List<Integer> deductedQtys = new ArrayList<>();
-            // H-4 修复：无 SKU 商品（单规格，直接用 product.stock）走商品级库存命名空间，
-            // 与 SKU 级扣减分开跟踪，回滚时各自归还
-            List<Long> deductedProducts = new ArrayList<>();
-            List<Integer> deductedProductQtys = new ArrayList<>();
-            boolean stockFailed = false;
-            try {
-                // 4.7 库存预扣减（该分组内全部商品，失败则回滚该分组已扣减的库存）
-                for (ProductItemDTO item : groupItems) {
-                    Sku sku = item.getSkuId() != null ? skuMapper.selectById(item.getSkuId()) : null;
-                    if (sku != null) {
-                        boolean ok = stockService.deduct(sku.getId(), item.getQuantity());
-                        if (!ok) {
-                            stockFailed = true;
-                            break;
+                List<Long> deductedSkus = new ArrayList<>();
+                List<Integer> deductedQtys = new ArrayList<>();
+                // H-4 修复：无 SKU 商品（单规格，直接用 product.stock）走商品级库存命名空间，
+                // 与 SKU 级扣减分开跟踪，回滚时各自归还
+                List<Long> deductedProducts = new ArrayList<>();
+                List<Integer> deductedProductQtys = new ArrayList<>();
+                boolean stockFailed = false;
+                try {
+                    // 4.7 库存预扣减（该分组内全部商品，失败则回滚该分组已扣减的库存）
+                    for (ProductItemDTO item : groupItems) {
+                        Sku sku = item.getSkuId() != null ? skuMapper.selectById(item.getSkuId()) : null;
+                        if (sku != null) {
+                            boolean ok = stockService.deduct(sku.getId(), item.getQuantity());
+                            if (!ok) {
+                                stockFailed = true;
+                                break;
+                            }
+                            deductedSkus.add(sku.getId());
+                            deductedQtys.add(item.getQuantity());
+                        } else {
+                            // H-4 修复：单规格商品扣减商品级库存
+                            boolean ok = stockService.deductProduct(item.getProductId(), item.getQuantity());
+                            if (!ok) {
+                                stockFailed = true;
+                                break;
+                            }
+                            deductedProducts.add(item.getProductId());
+                            deductedProductQtys.add(item.getQuantity());
                         }
-                        deductedSkus.add(sku.getId());
-                        deductedQtys.add(item.getQuantity());
-                    } else {
-                        // H-4 修复：单规格商品扣减商品级库存
-                        boolean ok = stockService.deductProduct(item.getProductId(), item.getQuantity());
-                        if (!ok) {
-                            stockFailed = true;
-                            break;
+                    }
+                } catch (Exception e) {
+                    // O-03 修复：记录异常栈，避免库存预扣失败根因不可查
+                    log.error("[订单] 库存预扣减异常 shopId={} groupSize={}", shopId, groupItems.size(), e);
+                    stockFailed = true;
+                }
+                if (stockFailed) {
+                    // F-07 修复：回滚逐条容错（与 processGroup 异常路径一致）。原实现无 try-catch，
+                    // Redis 抖动时某条 rollback 抛异常会中断其余回滚（预扣泄漏）、冒泡为 500，
+                    // 且全失败删幂等键逻辑被绕过，用户 24h 内同 requestId 无法重试。
+                    for (int i = 0; i < deductedSkus.size(); i++) {
+                        try {
+                            stockService.rollbackWithCompensation(deductedSkus.get(i), deductedQtys.get(i));
+                        } catch (Exception rollbackEx) {
+                            log.error("[订单] 库存预扣失败后回滚SKU库存失败 shopId={} skuId={} qty={}",
+                                    shopId, deductedSkus.get(i), deductedQtys.get(i), rollbackEx);
                         }
-                        deductedProducts.add(item.getProductId());
-                        deductedProductQtys.add(item.getQuantity());
                     }
-                }
-            } catch (Exception e) {
-                // O-03 修复：记录异常栈，避免库存预扣失败根因不可查
-                log.error("[订单] 库存预扣减异常 shopId={} groupSize={}", shopId, groupItems.size(), e);
-                stockFailed = true;
-            }
-            if (stockFailed) {
-                for (int i = 0; i < deductedSkus.size(); i++) {
-                    stockService.rollback(deductedSkus.get(i), deductedQtys.get(i));
-                }
-                for (int i = 0; i < deductedProducts.size(); i++) {
-                    stockService.rollbackProduct(deductedProducts.get(i), deductedProductQtys.get(i));
-                }
-                failedShops.add("店铺" + shopId + "库存不足");
-                continue;
-            }
-
-            // 4.8 调用独立事务方法处理该分组（insert order + orderItems + 积分/优惠券 + 购物车清理）
-            boolean applyPoints = !pointsProcessed && Boolean.TRUE.equals(dto.getUsePoints());
-            // H-6 修复：优惠券仅在首个成功分组计价并核销，后续分组不再触碰券状态
-            boolean applyCoupon = !couponProcessed && dto.getUserCouponId() != null;
-            // M-8 修复：仅清理本成功分组来源的购物车项（按 cartId 精确匹配），
-            // 失败分组的商品保留在购物车，不再"部分失败删全部"
-            List<Long> groupCartIds = groupItems.stream()
-                    .map(ProductItemDTO::getCartId)
-                    .filter(java.util.Objects::nonNull)
-                    .collect(Collectors.toList());
-            List<OrderVO> groupOrders;
-            try {
-                groupOrders = orderGroupProcessor.processGroup(userId, shopId, groupItems, addressSnapshot, address.getProvince(), dto, applyPoints,
-                        applyCoupon, groupCartIds.isEmpty() ? null : groupCartIds);
-            } catch (Exception e) {
-                // 事务回滚后，归还 Redis 预扣减的库存（第10批 P1：逐条容错，单条失败不阻断其余回滚）
-                for (int i = 0; i < deductedSkus.size(); i++) {
-                    try {
-                        stockService.rollback(deductedSkus.get(i), deductedQtys.get(i));
-                    } catch (Exception rollbackEx) {
-                        log.error("[订单] 拆单异常回滚SKU库存失败 shopId={} skuId={} qty={}",
-                                shopId, deductedSkus.get(i), deductedQtys.get(i), rollbackEx);
+                    for (int i = 0; i < deductedProducts.size(); i++) {
+                        try {
+                            stockService.rollbackProductWithCompensation(deductedProducts.get(i), deductedProductQtys.get(i));
+                        } catch (Exception rollbackEx) {
+                            log.error("[订单] 库存预扣失败后回滚商品库存失败 shopId={} productId={} qty={}",
+                                    shopId, deductedProducts.get(i), deductedProductQtys.get(i), rollbackEx);
+                        }
                     }
+                    failedShops.add("店铺" + shopId + "库存不足");
+                    continue;
                 }
-                // H-4 修复：同步归还商品级预扣库存
-                for (int i = 0; i < deductedProducts.size(); i++) {
-                    try {
-                        stockService.rollbackProduct(deductedProducts.get(i), deductedProductQtys.get(i));
-                    } catch (Exception rollbackEx) {
-                        log.error("[订单] 拆单异常回滚商品库存失败 shopId={} productId={} qty={}",
-                                shopId, deductedProducts.get(i), deductedProductQtys.get(i), rollbackEx);
+
+                // 4.8 调用独立事务方法处理该分组（insert order + orderItems + 积分/优惠券 + 购物车清理）
+                boolean applyPoints = !pointsProcessed && Boolean.TRUE.equals(dto.getUsePoints());
+                // H-6 修复：优惠券仅在首个成功分组计价并核销，后续分组不再触碰券状态
+                boolean applyCoupon = !couponProcessed && dto.getUserCouponId() != null;
+                // M-8 修复：仅清理本成功分组来源的购物车项（按 cartId 精确匹配），
+                // 失败分组的商品保留在购物车，不再"部分失败删全部"
+                List<Long> groupCartIds = groupItems.stream()
+                        .map(ProductItemDTO::getCartId)
+                        .filter(java.util.Objects::nonNull)
+                        .collect(Collectors.toList());
+                List<OrderVO> groupOrders;
+                try {
+                    groupOrders = orderGroupProcessor.processGroup(userId, shopId, groupItems, addressSnapshot, address.getProvince(), dto, applyPoints,
+                            applyCoupon, groupCartIds.isEmpty() ? null : groupCartIds);
+                } catch (Exception e) {
+                    // 事务回滚后，归还 Redis 预扣减的库存（第10批 P1：逐条容错，单条失败不阻断其余回滚）
+                    for (int i = 0; i < deductedSkus.size(); i++) {
+                        try {
+                            stockService.rollbackWithCompensation(deductedSkus.get(i), deductedQtys.get(i));
+                        } catch (Exception rollbackEx) {
+                            log.error("[订单] 拆单异常回滚SKU库存失败 shopId={} skuId={} qty={}",
+                                    shopId, deductedSkus.get(i), deductedQtys.get(i), rollbackEx);
+                        }
                     }
+                    // H-4 修复：同步归还商品级预扣库存
+                    for (int i = 0; i < deductedProducts.size(); i++) {
+                        try {
+                            stockService.rollbackProductWithCompensation(deductedProducts.get(i), deductedProductQtys.get(i));
+                        } catch (Exception rollbackEx) {
+                            log.error("[订单] 拆单异常回滚商品库存失败 shopId={} productId={} qty={}",
+                                    shopId, deductedProducts.get(i), deductedProductQtys.get(i), rollbackEx);
+                        }
+                    }
+                    // O-03 修复：记录异常栈，避免 processGroup 失败根因不可查（此前仅记"店铺xx下单失败"）
+                    log.error("[订单] 分组下单异常 shopId={} groupSize={}", shopId, groupItems.size(), e);
+                    // DV-02 动态验证修复：透传业务异常信息（如"商品数量必须大于0"），
+                    // 避免全失败时用户只看到笼统的"店铺X下单失败"
+                    String reason = (e instanceof BusinessException) ? ((BusinessException) e).getMessage() : "下单失败";
+                    failedShops.add("店铺" + shopId + reason);
+                    continue;
                 }
-                // O-03 修复：记录异常栈，避免 processGroup 失败根因不可查（此前仅记"店铺xx下单失败"）
-                log.error("[订单] 分组下单异常 shopId={} groupSize={}", shopId, groupItems.size(), e);
-                // DV-02 动态验证修复：透传业务异常信息（如"商品数量必须大于0"），
-                // 避免全失败时用户只看到笼统的"店铺X下单失败"
-                String reason = (e instanceof BusinessException) ? ((BusinessException) e).getMessage() : "下单失败";
-                failedShops.add("店铺" + shopId + reason);
-                continue;
-            }
-            allOrders.addAll(groupOrders);
+                allOrders.addAll(groupOrders);
 
-            // 标记积分已处理（仅当该分组实际产生积分抵扣时才置位，避免首店无积分可用却抑制后续分组）
-            if (applyPoints && !groupOrders.isEmpty()
-                    && groupOrders.get(0).getPointsDeductAmount() != null
-                    && groupOrders.get(0).getPointsDeductAmount().compareTo(BigDecimal.ZERO) > 0) {
-                pointsProcessed = true;
+                // 标记积分已处理（仅当该分组实际产生积分抵扣时才置位，避免首店无积分可用却抑制后续分组）
+                if (applyPoints && !groupOrders.isEmpty()
+                        && groupOrders.get(0).getPointsDeductAmount() != null
+                        && groupOrders.get(0).getPointsDeductAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    pointsProcessed = true;
+                }
+                // H-6 修复：标记优惠券已核销（仅第一个成功分组核销一次）
+                // 安全修复：仅当订单实际抵扣了优惠券（couponDiscountAmount > 0）才视为已处理，
+                // 否则券未被核销，后续分组仍可尝试适用（如品类券/店铺券在后面的分组命中）
+                if (applyCoupon && !groupOrders.isEmpty()
+                        && groupOrders.get(0).getCouponDiscountAmount() != null
+                        && groupOrders.get(0).getCouponDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    couponProcessed = true;
+                }
             }
-            // H-6 修复：标记优惠券已核销（仅第一个成功分组核销一次）
-            // 安全修复：仅当订单实际抵扣了优惠券（couponDiscountAmount > 0）才视为已处理，
-            // 否则券未被核销，后续分组仍可尝试适用（如品类券/店铺券在后面的分组命中）
-            if (applyCoupon && !groupOrders.isEmpty()
-                    && groupOrders.get(0).getCouponDiscountAmount() != null
-                    && groupOrders.get(0).getCouponDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
-                couponProcessed = true;
-            }
-        }
 
-        // 汇总部分失败的提示（C5 修复：部分失败返回成功订单+记录警告，不抛异常隐藏成功订单）
-        if (!failedShops.isEmpty()) {
-            log.warn("订单部分失败: {}", String.join("；", failedShops));
-        }
-        // DV-01 动态验证修复：全部分组均失败时必须报错，禁止返回"成功+空订单"。
-        // 此前库存不足时 failedShops 累积后 continue，最终 allOrders 为空仍返回 code:0，
-        // 前端会把下单失败误判为成功（无订单可支付），严重误导用户。
-        if (allOrders.isEmpty() && !failedShops.isEmpty()) {
-            // 审计修复（P1-8）：全部分组失败时必须删除 24h 幂等键，否则用户修正后
-            // 仍被"订单已提交，请勿重复操作"锁死，无法重试（Redis 键不随 DB 事务回滚）
-            try {
-                stringRedisTemplate.delete(idempotentKey);
-            } catch (Exception e) {
-                log.warn("[订单] 全失败回滚幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
+            // 汇总部分失败的提示（C5 修复：部分失败返回成功订单+记录警告，不抛异常隐藏成功订单）
+            if (!failedShops.isEmpty()) {
+                log.warn("订单部分失败: {}", String.join("；", failedShops));
             }
-            throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
-                    "下单失败：" + String.join("；", failedShops));
-        }
+            // DV-01 动态验证修复：全部分组均失败时必须报错，禁止返回"成功+空订单"。
+            // 此前库存不足时 failedShops 累积后 continue，最终 allOrders 为空仍返回 code:0，
+            // 前端会把下单失败误判为成功（无订单可支付），严重误导用户。
+            if (allOrders.isEmpty() && !failedShops.isEmpty()) {
+                // 审计修复（P1-8）：全部分组失败时必须删除 24h 幂等键，否则用户修正后
+                // 仍被"订单已提交，请勿重复操作"锁死，无法重试（Redis 键不随 DB 事务回滚）。
+                // 删除由外层 catch 兜底统一执行（F-07），此处只抛异常，避免重复删除。
+                throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
+                        "下单失败：" + String.join("；", failedShops));
+            }
 
-        return allOrders;
+            return allOrders;
+        } catch (RuntimeException e) {
+            if (!allOrders.isEmpty()) {
+                // 部分分组已成功落库：保留幂等键并返回成功订单（与 C5 部分失败语义一致）
+                log.error("[订单] 部分分组成功后下单异常，返回已成功订单 userId={} 成功数={}",
+                        userId, allOrders.size(), e);
+                return allOrders;
+            }
+            deleteIdempotentKeyQuietly(idempotentKey);
+            if (e instanceof BusinessException) {
+                throw (BusinessException) e;
+            }
+            log.error("[订单] 下单异常 userId={}", userId, e);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "下单失败，请稍后重试");
+        }
+    }
+
+    /**
+     * F-07 修复：删除下单幂等键（容错：删除失败仅告警，TTL 到期后自动释放）。
+     */
+    private void deleteIdempotentKeyQuietly(String idempotentKey) {
+        try {
+            stringRedisTemplate.delete(idempotentKey);
+        } catch (Exception e) {
+            log.warn("[订单] 全失败回滚幂等键失败 key={}（TTL 到期后自动释放）", idempotentKey, e);
+        }
     }
 
     /**
@@ -618,29 +656,22 @@ public class OrderService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
+                    // F-04 修复：归还失败落补偿记录由定时任务重试，不再仅靠人工对账日志
                     for (Object[] r : skuRollbacks) {
-                        try {
-                            stockService.rollback((Long) r[0], (Integer) r[1]);
-                        } catch (Exception e) {
-                            log.error("[订单] 提交后 SKU 库存归还失败 orderId={} skuId={} qty={}（需人工对账）", orderId, r[0], r[1], e);
-                        }
+                        stockService.rollbackWithCompensation((Long) r[0], (Integer) r[1]);
                     }
                     for (Object[] r : productRollbacks) {
-                        try {
-                            stockService.rollbackProduct((Long) r[0], (Integer) r[1]);
-                        } catch (Exception e) {
-                            log.error("[订单] 提交后商品库存归还失败 orderId={} productId={} qty={}（需人工对账）", orderId, r[0], r[1], e);
-                        }
+                        stockService.rollbackProductWithCompensation((Long) r[0], (Integer) r[1]);
                     }
                 }
             });
         } else {
-            // 无活动事务（防御分支，正常不会走到）：直接归还
+            // 无活动事务（防御分支，正常不会走到）：直接归还（失败同样落补偿记录）
             for (Object[] r : skuRollbacks) {
-                stockService.rollback((Long) r[0], (Integer) r[1]);
+                stockService.rollbackWithCompensation((Long) r[0], (Integer) r[1]);
             }
             for (Object[] r : productRollbacks) {
-                stockService.rollbackProduct((Long) r[0], (Integer) r[1]);
+                stockService.rollbackProductWithCompensation((Long) r[0], (Integer) r[1]);
             }
         }
 
@@ -750,19 +781,27 @@ public class OrderService {
         itemQw.eq(com.pzhu.mall.modules.order.entity.OrderItem::getOrderId, orderId);
         List<com.pzhu.mall.modules.order.entity.OrderItem> items = orderItemMapper.selectList(itemQw);
         for (com.pzhu.mall.modules.order.entity.OrderItem item : items) {
+            // F-14 修复：存量订单支付走快照语义扣减（不带 is_deleted 条件）——下单时已按
+            // 当时 SKU 快照预留库存，商家事后软删 SKU/商品不应让存量订单永远支付失败；
+            // stock >= ? 原子防超卖条件保留，真实库存不足仍报错。
             if (item.getSkuId() != null) {
-                boolean ok = skuMapper.deductStock(item.getSkuId(), item.getQuantity());
+                boolean ok = skuMapper.deductStockForOrder(item.getSkuId(), item.getQuantity());
                 if (!ok) {
                     throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH, "商品库存不足");
                 }
                 // O-04 修复：同步更新 Product.stock 使用原子 UPDATE（GREATEST 防负），
                 // 替代原"selectById + setStock + updateById"读改写——并发支付同一商品不同 SKU 时
                 // 读改写会丢失更新导致商品总库存漂移。
-                productMapper.deductStockUnchecked(item.getProductId(), item.getQuantity());
+                int synced = productMapper.deductStockUncheckedForOrder(item.getProductId(), item.getQuantity());
+                if (synced == 0) {
+                    // 商品行已不存在（硬删）时同步无从落账，记录告警便于对账（SKU 账面已扣减）
+                    log.warn("[订单] 支付同步商品总库存未命中 orderId={} productId={} qty={}",
+                            orderId, item.getProductId(), item.getQuantity());
+                }
             } else {
                 // H-4 修复：单规格商品走商品级原子扣减（UPDATE ... WHERE stock >= ?），
                 // 原实现此分支无任何数据库扣减，Redis 预扣减丢失后即可无限超卖
-                boolean ok = productMapper.deductStock(item.getProductId(), item.getQuantity());
+                boolean ok = productMapper.deductStockForOrder(item.getProductId(), item.getQuantity());
                 if (!ok) {
                     throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH, "商品库存不足");
                 }

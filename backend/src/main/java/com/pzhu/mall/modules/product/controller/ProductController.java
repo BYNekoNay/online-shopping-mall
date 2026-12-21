@@ -55,7 +55,8 @@ public class ProductController {
     public Result<PageResult<ProductVO>> list(ProductQueryDTO query) {
         // M-15 修复：消费者端列表仅展示上架商品，避免待审核/下架商品出现在搜索结果（商家端走 /api/merchant/products）
         query.setStatus(com.pzhu.mall.common.enums.ProductStatus.ONLINE.getCode());
-        return Result.success(productService.listPage(query));
+        // F-15 修复：消费者视角同时过滤冻结/已删店铺商品，与详情/下单口径统一
+        return Result.success(productService.listPage(query, true));
     }
 
     /** @deprecated search 端点与 list 完全重复，保留仅用于前端兼容，后续应统一使用 GET /api/products */

@@ -40,7 +40,9 @@ public class PointsExchangeController {
     @RequireRole(1)
     public Result<Void> exchange(@Validated @RequestBody ExchangeDTO dto) {
         Long userId = LoginUserContext.getCurrentUserId();
-        pointsExchangeService.exchange(userId, dto.getGoodsId(), dto.getQuantity() == null ? 1 : dto.getQuantity());
+        // F-13 修复：透传客户端幂等 requestId，防双击/超时重试重复扣积分
+        pointsExchangeService.exchange(userId, dto.getGoodsId(),
+                dto.getQuantity() == null ? 1 : dto.getQuantity(), dto.getRequestId());
         return Result.success();
     }
 
@@ -57,9 +59,14 @@ public class PointsExchangeController {
         @NotNull(message = "商品ID不能为空")
         private Long goodsId;
         private Integer quantity;
+        // F-13 修复：客户端幂等请求 ID（同一兑换意图重试时复用同一值）
+        @javax.validation.constraints.Size(max = 64, message = "requestId 最长64字符")
+        private String requestId;
         public Long getGoodsId() { return goodsId; }
         public void setGoodsId(Long goodsId) { this.goodsId = goodsId; }
         public Integer getQuantity() { return quantity; }
         public void setQuantity(Integer quantity) { this.quantity = quantity; }
+        public String getRequestId() { return requestId; }
+        public void setRequestId(String requestId) { this.requestId = requestId; }
     }
 }

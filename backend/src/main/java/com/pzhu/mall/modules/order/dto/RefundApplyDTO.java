@@ -3,6 +3,7 @@ package com.pzhu.mall.modules.order.dto;
 import java.math.BigDecimal;
 
 import javax.validation.constraints.DecimalMin;
+import javax.validation.constraints.Digits;
 import javax.validation.constraints.Max;
 import javax.validation.constraints.Min;
 import javax.validation.constraints.NotNull;
@@ -26,6 +27,9 @@ public class RefundApplyDTO {
     private String reason;
     @NotNull(message = "退款金额不能为空")
     @DecimalMin(value = "0.01", message = "退款金额必须大于0")
+    // L-06 修复：退款金额最多 2 位小数（与 DECIMAL(10,2) 落库精度一致），超精度在入口拒绝；
+    // 服务层另有等价校验兜底非 Controller 调用方
+    @Digits(integer = 8, fraction = 2, message = "退款金额最多保留2位小数")
     private BigDecimal amount;
 
     public Long getOrderId() { return orderId; }

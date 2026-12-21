@@ -137,7 +137,18 @@ public class BehaviorService {
             default -> new BigDecimal("1.00"); // 浏览
         };
         ub.setBehaviorWeight(weight);
-        userBehaviorMapper.insert(ub);
+        try {
+            userBehaviorMapper.insert(ub);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // F-18 修复：收藏唯一键（uk_user_favorite，V7）兜底"先查后插"的并发窗口——
+            // 两请求同时通过上方 count 检查时后插入者撞键，按已收藏处理而非报错；
+            // 非收藏行为不参与唯一约束，撞键属异常情况，照常抛出。
+            if (behaviorType == 2) {
+                log.debug("[行为] 用户={} 已收藏商品={}（唯一约束兜底），跳过重复收藏", userId, productId);
+                return false;
+            }
+            throw e;
+        }
 
         // L2-01 修复：购买行为后准实时刷新该用户推荐（创新点④"准实时"接线）。
         // 异步执行 + Redis 节流（同用户 10 分钟内最多触发一次），避免高频重算；

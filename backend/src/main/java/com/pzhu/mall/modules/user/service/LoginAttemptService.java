@@ -76,6 +76,39 @@ public class LoginAttemptService {
         stringRedisTemplate.delete(userKey(username, ip));
     }
 
+    /**
+     * F-09 修复：修改密码旧密码校验限速（userId + IP 维度，与登录限流同阈值）。
+     * <p>改密接口凭有效 JWT 即可无限次猜旧密码，猜中弱口令即可改密并吊销原主全部令牌
+     * （临时窃取升级为永久接管）。此处按 userId+IP 对旧密码失败计数，连续失败
+     * {@link #MAX_ATTEMPTS} 次后锁定 {@link #LOCK_SECONDS} 秒；仅锁定该 IP 对该账号的
+     * 改密尝试，合法用户换 IP 仍可改密，避免账户级锁定 DoS。</p>
+     */
+    public void checkChangePasswordAllowed(Long userId) {
+        String ip = getClientIp();
+        if (count(changePasswordKey(userId, ip)) >= MAX_ATTEMPTS) {
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY,
+                    "旧密码校验失败次数过多，请 " + LOCK_SECONDS / 60 + " 分钟后再试");
+        }
+    }
+
+    /** F-09 修复：记录一次改密旧密码校验失败（userId + IP 维度计数，窗口内累加）。 */
+    public void recordChangePasswordFailure(Long userId) {
+        String ip = getClientIp();
+        stringRedisTemplate.execute(INCR_EXPIRE_SCRIPT,
+                Collections.singletonList(changePasswordKey(userId, ip)), String.valueOf(LOCK_SECONDS));
+    }
+
+    /** F-09 修复：旧密码校验通过后清除改密失败计数。 */
+    public void clearChangePassword(Long userId) {
+        String ip = getClientIp();
+        stringRedisTemplate.delete(changePasswordKey(userId, ip));
+    }
+
+    /** F-09 修复：改密限流键独立命名空间（:pwd:），与登录 :user:/:ip:/:register: 互不碰撞。 */
+    private String changePasswordKey(Long userId, String ip) {
+        return RedisKeyPrefix.LOGIN_FAIL + ":pwd:" + userId + ":" + ip;
+    }
+
     public void checkAllowed(String username) {
         String ip = getClientIp();
         // M-21 修复：先做 IP 级限流，再做"用户名 + IP"级限流

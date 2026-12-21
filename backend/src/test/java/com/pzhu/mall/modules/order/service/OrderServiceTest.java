@@ -144,11 +144,11 @@ class OrderServiceTest {
                 .forEach(TransactionSynchronization::afterCommit);
 
         // 仅有 skuId 的订单项归还 SKU 级库存
-        verify(stockService).rollback(2L, 1);
-        verify(stockService, times(1)).rollback(anyLong(), anyInt());
+        verify(stockService).rollbackWithCompensation(2L, 1);
+        verify(stockService, times(1)).rollbackWithCompensation(anyLong(), anyInt());
         // H-4 修复验证：无 SKU 订单项归还商品级库存
-        verify(stockService).rollbackProduct(11L, 3);
-        verify(stockService, times(1)).rollbackProduct(anyLong(), anyInt());
+        verify(stockService).rollbackProductWithCompensation(11L, 3);
+        verify(stockService, times(1)).rollbackProductWithCompensation(anyLong(), anyInt());
         // 优惠券与积分均释放（H-5 后取消路径返还抵扣积分 refundDeduct，而非 clawback）
         verify(couponService).releaseByOrderId(1L);
         verify(pointsService).refundDeduct(1L);
@@ -198,7 +198,7 @@ class OrderServiceTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.cancelOrder(1L));
         assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
-        verify(stockService, never()).rollback(anyLong(), anyInt());
+        verify(stockService, never()).rollbackWithCompensation(anyLong(), anyInt());
     }
 
     // ==================== cancelOrderBySystem (H-16) ====================
@@ -220,7 +220,7 @@ class OrderServiceTest {
         // L2-02 修复：库存归还在事务提交后（afterCommit）执行，手动触发已注册回调
         TransactionSynchronizationManager.getSynchronizations()
                 .forEach(TransactionSynchronization::afterCommit);
-        verify(stockService).rollback(2L, 1);
+        verify(stockService).rollbackWithCompensation(2L, 1);
         verify(couponService).releaseByOrderId(1L);
     }
 
@@ -241,7 +241,7 @@ class OrderServiceTest {
         when(orderMapper.update(isNull(), any())).thenReturn(0);
 
         assertDoesNotThrow(() -> service.cancelOrderBySystem(1L));
-        verify(stockService, never()).rollback(anyLong(), anyInt());
+        verify(stockService, never()).rollbackWithCompensation(anyLong(), anyInt());
         verify(couponService, never()).releaseByOrderId(anyLong());
     }
 
@@ -303,20 +303,41 @@ class OrderServiceTest {
 
         OrderItem item = item(1L, 10L, 2L, 3);
         when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(item));
-        when(skuMapper.deductStock(2L, 3)).thenReturn(true);
-        when(productMapper.deductStockUnchecked(10L, 3)).thenReturn(1);
+        when(skuMapper.deductStockForOrder(2L, 3)).thenReturn(true);
+        when(productMapper.deductStockUncheckedForOrder(10L, 3)).thenReturn(1);
 
         service.pay(1L, 1);
 
         // O-04 修复：商品总库存使用原子 UPDATE 扣减（替代读改写），并发下不漂移
-        verify(skuMapper).deductStock(2L, 3);
-        verify(productMapper).deductStockUnchecked(10L, 3);
+        // F-14 修复：存量订单支付走快照语义扣减（deductStockForOrder，不带 is_deleted 条件），
+        // 商家软删 SKU 后存量订单仍可支付
+        verify(skuMapper).deductStockForOrder(2L, 3);
+        verify(productMapper).deductStockUncheckedForOrder(10L, 3);
+        verify(skuMapper, never()).deductStock(anyLong(), anyInt());
         // O-05 修复：支付记录落库
         verify(paymentMapper).insert(any(com.pzhu.mall.modules.order.entity.Payment.class));
         // 积分结算
         verify(pointsService).settleEarn(1L, 100L, new BigDecimal("199.00"));
         // 购买行为（behaviorType=3）已于 OrderGroupProcessor 下单时记录一次，pay() 不再重复记录
         verify(behaviorService, never()).record(100L, 10L, 3);
+    }
+
+    @Test
+    void pay_productSyncMiss_stillSucceeds() {
+        // F-14 修复：商品总库存同步未命中（商品行已不存在）只告警，SKU 账面已扣减，
+        // 支付不因此失败（原实现忽略 deductStockUnchecked 返回值，漂移无从发现）
+        Order order = pendingOrder(1L, 100L);
+        order.setPayAmount(new BigDecimal("199.00"));
+        when(orderMapper.selectById(1L)).thenReturn(order);
+        when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        when(orderItemMapper.selectList(any()))
+                .thenReturn(Collections.singletonList(item(1L, 10L, 2L, 3)));
+        when(skuMapper.deductStockForOrder(2L, 3)).thenReturn(true);
+        when(productMapper.deductStockUncheckedForOrder(10L, 3)).thenReturn(0);
+
+        assertDoesNotThrow(() -> service.pay(1L, 1));
+        verify(paymentMapper).insert(any(com.pzhu.mall.modules.order.entity.Payment.class));
     }
 
     @Test
@@ -372,7 +393,7 @@ class OrderServiceTest {
         when(orderMapper.update(isNull(), any())).thenReturn(1);
         when(orderItemMapper.selectList(any()))
                 .thenReturn(Collections.singletonList(item(1L, 10L, 2L, 3)));
-        when(skuMapper.deductStock(2L, 3)).thenReturn(false);
+        when(skuMapper.deductStockForOrder(2L, 3)).thenReturn(false);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.pay(1L, 1));
         assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
@@ -388,12 +409,12 @@ class OrderServiceTest {
         when(orderMapper.update(isNull(), any())).thenReturn(1);
         when(orderItemMapper.selectList(any()))
                 .thenReturn(Collections.singletonList(item(1L, 11L, null, 2)));
-        when(productMapper.deductStock(11L, 2)).thenReturn(true);
+        when(productMapper.deductStockForOrder(11L, 2)).thenReturn(true);
 
         assertDoesNotThrow(() -> service.pay(1L, 1));
 
-        verify(productMapper).deductStock(11L, 2);
-        verify(skuMapper, never()).deductStock(anyLong(), anyInt());
+        verify(productMapper).deductStockForOrder(11L, 2);
+        verify(skuMapper, never()).deductStockForOrder(anyLong(), anyInt());
         verify(pointsService).settleEarn(1L, 100L, new BigDecimal("59.00"));
     }
 
@@ -407,7 +428,7 @@ class OrderServiceTest {
         when(orderMapper.update(isNull(), any())).thenReturn(1);
         when(orderItemMapper.selectList(any()))
                 .thenReturn(Collections.singletonList(item(1L, 11L, null, 2)));
-        when(productMapper.deductStock(11L, 2)).thenReturn(false);
+        when(productMapper.deductStockForOrder(11L, 2)).thenReturn(false);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.pay(1L, 1));
         assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
@@ -422,8 +443,8 @@ class OrderServiceTest {
         when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
         when(orderMapper.update(isNull(), any())).thenReturn(1);
         when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(item(1L, 10L, 2L, 3)));
-        when(skuMapper.deductStock(2L, 3)).thenReturn(true);
-        when(productMapper.deductStockUnchecked(10L, 3)).thenReturn(1);
+        when(skuMapper.deductStockForOrder(2L, 3)).thenReturn(true);
+        when(productMapper.deductStockUncheckedForOrder(10L, 3)).thenReturn(1);
 
         service.pay(1L, 1);
 
@@ -441,7 +462,7 @@ class OrderServiceTest {
         OrderItem gift = item(1L, 11L, null, 2);
         gift.setIsGift(1);
         when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(gift));
-        when(productMapper.deductStock(11L, 2)).thenReturn(true);
+        when(productMapper.deductStockForOrder(11L, 2)).thenReturn(true);
 
         service.pay(1L, 1);
 
@@ -643,6 +664,176 @@ class OrderServiceTest {
 
         assertEquals(3, orders.size());
         assertEquals(List.of(true, true, false), applyPointsFlags);
+    }
+
+    // ==================== F-07：库存回滚容错 + 幂等键外层兜底 ====================
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createOrder_stockRollbackFails_continuesRollbackAndDeletesKey() {
+        // F-07 修复：预扣中途抛异常置 stockFailed 后，某条 rollback 再抛异常不得中断其余回滚，
+        // 更不得冒泡为 500 绕过全失败删幂等键（原实现 Redis 抖动即锁死幂等键 24h）
+        LoginUserContext.set(100L, 1);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+                .thenReturn(true);
+        injectAddress();
+
+        for (long pid = 10L; pid <= 12L; pid++) {
+            Product p = new Product();
+            p.setId(pid);
+            p.setShopId(1L);
+            p.setStatus(1);
+            p.setIsDeleted(0);
+            when(productMapper.selectById(pid)).thenReturn(p);
+            Sku sku = new Sku();
+            sku.setId(pid - 5L); // SKU 5/6/7
+            sku.setProductId(pid);
+            when(skuMapper.selectById(pid - 5L)).thenReturn(sku);
+        }
+        when(stockService.deduct(eq(5L), anyInt())).thenReturn(true);
+        when(stockService.deduct(eq(6L), anyInt())).thenReturn(true);
+        // 第三个 SKU 预扣时 Redis 抖动抛异常 → stockFailed
+        when(stockService.deduct(eq(7L), anyInt()))
+                .thenThrow(new RuntimeException("redis down"));
+        // 回滚走补偿路径（失败落补偿记录）；即便补偿调用本身异常，第二条必须照常回滚
+        doThrow(new RuntimeException("redis down"))
+                .when(stockService).rollbackWithCompensation(eq(5L), anyInt());
+
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-f07-rollback");
+        dto.setAddressId(5L);
+        List<ProductItemDTO> items = new ArrayList<>();
+        for (long pid = 10L; pid <= 12L; pid++) {
+            ProductItemDTO pi = new ProductItemDTO();
+            pi.setProductId(pid);
+            pi.setSkuId(pid - 5L);
+            pi.setQuantity(1);
+            items.add(pi);
+        }
+        dto.setProductItems(items);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.createOrder(dto));
+        // 全失败走正常 STOCK_NOT_ENOUGH 分支，而非回滚异常冒泡的 500
+        assertEquals(ErrorCode.STOCK_NOT_ENOUGH.getCode(), ex.getCode());
+        verify(stockService).rollbackWithCompensation(5L, 1);
+        verify(stockService).rollbackWithCompensation(6L, 1); // 第一条回滚失败后第二条仍执行
+        // 幂等键被释放，允许同 requestId 重试
+        verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.ORDER
+                + ":idempotent:100:req-f07-rollback");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createOrder_unexpectedExceptionAfterKeySet_deletesKeyAndWraps() {
+        // F-07 修复：幂等键已写入后出现未预料异常且无成功分组 → 删除幂等键并包装为业务异常，
+        // 不再冒泡原始异常且锁死幂等键 24h
+        LoginUserContext.set(100L, 1);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+                .thenReturn(true);
+        injectAddress();
+
+        com.pzhu.mall.modules.order.service.OrderGroupProcessor processor =
+                mock(com.pzhu.mall.modules.order.service.OrderGroupProcessor.class);
+        inject(service, "orderGroupProcessor", processor);
+        // processGroup 返回 null → allOrders.addAll(null) 抛 NPE（分组内 try 之外的未预料异常）
+        when(processor.processGroup(any(), any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any()))
+                .thenReturn(null);
+
+        Product p = new Product();
+        p.setId(10L);
+        p.setShopId(1L);
+        p.setStatus(1);
+        p.setIsDeleted(0);
+        when(productMapper.selectById(10L)).thenReturn(p);
+        when(skuMapper.selectCount(any())).thenReturn(0L);
+        when(stockService.deductProduct(eq(10L), anyInt())).thenReturn(true);
+
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-f07-outer");
+        dto.setAddressId(5L);
+        ProductItemDTO pi = new ProductItemDTO();
+        pi.setProductId(10L);
+        pi.setQuantity(1);
+        dto.setProductItems(Collections.singletonList(pi));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.createOrder(dto));
+        assertEquals(ErrorCode.SYSTEM_BUSY.getCode(), ex.getCode());
+        verify(stringRedisTemplate).delete(com.pzhu.mall.common.config.RedisKeyPrefix.ORDER
+                + ":idempotent:100:req-f07-outer");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createOrder_unexpectedExceptionAfterPartialSuccess_returnsSuccessfulOrders() {
+        // F-07 修复：已有分组成功落库后出现未预料异常 → 返回已成功订单（部分成功语义），
+        // 不吞已落库订单、不删除幂等键（防整单重提造成重复下单）
+        LoginUserContext.set(100L, 1);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+                .thenReturn(true);
+        injectAddress();
+
+        com.pzhu.mall.modules.order.service.OrderGroupProcessor processor =
+                mock(com.pzhu.mall.modules.order.service.OrderGroupProcessor.class);
+        inject(service, "orderGroupProcessor", processor);
+        when(processor.processGroup(any(), any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any()))
+                .thenAnswer(inv -> {
+                    long shopId = inv.getArgument(1, Long.class);
+                    if (shopId == 1L) {
+                        return List.of(new OrderVO());
+                    }
+                    return null; // 第二店返回 null → addAll NPE
+                });
+
+        for (long pid = 10L; pid <= 11L; pid++) {
+            Product p = new Product();
+            p.setId(pid);
+            p.setShopId(pid - 9L);
+            p.setStatus(1);
+            p.setIsDeleted(0);
+            when(productMapper.selectById(pid)).thenReturn(p);
+        }
+        when(skuMapper.selectCount(any())).thenReturn(0L);
+        when(stockService.deductProduct(anyLong(), anyInt())).thenReturn(true);
+
+        CreateOrderDTO dto = new CreateOrderDTO();
+        dto.setRequestId("req-f07-partial");
+        dto.setAddressId(5L);
+        List<ProductItemDTO> items = new ArrayList<>();
+        for (long pid = 10L; pid <= 11L; pid++) {
+            ProductItemDTO pi = new ProductItemDTO();
+            pi.setProductId(pid);
+            pi.setQuantity(1);
+            items.add(pi);
+        }
+        dto.setProductItems(items);
+
+        List<OrderVO> orders = service.createOrder(dto);
+
+        assertEquals(1, orders.size());
+        verify(stringRedisTemplate, never()).delete(anyString());
+    }
+
+    /** 注入地址 mock（createOrder 校验收货地址归属）。 */
+    private void injectAddress() {
+        com.pzhu.mall.modules.user.mapper.AddressMapper addressMapper =
+                mock(com.pzhu.mall.modules.user.mapper.AddressMapper.class);
+        inject(service, "addressMapper", addressMapper);
+        com.pzhu.mall.modules.user.entity.Address address = new com.pzhu.mall.modules.user.entity.Address();
+        address.setId(5L);
+        address.setUserId(100L);
+        address.setReceiver("张三");
+        address.setPhone("13800000000");
+        address.setProvince("四川省");
+        address.setCity("成都市");
+        address.setDistrict("武侯区");
+        address.setDetail("某某路 1 号");
+        when(addressMapper.selectById(5L)).thenReturn(address);
     }
 
 // ==================== review（M-01 赠品拦截 + 评价行为） ====================

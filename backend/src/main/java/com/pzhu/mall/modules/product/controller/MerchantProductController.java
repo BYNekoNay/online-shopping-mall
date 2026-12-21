@@ -1,6 +1,7 @@
 package com.pzhu.mall.modules.product.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.mall.common.result.Result;
 import com.pzhu.mall.common.result.PageResult;
@@ -115,6 +116,11 @@ public class MerchantProductController {
     @Resource
     private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
 
+    // F-01 修复：商家改库存后按差值调整 Redis 可售量（可选注入，未注入时回退删 key，
+    // 懒加载已扣除未支付预留，两种方式均安全）
+    @Resource
+    private com.pzhu.mall.modules.order.component.StockService stockService;
+
     /**
      * L2-03 修复：库存变更后同步/失效 Redis 预扣 key。
      * <p>StockService 的库存 key（mall:stock:{skuId} / mall:stock:product:{productId}）
@@ -146,6 +152,41 @@ public class MerchantProductController {
             // DE_MIGHT_IGNORE 修复：记录 debug（Redis 不可用时忽略，下次扣减从 DB 懒加载兜底）
             log.debug("[商品] 失效 Redis 库存 key 失败 skuId={} productId={}", skuId, productId, e);
         }
+    }
+
+    /**
+     * F-01 修复：商家改库存后优先按差值调整 Redis 可售量（预留量天然保留），
+     * 调整失败或 StockService 未注入时回退删 key（懒加载已扣除未支付预留，同样安全）。
+     */
+    private void adjustSkuStockOrEvict(Long skuId, int delta) {
+        if (delta == 0) {
+            return;
+        }
+        try {
+            if (stockService != null) {
+                stockService.adjustSkuStock(skuId, delta);
+                return;
+            }
+        } catch (Exception e) {
+            log.warn("[商品] Redis SKU 库存差值调整失败 skuId={} delta={}，回退失效 key（懒加载重算）", skuId, delta, e);
+        }
+        evictStockRedisKey(skuId, null);
+    }
+
+    /** F-01 修复：无 SKU 商品库存差值调整（口径同 {@link #adjustSkuStockOrEvict}）。 */
+    private void adjustProductStockOrEvict(Long productId, int delta) {
+        if (delta == 0) {
+            return;
+        }
+        try {
+            if (stockService != null) {
+                stockService.adjustProductStock(productId, delta);
+                return;
+            }
+        } catch (Exception e) {
+            log.warn("[商品] Redis 商品库存差值调整失败 productId={} delta={}，回退失效 key（懒加载重算）", productId, delta, e);
+        }
+        evictStockRedisKey(null, productId);
     }
 
     @Operation(summary = "商家商品列表")
@@ -253,31 +294,68 @@ public class MerchantProductController {
         }
 
         String normalizedImages = validateAndNormalizeImages(dto);
+        // F-02 修复：只更新可编辑列，禁止整行 updateById 覆盖并发支付扣减的 stock 与 sales。
+        // stock 按"商家目标值 − 读取时账面值"的差值原子增减：商家打开编辑页期间卖出的
+        // 库存不会被旧快照"复活"，销量列不参与本次更新。
+        int oldProductStock = product.getStock() != null ? product.getStock() : 0;
+        int targetStock = dto.getStock();
+        java.math.BigDecimal targetPrice = dto.getPrice();
+        // 第7批 P2-11：多规格商品自动汇总 SKU 库存与最低价
+        if (dto.getSkus() != null && !dto.getSkus().isEmpty()) {
+            Product summary = new Product();
+            applySkuSummaryToProduct(summary, dto.getSkus());
+            targetStock = summary.getStock();
+            if (summary.getPrice() != null) {
+                targetPrice = summary.getPrice();
+            }
+        }
+        int stockDelta = targetStock - oldProductStock;
+        // 安全修复：已上架商品被商家编辑后必须退回待审核（此前 ONLINE 编辑后仍保持上线，可绕过管理员审核）
+        boolean backToPending = ProductStatus.of(product.getStatus()) == ProductStatus.ONLINE
+                || ProductStatus.of(product.getStatus()) == ProductStatus.REJECTED;
+        LambdaUpdateWrapper<Product> productUpdate = new LambdaUpdateWrapper<Product>()
+                .eq(Product::getId, id)
+                .set(Product::getCategoryId, dto.getCategoryId())
+                .set(Product::getName, dto.getName())
+                .set(Product::getPrice, targetPrice)
+                .setSql("stock = GREATEST(stock + {0}, 0)", stockDelta);
+        // 可空列仅在传值时更新，与原 updateById 的 NOT_NULL 策略口径一致（传空表示不修改）
+        if (dto.getMainImage() != null) {
+            productUpdate.set(Product::getMainImage, dto.getMainImage());
+        }
+        if (normalizedImages != null) {
+            productUpdate.set(Product::getImages, normalizedImages);
+        }
+        if (dto.getDetail() != null) {
+            productUpdate.set(Product::getDetail, dto.getDetail());
+        }
+        if (dto.getOriginalPrice() != null) {
+            productUpdate.set(Product::getOriginalPrice, dto.getOriginalPrice());
+        }
+        if (backToPending) {
+            productUpdate.set(Product::getStatus, ProductStatus.PENDING.getCode());
+        }
+        productService.getProductMapper().update(null, productUpdate);
+        // 同步内存对象供响应 VO 使用（库存为商家目标值，并发扣减差异由下次读取校准）
         product.setCategoryId(dto.getCategoryId());
         product.setName(dto.getName());
         product.setMainImage(dto.getMainImage());
         product.setImages(normalizedImages);
         product.setDetail(dto.getDetail());
-        product.setPrice(dto.getPrice());
+        product.setPrice(targetPrice);
         product.setOriginalPrice(dto.getOriginalPrice());
-        product.setStock(dto.getStock());
-        // 第7批 P2-11：多规格商品自动汇总 SKU 库存与最低价
-        if (dto.getSkus() != null && !dto.getSkus().isEmpty()) {
-            applySkuSummaryToProduct(product, dto.getSkus());
-        }
-        // 安全修复：已上架商品被商家编辑后必须退回待审核（此前 ONLINE 编辑后仍保持上线，可绕过管理员审核）
-        if (ProductStatus.of(product.getStatus()) == ProductStatus.ONLINE
-                || ProductStatus.of(product.getStatus()) == ProductStatus.REJECTED) {
+        product.setStock(targetStock);
+        if (backToPending) {
             product.setStatus(ProductStatus.PENDING.getCode());
         }
-        productService.getProductMapper().updateById(product);
 
-        // L2-03 修复：商品级库存变更后失效 Redis 预扣 key（懒加载兜底）
-        // 审计修复（P1-4）：延迟到事务提交后失效，避免提交前失效被并发请求回填旧库存
-        Long evictProductId = product.getId();
+        // F-01 修复：库存变更后按差值调整 Redis 可售量（失败回退删 key，懒加载重算）；
+        // 审计修复（P1-4）：延迟到事务提交后执行，避免提交前调整被并发请求回填旧库存
+        Long adjustProductId = product.getId();
+        int adjustDelta = stockDelta;
         com.pzhu.mall.common.util.AfterCommitExecutor.run(
-                () -> evictStockRedisKey(null, evictProductId),
-                "商品编辑后失效库存 key productId=" + evictProductId);
+                () -> adjustProductStockOrEvict(adjustProductId, adjustDelta),
+                "商品编辑后调整库存 productId=" + adjustProductId + " delta=" + adjustDelta);
 
         // 安全修复：SKU 增量更新，尽量复用旧 SKU 主键，避免"全删重建"导致：
         // 1) 未支付订单支付时按旧 skuId 扣库存失败（SKU 被软删除）；
@@ -304,15 +382,24 @@ public class MerchantProductController {
             for (SkuDTO skuDto : dto.getSkus()) {
                 Sku existing = skuDto.getId() != null ? remainingOld.remove(skuDto.getId()) : null;
                 if (existing != null) {
-                    existing.setSpecJson(skuDto.getSpecJson());
-                    existing.setPrice(skuDto.getPrice());
-                    existing.setStock(skuDto.getStock());
-                    existing.setImage(skuDto.getImage());
-                    productService.getSkuMapper().updateById(existing);
-                    Long evictSkuId = existing.getId();
+                    // F-02 修复：SKU 同样只更新可编辑列，stock 按差值原子增减，
+                    // 避免整行覆盖并发支付扣减的库存
+                    int oldSkuStock = existing.getStock() != null ? existing.getStock() : 0;
+                    int skuDelta = skuDto.getStock() - oldSkuStock;
+                    LambdaUpdateWrapper<Sku> skuUpdate = new LambdaUpdateWrapper<Sku>()
+                            .eq(Sku::getId, existing.getId())
+                            .set(Sku::getSpecJson, skuDto.getSpecJson())
+                            .set(Sku::getPrice, skuDto.getPrice())
+                            .setSql("stock = GREATEST(stock + {0}, 0)", skuDelta);
+                    if (skuDto.getImage() != null) {
+                        skuUpdate.set(Sku::getImage, skuDto.getImage());
+                    }
+                    productService.getSkuMapper().update(null, skuUpdate);
+                    Long adjustSkuId = existing.getId();
+                    int adjustSkuDelta = skuDelta;
                     com.pzhu.mall.common.util.AfterCommitExecutor.run(
-                            () -> evictStockRedisKey(evictSkuId, null),
-                            "SKU 编辑后失效库存 key skuId=" + evictSkuId);
+                            () -> adjustSkuStockOrEvict(adjustSkuId, adjustSkuDelta),
+                            "SKU 编辑后调整库存 skuId=" + adjustSkuId + " delta=" + adjustSkuDelta);
                 } else {
                     Sku sku = new Sku();
                     sku.setProductId(product.getId());
@@ -365,6 +452,7 @@ public class MerchantProductController {
                 continue;
             }
             try {
+                Integer targetStatus = null;
                 if ("on".equals(action)) {
                     // H-02 修复：商家不得直接将商品置为 ONLINE（会绕过管理员审核）。
                     // "上架"仅表示提交审核：OFFLINE/REJECTED -> PENDING，最终上架由管理员审核完成。
@@ -377,15 +465,21 @@ public class MerchantProductController {
                         failed.add("商品 " + productId + " 已在待审核队列中");
                         continue;
                     }
-                    product.setStatus(ProductStatus.PENDING.getCode());
+                    targetStatus = ProductStatus.PENDING.getCode();
                 } else if ("off".equals(action)) {
-                    product.setStatus(ProductStatus.OFFLINE.getCode());
+                    targetStatus = ProductStatus.OFFLINE.getCode();
                 } else if ("delete".equals(action)) {
                     // 第6批 P0-1：逻辑删除走 deleteById（@TableLogic 会生成 UPDATE is_deleted=1）
                     productService.getProductMapper().deleteById(productId);
                 }
-                if (!"delete".equals(action)) {
-                    productService.getProductMapper().updateById(product);
+                if (targetStatus != null) {
+                    // F-02 修复：状态变更只更新 status 列，禁止整行 updateById 覆盖
+                    // 并发支付扣减的 stock 与累加的 sales
+                    productService.getProductMapper().update(null,
+                            new LambdaUpdateWrapper<Product>()
+                                    .set(Product::getStatus, targetStatus)
+                                    .eq(Product::getId, productId)
+                                    .eq(Product::getShopId, shopId));
                 }
 
                 // 第10批 P1：商品下架/删除后清理相似推荐缓存，防止下架商品继续被推荐

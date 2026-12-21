@@ -70,6 +70,20 @@ public class UploadController {
     /** 单用户图片上传频控（默认每 60 秒最多 20 次） */
     public static final int MAX_UPLOADS_PER_MINUTE = 20;
 
+    /** F-10 修复：单用户每日上传次数上限默认值（防脚本持续上传填满磁盘） */
+    public static final int DEFAULT_MAX_UPLOADS_PER_DAY = 100;
+
+    /** F-10 修复：单用户每日上传总量上限默认值（50MB） */
+    public static final long DEFAULT_MAX_UPLOAD_BYTES_PER_DAY = 50L * 1024 * 1024;
+
+    /** F-10 修复：单用户每日上传次数上限（可配置 mall.upload.max-per-day） */
+    @Value("${mall.upload.max-per-day:" + DEFAULT_MAX_UPLOADS_PER_DAY + "}")
+    private int maxUploadsPerDay = DEFAULT_MAX_UPLOADS_PER_DAY;
+
+    /** F-10 修复：单用户每日上传总量上限（字节，可配置 mall.upload.max-bytes-per-day） */
+    @Value("${mall.upload.max-bytes-per-day:" + DEFAULT_MAX_UPLOAD_BYTES_PER_DAY + "}")
+    private long maxUploadBytesPerDay = DEFAULT_MAX_UPLOAD_BYTES_PER_DAY;
+
     /** 图片最大像素数（防解码炸弹 OOM） */
     public static final long MAX_IMAGE_PIXELS = 25_000_000L;
     public static final int MAX_IMAGE_DIMENSION = 10_000;
@@ -79,6 +93,34 @@ public class UploadController {
                     "local c = redis.call('INCR', KEYS[1])\n"
                             + "if c == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end\n"
                             + "return c",
+                    Long.class);
+
+    /**
+     * F-10 修复：每日配额原子预留脚本。
+     * <p>KEYS[1]=当日次数键，KEYS[2]=当日字节数键；
+     * ARGV[1]=次数上限，ARGV[2]=本次字节数，ARGV[3]=字节上限，ARGV[4]=距次日零点秒数。
+     * 任一上限将被突破时返回 -1 且不计数；否则双计数自增并在首次写入时设置当日过期，返回新次数。</p>
+     */
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> DAILY_QUOTA_SCRIPT =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "local c = tonumber(redis.call('GET', KEYS[1]) or '0')\n"
+                            + "local b = tonumber(redis.call('GET', KEYS[2]) or '0')\n"
+                            + "if c + 1 > tonumber(ARGV[1]) or b + tonumber(ARGV[2]) > tonumber(ARGV[3]) then return -1 end\n"
+                            + "local nc = redis.call('INCR', KEYS[1])\n"
+                            + "local nb = redis.call('INCRBY', KEYS[2], tonumber(ARGV[2]))\n"
+                            + "if nc == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4])) end\n"
+                            + "if nb == tonumber(ARGV[2]) then redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4])) end\n"
+                            + "return nc",
+                    Long.class);
+
+    /** F-10 修复：配额预留后落盘失败时的回滚脚本（计数下限钳制为 0，不产生负数配额）。 */
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> DAILY_QUOTA_ROLLBACK_SCRIPT =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "local c = tonumber(redis.call('GET', KEYS[1]) or '0')\n"
+                            + "local b = tonumber(redis.call('GET', KEYS[2]) or '0')\n"
+                            + "redis.call('SET', KEYS[1], math.max(0, c - 1), 'KEEPTTL')\n"
+                            + "redis.call('SET', KEYS[2], math.max(0, b - tonumber(ARGV[1])), 'KEEPTTL')\n"
+                            + "return 1",
                     Long.class);
 
     @Resource
@@ -114,6 +156,10 @@ public class UploadController {
         // 第6批 P1-9：魔数 + 真实图像解码双重校验，防止改扩展名/MIME 上传任意文件
         validateImageContent(content, ext);
 
+        // F-10 修复：内容校验通过后才预留当日配额（无效文件不消耗配额），落盘失败时回滚预留
+        Long quotaUserId = requireUploadUserId();
+        reserveDailyQuota(quotaUserId, content.length);
+
         // 文件名完全由服务端 UUID 生成（扩展名已白名单校验），用户输入不参与路径拼接
         String filename = UUID.randomUUID().toString().replace("-", "") + "." + ext;
         Path baseDir = Paths.get(uploadDir).toAbsolutePath().normalize();
@@ -127,6 +173,8 @@ public class UploadController {
             Files.createDirectories(baseDir);
             Files.write(target, content);
         } catch (IOException e) {
+            // F-10 修复：文件未落盘，归还本次预留的当日配额，避免失败上传白白占用配额
+            rollbackDailyQuota(quotaUserId, content.length);
             log.error("[上传] 写入文件失败 dir={} filename={}", baseDir, filename, e);
             throw new BusinessException(ErrorCode.SYSTEM_BUSY, "图片上传失败，请稍后重试");
         }
@@ -139,28 +187,96 @@ public class UploadController {
 
     /**
      * 第6批 P1-9：单用户上传频控（INCR + 首次设置 60s 过期）。
+     *
+     * <p>F-10 修复：Redis 故障时改为 fail-closed。原实现异常一律降级放行，Redis 抖动窗口内
+     * 频控与日配额同时失效，脚本可持续写入填满磁盘；上传为低频写操作，故障时拒绝上传
+     * （返回系统繁忙）的安全收益远大于可用性损失。</p>
      */
     private void checkUploadRateLimit() {
-        if (stringRedisTemplate == null) {
-            return;
+        Long userId = requireUploadUserId();
+        String key = com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":rate:" + userId;
+        Long count;
+        try {
+            count = stringRedisTemplate.execute(RATE_LIMIT_SCRIPT,
+                    java.util.Collections.singletonList(key), "60");
+        } catch (Exception e) {
+            log.warn("[上传] 频控校验异常，fail-closed 拒绝上传 userId={}", userId, e);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "上传服务暂不可用，请稍后重试");
         }
+        if (count == null) {
+            log.warn("[上传] 频控校验无结果，fail-closed 拒绝上传 userId={}", userId);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "上传服务暂不可用，请稍后重试");
+        }
+        if (count > MAX_UPLOADS_PER_MINUTE) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "图片上传过于频繁，请 1 分钟后再试");
+        }
+    }
+
+    /**
+     * F-10 修复：上传必须登录且频控基础设施可用，否则 fail-closed。
+     * <p>接口本就要求登录（JwtInterceptor 拦截），此处再做纵深校验：无登录态直接拒绝，
+     * 避免任何绕过拦截器的调用路径在无配额约束下写盘。</p>
+     */
+    private Long requireUploadUserId() {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         if (userId == null) {
-            return;
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "请先登录后再上传图片");
         }
-        String key = com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":rate:" + userId;
+        if (stringRedisTemplate == null) {
+            log.warn("[上传] Redis 未就绪，fail-closed 拒绝上传 userId={}", userId);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "上传服务暂不可用，请稍后重试");
+        }
+        return userId;
+    }
+
+    /**
+     * F-10 修复：原子预留当日上传配额（次数 + 总字节数双上限，按自然日重置）。
+     * <p>超限直接拒绝且不计数；Redis 异常 fail-closed，与分钟频控口径一致。</p>
+     */
+    private void reserveDailyQuota(Long userId, long bytes) {
+        String day = java.time.LocalDate.now().toString();
+        String countKey = com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":daily:count:" + userId + ":" + day;
+        String bytesKey = com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":daily:bytes:" + userId + ":" + day;
+        Long reserved;
         try {
-            Long count = stringRedisTemplate.execute(RATE_LIMIT_SCRIPT,
-                    java.util.Collections.singletonList(key), "60");
-            if (count != null && count > MAX_UPLOADS_PER_MINUTE) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "图片上传过于频繁，请 1 分钟后再试");
-            }
-        } catch (BusinessException e) {
-            throw e;
+            reserved = stringRedisTemplate.execute(DAILY_QUOTA_SCRIPT,
+                    java.util.Arrays.asList(countKey, bytesKey),
+                    String.valueOf(Math.max(1, maxUploadsPerDay)),
+                    String.valueOf(bytes),
+                    String.valueOf(Math.max(1L, maxUploadBytesPerDay)),
+                    String.valueOf(secondsUntilMidnight()));
         } catch (Exception e) {
-            // Redis 不可用时不阻断上传主链路（降级放行）
-            log.warn("[上传] 频控校验异常，降级放行 userId={}", userId, e);
+            log.warn("[上传] 日配额校验异常，fail-closed 拒绝上传 userId={}", userId, e);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "上传服务暂不可用，请稍后重试");
         }
+        if (reserved == null) {
+            log.warn("[上传] 日配额校验无结果，fail-closed 拒绝上传 userId={}", userId);
+            throw new BusinessException(ErrorCode.SYSTEM_BUSY, "上传服务暂不可用，请稍后重试");
+        }
+        if (reserved < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "今日图片上传已达上限，请明日再试");
+        }
+    }
+
+    /** F-10 修复：落盘失败时归还预留配额（尽力而为，失败仅记日志，配额次日自动重置）。 */
+    private void rollbackDailyQuota(Long userId, long bytes) {
+        try {
+            String day = java.time.LocalDate.now().toString();
+            stringRedisTemplate.execute(DAILY_QUOTA_ROLLBACK_SCRIPT,
+                    java.util.Arrays.asList(
+                            com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":daily:count:" + userId + ":" + day,
+                            com.pzhu.mall.common.config.RedisKeyPrefix.UPLOAD + ":daily:bytes:" + userId + ":" + day),
+                    String.valueOf(bytes));
+        } catch (Exception e) {
+            log.warn("[上传] 归还日配额失败 userId={} bytes={}", userId, bytes, e);
+        }
+    }
+
+    /** 距次日零点的秒数（日配额键 TTL，下限 60 秒避免临界时刻刚写入即过期）。 */
+    private static long secondsUntilMidnight() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        long seconds = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).getSeconds();
+        return Math.max(60L, seconds);
     }
 
     /**

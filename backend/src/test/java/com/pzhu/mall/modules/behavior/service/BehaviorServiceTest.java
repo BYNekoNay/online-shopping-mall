@@ -330,6 +330,54 @@ class BehaviorServiceTest {
         verify(recommendExposureLogMapper, never()).insert(any());
     }
 
+    // ==================== F-18：收藏去重 ====================
+
+    @Test
+    void record_favorite_firstTime_insertsWithWeight3() {
+        when(userBehaviorMapper.selectCount(any())).thenReturn(0L);
+
+        boolean recorded = service.record(100L, 10L, 2);
+
+        assertTrue(recorded);
+        ArgumentCaptor<UserBehavior> captor = ArgumentCaptor.forClass(UserBehavior.class);
+        verify(userBehaviorMapper).insert(captor.capture());
+        assertEquals(2, captor.getValue().getBehaviorType());
+        assertEquals(new java.math.BigDecimal("3.00"), captor.getValue().getBehaviorWeight());
+    }
+
+    @Test
+    void record_favorite_alreadyFavorited_skipsInsert() {
+        when(userBehaviorMapper.selectCount(any())).thenReturn(1L);
+
+        boolean recorded = service.record(100L, 10L, 2);
+
+        assertFalse(recorded);
+        verify(userBehaviorMapper, never()).insert(any());
+    }
+
+    @Test
+    void record_favorite_concurrentDuplicateKey_treatedAsAlreadyFavorited() {
+        // F-18：两请求同时通过 count 检查时后插入者撞 uk_user_favorite 唯一键，
+        // 必须按已收藏返回 false，不得 500 或产生重复收藏行
+        when(userBehaviorMapper.selectCount(any())).thenReturn(0L);
+        when(userBehaviorMapper.insert(any()))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_user_favorite"));
+
+        boolean recorded = service.record(100L, 10L, 2);
+
+        assertFalse(recorded);
+    }
+
+    @Test
+    void record_browse_duplicateKey_propagates() {
+        // 非收藏行为不参与唯一约束，撞键属异常情况照常抛出（不吞错）
+        when(userBehaviorMapper.insert(any()))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("other"));
+
+        assertThrows(org.springframework.dao.DuplicateKeyException.class,
+                () -> service.record(100L, 10L, 1));
+    }
+
     @Test
     void record_rateLimit_usesAtomicLuaScript() {
         // 审计修复（P1-16）：限流计数必须用 Lua 原子 INCR + EXPIRE，

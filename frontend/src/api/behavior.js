@@ -32,7 +32,8 @@ export function recommendClick(params) {
  * @returns {Promise<number>} 返回 pageViewLog 的 id
  */
 export function pageEnter(params) {
-  return request.post('/behavior/page-view', params)
+  // L-35 修复：埋点走静默通道，校验/网络失败不弹 toast 打扰用户（插件侧已做截断与静默 catch）
+  return request.post('/behavior/page-view', params, { silent: true })
 }
 
 /**

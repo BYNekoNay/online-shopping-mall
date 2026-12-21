@@ -123,15 +123,16 @@
     <el-card class="chart-card" shadow="never">
       <div class="card-head">
         <h4>流量指标</h4>
-        <span class="sub">近 30 天页面访问日志</span>
+        <!-- F-19 修复：匿名访问不落库，PV/UV 为登录用户口径，标签与后端 trafficScope 同步标注 -->
+        <span class="sub">近 30 天页面访问日志（{{ detail.trafficScope || '登录用户口径' }}，不含匿名访客）</span>
       </div>
       <div class="metric-grid">
         <div class="metric-tile">
-          <span class="metric-label">PV（页面浏览量）</span>
+          <span class="metric-label">PV（页面浏览量 · 登录用户）</span>
           <span class="metric-value">{{ formatCount(detail.pv) }}</span>
         </div>
         <div class="metric-tile">
-          <span class="metric-label">UV（独立访客）</span>
+          <span class="metric-label">UV（独立访客 · 登录用户）</span>
           <span class="metric-value">{{ formatCount(detail.uv) }}</span>
         </div>
         <div class="metric-tile">

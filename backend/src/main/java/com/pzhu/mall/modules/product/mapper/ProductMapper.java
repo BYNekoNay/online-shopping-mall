@@ -29,6 +29,23 @@ public interface ProductMapper extends BaseMapper<Product> {
     int deductStockUnchecked(@Param("productId") Long productId, @Param("quantity") int quantity);
 
     /**
+     * F-14 修复：存量订单支付的商品库存扣减（快照语义，不带 {@code is_deleted = 0} 条件，
+     * 口径同 {@code SkuMapper.deductStockForOrder}）。
+     */
+    boolean deductStockForOrder(@Param("productId") Long productId, @Param("quantity") int quantity);
+
+    /**
+     * F-14 修复：存量订单退款的商品库存回补（快照语义，不带 {@code is_deleted = 0} 条件）。
+     */
+    int restoreStockForOrder(@Param("productId") Long productId, @Param("quantity") int quantity);
+
+    /**
+     * F-14 修复：SKU 商品支付时同步商品总库存的快照语义版本（不带 {@code is_deleted = 0}，
+     * GREATEST 防负同 {@link #deductStockUnchecked}）。
+     */
+    int deductStockUncheckedForOrder(@Param("productId") Long productId, @Param("quantity") int quantity);
+
+    /**
      * 审计修复（P0-3）：原子累加商品销量（支付成功后对非赠品行调用）。
      * <p>原实现全链路从未累加 {@code product.sales}，销量恒为 0，
      * 导致"按销量排序"与热销推荐失真。SQL 原子自增，避免读-改-写并发丢失。</p>

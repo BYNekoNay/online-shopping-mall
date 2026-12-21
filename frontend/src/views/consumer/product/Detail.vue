@@ -8,138 +8,154 @@
         </div>
       </template>
       <template #default>
-        <div class="detail-content">
-          <div class="image-section">
-            <!-- D-1 多图轮播：images 逗号分隔多图 → el-carousel；单图/无多图用主图 -->
-            <el-carousel v-if="galleryImages.length > 1" height="400px" indicator-position="outside" arrow="always">
-              <el-carousel-item v-for="(img, idx) in galleryImages" :key="idx">
-                <el-image
-                  :src="img"
-                  fit="contain"
-                  style="width: 100%; height: 100%"
-                  :preview-src-list="galleryImages"
-                />
-              </el-carousel-item>
-            </el-carousel>
-            <el-image
-              v-else
-              :src="galleryImages[0] || ''"
-              fit="contain"
-              style="width: 400px; height: 400px"
-              :preview-src-list="galleryImages"
-            />
-          </div>
-          <div class="info-section">
-            <div class="title-row">
-              <h1>{{ product.name }}</h1>
-              <span v-if="product.activePromotion" class="detail-promo-ribbon">
-                {{ formatPromotionTag(product.activePromotion) }}
-              </span>
+        <!-- L-33 修复：下架/不存在商品渲染明确状态页，不再展示 ¥0.00 的残缺空详情 -->
+        <div v-if="offline" class="offline-state">
+          <el-empty :description="offlineText">
+            <el-button type="primary" @click="goHome">回到首页</el-button>
+          </el-empty>
+        </div>
+        <div v-else-if="loadFailed" class="offline-state">
+          <el-empty description="商品加载失败，请稍后重试">
+            <el-button type="primary" @click="loadProduct">重新加载</el-button>
+            <el-button @click="goHome">回到首页</el-button>
+          </el-empty>
+        </div>
+        <template v-else>
+          <div class="detail-content">
+            <div class="image-section">
+              <!-- D-1 多图轮播：images 逗号分隔多图 → el-carousel；单图/无多图用主图 -->
+              <el-carousel v-if="galleryImages.length > 1" height="400px" indicator-position="outside" arrow="always">
+                <el-carousel-item v-for="(img, idx) in galleryImages" :key="idx">
+                  <el-image
+                    :src="img"
+                    fit="contain"
+                    style="width: 100%; height: 100%"
+                    :preview-src-list="galleryImages"
+                  />
+                </el-carousel-item>
+              </el-carousel>
+              <el-image
+                v-else
+                :src="galleryImages[0] || ''"
+                fit="contain"
+                style="width: 400px; height: 400px"
+                :preview-src-list="galleryImages"
+              />
             </div>
-            <div class="price-panel">
-              <div class="price-row">
-                <!-- 审计修复（P1-8）：切换 SKU 后主价需联动 displayPrice -->
-                <span class="price">¥{{ displayPrice }}</span>
-                <span class="original-price" v-if="product.originalPrice && !selectedSku"
-                  >¥{{ product.originalPrice }}</span
-                >
-                <span class="price-off" v-if="discountRate">约 {{ discountRate }} 折</span>
-              </div>
-              <div class="rating-sales-row">
-                <span class="rating-stars" aria-hidden="true">
-                  <span v-for="idx in 5" :key="idx" class="star" :class="{ filled: idx <= starRating }">★</span>
-                </span>
-                <span v-if="averageRating > 0" class="rating-num">{{ averageRating }} 分</span>
-                <span v-else class="rating-num muted">暂无评分</span>
-                <span class="dot-sep"></span>
-                <span class="sales-num">销量 {{ product.sales || 0 }}</span>
-                <span class="dot-sep"></span>
-                <span class="stock-num" :class="{ 'sold-out-text': displayStock === 0 }">
-                  {{ displayStock > 0 ? `库存 ${displayStock}` : '已售罄' }}
+            <div class="info-section">
+              <div class="title-row">
+                <h1>{{ product.name }}</h1>
+                <span v-if="product.activePromotion" class="detail-promo-ribbon">
+                  {{ formatPromotionTag(product.activePromotion) }}
                 </span>
               </div>
-            </div>
-            <div class="sku-section" v-if="product.skuList && product.skuList.length > 0">
-              <h4>选择规格</h4>
-              <div class="sku-options">
-                <el-radio-group v-model="selectedSkuId" @change="onSkuChange">
-                  <el-radio
-                    v-for="sku in product.skuList"
-                    :key="sku.id"
-                    :value="sku.id"
-                    :disabled="Number(sku.stock) <= 0"
-                    border
+              <div class="price-panel">
+                <div class="price-row">
+                  <!-- 审计修复（P1-8）：切换 SKU 后主价需联动 displayPrice -->
+                  <span class="price">¥{{ displayPrice }}</span>
+                  <span class="original-price" v-if="product.originalPrice && !selectedSku"
+                    >¥{{ product.originalPrice }}</span
                   >
-                    <!-- 审计修复（P1-8）：specJson 是 JSON（{"颜色":"黑"}），直接展示会露出花括号 -->
-                    {{ formatSpec(sku.specJson) }} ¥{{ sku.price }}
-                    <span v-if="Number(sku.stock) <= 0" class="sku-sold-out">（缺货）</span>
-                  </el-radio>
-                </el-radio-group>
+                  <span class="price-off" v-if="discountRate">约 {{ discountRate }} 折</span>
+                </div>
+                <div class="rating-sales-row">
+                  <span class="rating-stars" aria-hidden="true">
+                    <span v-for="idx in 5" :key="idx" class="star" :class="{ filled: idx <= starRating }">★</span>
+                  </span>
+                  <span v-if="averageRating > 0" class="rating-num">{{ averageRating }} 分</span>
+                  <span v-else class="rating-num muted">暂无评分</span>
+                  <span class="dot-sep"></span>
+                  <span class="sales-num">销量 {{ product.sales || 0 }}</span>
+                  <span class="dot-sep"></span>
+                  <span class="stock-num" :class="{ 'sold-out-text': displayStock === 0 }">
+                    {{ displayStock > 0 ? `库存 ${displayStock}` : '已售罄' }}
+                  </span>
+                </div>
               </div>
-              <div v-if="selectedSku && selectedSku.stock === 0" class="sold-out-tip">该规格已售罄</div>
-            </div>
-            <div class="service-row">
-              <span class="service-item">✓ 正品保障</span>
-              <span class="service-item">✓ 七天无理由退换</span>
-              <span class="service-item">✓ 极速发货</span>
-            </div>
-            <div class="actions">
-              <el-button
-                type="primary"
-                size="large"
-                :disabled="!canAddToCart"
-                :loading="addToCartLoading"
-                @click="addToCart"
-              >
-                {{ canAddToCartText }}
-              </el-button>
-              <!-- FRONT-10 修复：收藏/取消收藏入口（此前收藏功能无任何 UI 入口，功能不可达） -->
-              <el-button
-                v-if="isConsumer"
-                size="large"
-                :type="isFavorited ? 'warning' : 'default'"
-                plain
-                @click="toggleFavorite"
-              >
-                {{ isFavorited ? '已收藏 ♥' : '收藏' }}
-              </el-button>
+              <div class="sku-section" v-if="product.skuList && product.skuList.length > 0">
+                <h4>选择规格</h4>
+                <div class="sku-options">
+                  <el-radio-group v-model="selectedSkuId" @change="onSkuChange">
+                    <el-radio
+                      v-for="sku in product.skuList"
+                      :key="sku.id"
+                      :value="sku.id"
+                      :disabled="Number(sku.stock) <= 0"
+                      border
+                    >
+                      <!-- 审计修复（P1-8）：specJson 是 JSON（{"颜色":"黑"}），直接展示会露出花括号 -->
+                      {{ formatSpec(sku.specJson) }} ¥{{ sku.price }}
+                      <span v-if="Number(sku.stock) <= 0" class="sku-sold-out">（缺货）</span>
+                    </el-radio>
+                  </el-radio-group>
+                </div>
+                <div v-if="selectedSku && selectedSku.stock === 0" class="sold-out-tip">该规格已售罄</div>
+              </div>
+              <div class="service-row">
+                <span class="service-item">✓ 正品保障</span>
+                <span class="service-item">✓ 七天无理由退换</span>
+                <span class="service-item">✓ 极速发货</span>
+              </div>
+              <div class="actions">
+                <el-button
+                  type="primary"
+                  size="large"
+                  :disabled="!canAddToCart"
+                  :loading="addToCartLoading"
+                  @click="addToCart"
+                >
+                  {{ canAddToCartText }}
+                </el-button>
+                <!-- FRONT-10 修复：收藏/取消收藏入口（此前收藏功能无任何 UI 入口，功能不可达） -->
+                <el-button
+                  v-if="isConsumer"
+                  size="large"
+                  :type="isFavorited ? 'warning' : 'default'"
+                  plain
+                  :loading="favoriteLoading"
+                  :disabled="favoriteLoading"
+                  @click="toggleFavorite"
+                >
+                  {{ isFavorited ? '已收藏 ♥' : '收藏' }}
+                </el-button>
+              </div>
             </div>
           </div>
-        </div>
-        <!-- C-3 商品详情（富文本，DOMPurify 白名单过滤） -->
-        <div v-if="safeDetail" class="product-description">
-          <h3>商品详情</h3>
-          <!-- eslint-disable-next-line vue/no-v-html -- C-3 已用 DOMPurify 白名单过滤（safeDetail），非直接渲染用户输入 -->
-          <div class="description-body" v-html="safeDetail"></div>
-        </div>
+          <!-- C-3 商品详情（富文本，DOMPurify 白名单过滤） -->
+          <div v-if="safeDetail" class="product-description">
+            <h3>商品详情</h3>
+            <!-- eslint-disable-next-line vue/no-v-html -- C-3 已用 DOMPurify 白名单过滤（safeDetail），非直接渲染用户输入 -->
+            <div class="description-body" v-html="safeDetail"></div>
+          </div>
 
-        <div class="similar-section">
-          <h3>相似商品推荐</h3>
-          <RecommendList mode="similar" :product-id="productId" :key="productId" />
-        </div>
+          <div class="similar-section">
+            <h3>相似商品推荐</h3>
+            <RecommendList mode="similar" :product-id="productId" :key="productId" />
+          </div>
 
-        <!-- 商品评价 -->
-        <div class="reviews-section">
-          <h3>商品评价 ({{ rating?.reviewCount || 0 }})</h3>
-          <!-- 评分概况 -->
-          <div v-if="rating" class="rating-summary">
-            <div class="average-rating">
-              <span class="rating-score">{{ rating.avgRating }}</span>
-              <el-rate :model-value="Math.round(Number(rating.avgRating) || 0)" disabled />
-              <span class="rating-total">共 {{ rating.reviewCount || 0 }} 条评价</span>
+          <!-- 商品评价 -->
+          <div class="reviews-section">
+            <h3>商品评价 ({{ rating?.reviewCount || 0 }})</h3>
+            <!-- 评分概况 -->
+            <div v-if="rating" class="rating-summary">
+              <div class="average-rating">
+                <span class="rating-score">{{ rating.avgRating }}</span>
+                <el-rate :model-value="Math.round(Number(rating.avgRating) || 0)" disabled />
+                <span class="rating-total">共 {{ rating.reviewCount || 0 }} 条评价</span>
+              </div>
             </div>
-          </div>
-          <!-- 评价列表 -->
-          <div v-if="reviews.length > 0" class="reviews-list">
-            <div v-for="review in reviews" :key="review.id" class="review-item">
-              <div class="review-user">{{ review.userNickname || '匿名用户' }}</div>
-              <el-rate :model-value="review.rating" disabled />
-              <p class="review-content">{{ review.content }}</p>
-              <span class="review-time">{{ review.createTime?.replace('T', ' ') }}</span>
+            <!-- 评价列表 -->
+            <div v-if="reviews.length > 0" class="reviews-list">
+              <div v-for="review in reviews" :key="review.id" class="review-item">
+                <div class="review-user">{{ review.userNickname || '匿名用户' }}</div>
+                <el-rate :model-value="review.rating" disabled />
+                <p class="review-content">{{ review.content }}</p>
+                <span class="review-time">{{ review.createTime?.replace('T', ' ') }}</span>
+              </div>
             </div>
+            <el-empty v-else description="暂无评价" />
           </div>
-          <el-empty v-else description="暂无评价" />
-        </div>
+        </template>
       </template>
     </el-skeleton>
   </div>
@@ -147,7 +163,7 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/product'
 import { addToCart as addToCartApi } from '@/api/cart'
@@ -160,6 +176,7 @@ import DOMPurify from 'dompurify'
 import { resolveImg } from '@/utils/image'
 
 const route = useRoute()
+const router = useRouter()
 const cartStore = useCartStore()
 const userStore = useUserStore()
 // 雪花 ID（19 位 Long）超 JS Number 安全整数，转字符串避免 JSON.parse 后丢精度；
@@ -167,6 +184,15 @@ const userStore = useUserStore()
 const productId = computed(() => String(route.params.id ?? ''))
 const loading = ref(false)
 const product = ref({})
+// L-33 修复：下架（30002）/不存在（30001）与通用加载失败分别渲染状态页，
+// 原实现 catch 后 product 保持空对象，页面渲染 ¥0.00/已售罄的残缺详情误导用户
+const offline = ref(false)
+const offlineText = ref('该商品已下架')
+const loadFailed = ref(false)
+
+function goHome() {
+  router.push('/')
+}
 const selectedSkuId = ref(null)
 const addToCartLoading = ref(false)
 const reviews = ref([])
@@ -175,6 +201,8 @@ const rating = ref(null)
 // 仅消费者（role === 1）才加载收藏状态并展示收藏按钮。
 const isConsumer = computed(() => !!userStore.token && Number(userStore.role) === 1)
 const isFavorited = ref(false)
+// F-18 修复：收藏切换 in-flight 守卫，防止连点产生重复收藏请求
+const favoriteLoading = ref(false)
 
 // C-3：商品详情经 DOMPurify 白名单过滤后再 v-html 渲染（防 XSS）
 const safeDetail = computed(() => {
@@ -373,6 +401,9 @@ async function loadFavoriteState(seq = productLoadSeq) {
 
 // FRONT-10 修复：收藏/取消收藏切换
 async function toggleFavorite() {
+  // F-18 修复：请求进行中忽略重复点击，避免连点产生重复收藏
+  if (favoriteLoading.value) return
+  favoriteLoading.value = true
   try {
     if (isFavorited.value) {
       await unfavoriteProduct(productId.value)
@@ -385,6 +416,8 @@ async function toggleFavorite() {
     }
   } catch {
     // error handled by interceptor（未登录会跳转登录页）
+  } finally {
+    favoriteLoading.value = false
   }
 }
 
@@ -396,10 +429,13 @@ async function loadProduct() {
   loading.value = true
   // 路由参数变化（如点击相似商品跳转）时重置页面状态
   product.value = {}
+  offline.value = false
+  loadFailed.value = false
   selectedSkuId.value = null
   reviews.value = []
   rating.value = null
   isFavorited.value = false
+  favoriteLoading.value = false
   try {
     const detailData = await request.getProduct(id)
     if (seq !== productLoadSeq) return
@@ -419,8 +455,17 @@ async function loadProduct() {
     if (isConsumer.value) {
       loadFavoriteState(seq)
     }
-  } catch {
-    // 错误提示由拦截器统一弹出
+  } catch (error) {
+    if (seq !== productLoadSeq) return
+    // L-33 修复：按后端错误码渲染状态页（拦截器已把业务码挂在 error.code 上）：
+    // 30002 商品已下架 / 30001 商品不存在或已下架 → 下架状态页；其余 → 加载失败可重试
+    const code = error?.businessCode ?? error?.code
+    if (code === 30002 || code === 30001) {
+      offline.value = true
+      offlineText.value = code === 30002 ? '该商品已下架' : '该商品不存在或已下架'
+    } else {
+      loadFailed.value = true
+    }
   } finally {
     if (seq === productLoadSeq) loading.value = false
   }
@@ -441,6 +486,10 @@ watch(productId, (newId, oldId) => {
   max-width: 1200px;
   margin: 24px auto;
   padding: 0 24px;
+}
+
+.offline-state {
+  padding: 80px 0;
 }
 .detail-content {
   display: flex;

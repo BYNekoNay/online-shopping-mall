@@ -13,7 +13,7 @@
 | 层次 | 技术 |
 | --- | --- |
 | 后端 | JDK 17、Spring Boot 2.7.18、MyBatis-Plus、Spring Validation、Spring Data Redis、Redisson、JWT（HS256）；Knife4j/OpenAPI（当前可选、默认未启用） |
-| 数据库 | MySQL 8.0（30 张表，含 behavior / recommend_result / 统计快照等） |
+| 数据库 | MySQL 8.0（31 张表，含 behavior / recommend_result / 统计快照等） |
 | 前端 | Vue 3、Vite、Vue Router、Pinia、Element Plus、ECharts、Axios |
 | 推荐算法 | UserCF + ItemCF 混合协同过滤，动态 α 混合权重、时间衰减、按用户最大值归一化（`score / max`）、冷启动热门补位、相似商品 ItemCF 缓存 |
 | 部署 | Docker / Docker Compose、Nginx（前端静态托管 + `/api` 反向代理） |
@@ -73,7 +73,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 与 CI（`.github/workflows/ci.yml`）一致的本地自检：
 
 ```bash
-# 后端：699 项测试 + Checkstyle + SpotBugs（failOnError=true，缺陷清零后收紧）
+# 后端：786 项测试 + Checkstyle + SpotBugs（failOnError=true，缺陷清零后收紧）
 cd backend && mvn verify
 # 前端：lint → 格式检查 → 单元测试（17 文件 / 70 用例）→ 构建
 cd frontend && npm run lint && npm run format:check && npm test && npm run build

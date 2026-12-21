@@ -66,6 +66,10 @@ public class RecommendService {
     @Resource
     private com.pzhu.mall.modules.product.mapper.ReviewMapper reviewMapper;
 
+    // F-15 修复：可见性口径需校验店铺营业状态（冻结店铺商品不得出现在任何推荐出口）
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     /**
      * 猜你喜欢（优先 Redis → 数据库 → 热门兜底）。
      */
@@ -120,8 +124,10 @@ public class RecommendService {
                 // 回写 Redis：写完整候选池（不是本次请求的 limit 条）
                 if (userId != null) {
                     // 第7批 P2-16：回写前过滤掉已下架/已软删等不可见商品，避免脏数据入缓存
+                    // F-15 修复：可见性含店铺营业状态（批量查店铺，避免 N+1）
+                    Set<Long> activeShopIds = activeShopIdsOf(products);
                     Set<Long> visibleIds = products.stream()
-                            .filter(RecommendService::isVisible)
+                            .filter(p -> isVisible(p, activeShopIds))
                             .map(Product::getId)
                             .collect(Collectors.toSet());
                     List<RecommendResult> visibleResults = dbResults.stream()
@@ -156,7 +162,10 @@ public class RecommendService {
                         .eq(Product::getIsDeleted, 0)
                         .orderByDesc(Product::getSales)
         );
+        // F-15 修复：热门兜底同样过滤冻结店铺商品（查询层只按商品状态取数，店铺状态在此批量过滤）
+        Set<Long> hotActiveShopIds = activeShopIdsOf(hotPage.getRecords());
         List<RecommendVO> hotVos = hotPage.getRecords().stream()
+                .filter(p -> isVisible(p, hotActiveShopIds))
                 .map(p -> RecommendVO.from(p, 0.0, 4))
                 .collect(Collectors.toList());
         return fillRating(hotVos);
@@ -183,41 +192,47 @@ public class RecommendService {
             log.info("[推荐-相似商品] 商品={} 命中Redis缓存，返回{}条", productId, cached.size());
             return fillRating(cached);
         }
-        // 安全修复：空结果短 TTL 缓存标记，防止不存在的/无相似结果的商品被反复请求触发全表 ItemCF 计算（缓存穿透）
-        if (isSimilarEmptyMarked(productId)) {
-            return List.of();
-        }
-
-        // 2. ItemCF 实时计算相似商品
-        // 审计修复（P1-4）：按 max(limit, ITEMCF_M) 计算候选池，避免小 num 请求把缓存写成"只有几条"；
-        // 先按可见性过滤再回写 Redis，最后才按 limit 截取返回
-        int poolSize = Math.max(limit, RecommendCalculateService.ITEMCF_M);
-        Map<Long, Double> similarScores = recommendCalculateService.computeSimilarProducts(productId, poolSize);
-        if (similarScores != null && !similarScores.isEmpty()) {
-            List<Long> productIds = new ArrayList<>(similarScores.keySet());
-            List<Product> products = productMapper.selectBatchIds(productIds);
-            // 过滤下架/软删商品（审计修复：统一口径 isVisible），并按相似度得分构建 VO
-            Map<Long, Product> productMap = products.stream()
-                    .filter(RecommendService::isVisible)
-                    .collect(Collectors.toMap(Product::getId, p -> p));
-            List<RecommendVO> vos = new ArrayList<>();
-            Map<Long, Double> visibleScores = new java.util.LinkedHashMap<>();
-            for (Map.Entry<Long, Double> e : similarScores.entrySet()) {
-                Product p = productMap.get(e.getKey());
-                if (p != null) {
-                    vos.add(RecommendVO.from(p, e.getValue(), 2));
-                    visibleScores.put(e.getKey(), e.getValue());
+        // F-16 修复：负缓存标记的语义是"已确认无 ItemCF 相似结果"，不是"无任何结果"。
+        // 原实现仅在同类热门兜底也为空时才写标记：只要同分类有热门商品，无相似结果的
+        // 新品/长尾每次详情页请求都重跑全量 ItemCF（公开接口 CPU 放大面）。
+        // 现改为：标记命中时跳过实时计算、直接走同分类热门兜底；无相似结果时无论兜底
+        // 是否为空都写标记（60s 短 TTL，行为数据更新后可快速恢复）。
+        if (!isSimilarEmptyMarked(productId)) {
+            // 2. ItemCF 实时计算相似商品
+            // 审计修复（P1-4）：按 max(limit, ITEMCF_M) 计算候选池，避免小 num 请求把缓存写成"只有几条"；
+            // 先按可见性过滤再回写 Redis，最后才按 limit 截取返回
+            int poolSize = Math.max(limit, RecommendCalculateService.ITEMCF_M);
+            Map<Long, Double> similarScores = recommendCalculateService.computeSimilarProducts(productId, poolSize);
+            if (similarScores != null && !similarScores.isEmpty()) {
+                List<Long> productIds = new ArrayList<>(similarScores.keySet());
+                List<Product> products = productMapper.selectBatchIds(productIds);
+                // 过滤下架/软删/冻结店铺商品（F-15：统一口径 isVisible 含店铺状态），并按相似度得分构建 VO
+                Set<Long> activeShopIds = activeShopIdsOf(products);
+                Map<Long, Product> productMap = products.stream()
+                        .filter(p -> isVisible(p, activeShopIds))
+                        .collect(Collectors.toMap(Product::getId, p -> p));
+                List<RecommendVO> vos = new ArrayList<>();
+                Map<Long, Double> visibleScores = new java.util.LinkedHashMap<>();
+                for (Map.Entry<Long, Double> e : similarScores.entrySet()) {
+                    Product p = productMap.get(e.getKey());
+                    if (p != null) {
+                        vos.add(RecommendVO.from(p, e.getValue(), 2));
+                        visibleScores.put(e.getKey(), e.getValue());
+                    }
+                }
+                if (!vos.isEmpty()) {
+                    // 只回写可见商品，避免已下架/已软删/冻结店铺商品进入缓存
+                    writeSimilarToRedis(productId, visibleScores);
+                    List<RecommendVO> limited = limit <= 0
+                            ? List.of()
+                            : (vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos);
+                    log.info("[推荐-相似商品] 商品={} ItemCF计算候选池{}条，返回{}条", productId, vos.size(), limited.size());
+                    return fillRating(limited);
                 }
             }
-            if (!vos.isEmpty()) {
-                // 只回写可见商品，避免已下架/已软删商品进入缓存
-                writeSimilarToRedis(productId, visibleScores);
-                List<RecommendVO> limited = limit <= 0
-                        ? List.of()
-                        : (vos.size() > limit ? new ArrayList<>(vos.subList(0, limit)) : vos);
-                log.info("[推荐-相似商品] 商品={} ItemCF计算候选池{}条，返回{}条", productId, vos.size(), limited.size());
-                return fillRating(limited);
-            }
+            // F-16 修复：无相似结果（计算为空，或相似商品全部不可见）一律写负缓存，
+            // 不再等兜底为空才写——兜底非空时同样避免下次请求重跑全量计算
+            markSimilarEmpty(productId);
         }
 
         // 3. 兜底：同分类热门商品（入口已校验 current 存在且可见，此处必然非空）
@@ -232,12 +247,12 @@ public class RecommendService {
                         .eq(Product::getIsDeleted, 0)
                         .orderByDesc(Product::getSales)
         );
+        // F-15 修复：同分类热门兜底同样过滤冻结店铺商品
+        Set<Long> fallbackActiveShopIds = activeShopIdsOf(similarHotPage.getRecords());
         List<RecommendVO> similarHotVos = similarHotPage.getRecords().stream()
+                .filter(p -> isVisible(p, fallbackActiveShopIds))
                 .map(p -> RecommendVO.from(p, 0.0, 4))
                 .collect(Collectors.toList());
-        if (similarHotVos.isEmpty()) {
-            markSimilarEmpty(productId);
-        }
         return fillRating(similarHotVos);
     }
 
@@ -317,17 +332,24 @@ public class RecommendService {
         for (Long pid : viewedIds) {
             Map<Long, Double> cached = readSimilarScoresFromRedis(pid);
             if (cached.isEmpty()) {
-                cacheMiss.add(pid);
+                // F-16 修复：负缓存标记命中说明已确认无相似结果，不再重复触发批量计算
+                if (!isSimilarEmptyMarked(pid)) {
+                    cacheMiss.add(pid);
+                }
                 continue;
             }
             aggregateSimilarScores(cached, viewedIds, scoreAgg, countAgg);
         }
         if (!cacheMiss.isEmpty()) {
+            // F-16 修复：按完整候选池 ITEMCF_M 计算并回写 Redis（原实现只算 Top5 且不回写，
+            // 每次行为推荐都重跑批量计算）；聚合口径保持每种子 Top5（取有序结果前 5 条），
+            // 回写则用完整池，避免小池污染 similar() 的缓存（审计 P1-4 同类教训）
             Map<Long, Map<Long, Double>> batch =
-                    recommendCalculateService.computeSimilarProductsBatch(cacheMiss, 5);
+                    recommendCalculateService.computeSimilarProductsBatch(cacheMiss, RecommendCalculateService.ITEMCF_M);
+            writeBackSimilarBatch(batch);
             for (Long pid : cacheMiss) {
                 Map<Long, Double> sim = batch.getOrDefault(pid, Map.of());
-                aggregateSimilarScores(sim, viewedIds, scoreAgg, countAgg);
+                aggregateSimilarScores(topEntries(sim, 5), viewedIds, scoreAgg, countAgg);
             }
         }
         if (scoreAgg.isEmpty()) {
@@ -340,11 +362,12 @@ public class RecommendService {
                 .limit(limit)
                 .collect(Collectors.toList());
 
-        // 3. 批量加载商品并过滤下架/软删（审计修复：统一口径 isVisible）
+        // 3. 批量加载商品并过滤下架/软删/冻结店铺（F-15：统一口径 isVisible 含店铺状态）
         List<Long> productIds = ranked.stream().map(Map.Entry::getKey).collect(Collectors.toList());
         List<Product> products = productMapper.selectBatchIds(productIds);
+        Set<Long> activeShopIds = activeShopIdsOf(products);
         Map<Long, Product> productMap = products.stream()
-                .filter(RecommendService::isVisible)
+                .filter(p -> isVisible(p, activeShopIds))
                 .collect(Collectors.toMap(Product::getId, p -> p));
         List<RecommendVO> vos = new ArrayList<>();
         for (Map.Entry<Long, Double> e : ranked) {
@@ -418,11 +441,13 @@ public class RecommendService {
             }
             List<Product> products = productMapper.selectBatchIds(productIds);
             Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
+            // F-15 修复：缓存命中路径同样过滤冻结店铺商品（批量查店铺）
+            Set<Long> activeShopIds = activeShopIdsOf(products);
             List<RecommendVO> vos = new ArrayList<>();
             for (Long pid : productIds) {
                 Product p = productMap.get(pid);
                 // 审计修复：缓存命中路径同样过滤已下架/已软删商品
-                if (isVisible(p)) {
+                if (isVisible(p, activeShopIds)) {
                     // E2E 实测修复：algorithmType 从缓存 member 还原，避免缓存命中后推荐理由角标全部退化为"为你智能精选"
                     vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), algoMap.getOrDefault(pid, 3)));
                 }
@@ -475,6 +500,65 @@ public class RecommendService {
             log.debug("[推荐-相似商品] 读取相似缓存失败 productId={}（回退实时批量计算）", productId, e);
             return Map.of();
         }
+    }
+
+    /**
+     * F-16 修复：行为推荐批量计算结果回写 Redis 相似缓存。
+     * <p>只回写可见商品（下架/软删/冻结店铺不入缓存，与 similar() 回写口径一致）；
+     * 无可见相似结果的种子写负缓存标记，避免下次请求重复批量计算。
+     * 候选商品一次批量加载统一判定可见性，避免逐种子查库。</p>
+     */
+    private void writeBackSimilarBatch(Map<Long, Map<Long, Double>> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        Set<Long> candidateIds = new LinkedHashSet<>();
+        for (Map<Long, Double> sim : batch.values()) {
+            if (sim != null) {
+                candidateIds.addAll(sim.keySet());
+            }
+        }
+        Set<Long> visibleIds = Set.of();
+        if (!candidateIds.isEmpty()) {
+            List<Product> candidates = productMapper.selectBatchIds(new ArrayList<>(candidateIds));
+            Set<Long> activeShopIds = activeShopIdsOf(candidates);
+            visibleIds = candidates.stream()
+                    .filter(p -> isVisible(p, activeShopIds))
+                    .map(Product::getId)
+                    .collect(Collectors.toSet());
+        }
+        for (Map.Entry<Long, Map<Long, Double>> entry : batch.entrySet()) {
+            Long pid = entry.getKey();
+            Map<Long, Double> sim = entry.getValue();
+            Map<Long, Double> visibleScores = new java.util.LinkedHashMap<>();
+            if (sim != null) {
+                for (Map.Entry<Long, Double> e : sim.entrySet()) {
+                    if (e.getKey() != null && visibleIds.contains(e.getKey())) {
+                        visibleScores.put(e.getKey(), e.getValue());
+                    }
+                }
+            }
+            if (visibleScores.isEmpty()) {
+                markSimilarEmpty(pid);
+            } else {
+                writeSimilarToRedis(pid, visibleScores);
+            }
+        }
+    }
+
+    /** 取有序映射的前 N 条（保持原降序，聚合口径用）。 */
+    private static Map<Long, Double> topEntries(Map<Long, Double> ordered, int n) {
+        if (ordered == null || ordered.isEmpty() || ordered.size() <= n) {
+            return ordered == null ? Map.of() : ordered;
+        }
+        Map<Long, Double> top = new java.util.LinkedHashMap<>();
+        for (Map.Entry<Long, Double> e : ordered.entrySet()) {
+            if (top.size() >= n) {
+                break;
+            }
+            top.put(e.getKey(), e.getValue());
+        }
+        return top;
     }
 
     /**
@@ -531,11 +615,12 @@ public class RecommendService {
             }
             List<Product> products = productMapper.selectBatchIds(productIds);
             Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
+            // F-15 修复：热门缓存命中路径同样过滤冻结店铺商品（批量查店铺）
+            Set<Long> activeShopIds = activeShopIdsOf(products);
             List<RecommendVO> vos = new ArrayList<>();
             for (Long pid : productIds) {
                 Product p = productMap.get(pid);
-                if (p != null && Integer.valueOf(1).equals(p.getStatus())
-                        && Integer.valueOf(0).equals(p.getIsDeleted())) {
+                if (isVisible(p, activeShopIds)) {
                     vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 4));
                 }
             }
@@ -632,11 +717,13 @@ public class RecommendService {
             }
             List<Product> products = productMapper.selectBatchIds(productIds);
             Map<Long, Product> productMap = products.stream().collect(Collectors.toMap(Product::getId, p -> p));
+            // F-15 修复：相似缓存命中路径同样过滤冻结店铺商品（批量查店铺）
+            Set<Long> activeShopIds = activeShopIdsOf(products);
             List<RecommendVO> vos = new ArrayList<>();
             for (Long pid : productIds) {
                 Product p = productMap.get(pid);
                 // 审计修复：相似缓存命中路径同样过滤已下架/已软删商品
-                if (isVisible(p)) {
+                if (isVisible(p, activeShopIds)) {
                     vos.add(RecommendVO.from(p, scoreMap.getOrDefault(pid, 0.0), 2));
                 }
             }
@@ -688,7 +775,11 @@ public class RecommendService {
                         .eq(Product::getIsDeleted, 0)
                         .orderByDesc(Product::getSales)
         );
-        List<Product> hotProducts = hotPage.getRecords();
+        // F-15 修复：热门缓存写入前过滤冻结店铺商品，避免冻结店铺商品进入热门缓存被持续曝光
+        Set<Long> activeShopIds = activeShopIdsOf(hotPage.getRecords());
+        List<Product> hotProducts = hotPage.getRecords().stream()
+                .filter(p -> isVisible(p, activeShopIds))
+                .collect(Collectors.toList());
         // 第7批 P2-16：临时键批量写入 + 过期 + 原子 rename，避免读请求在刷新窗口读到空热门缓存
         Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> tuples = new LinkedHashSet<>();
         for (int i = 0; i < hotProducts.size(); i++) {
@@ -732,20 +823,81 @@ public class RecommendService {
      * 商品可见性统一口径（审计修复）：已上架（status=1）且未软删（is_deleted=0）。
      * <p>Product 实体没有 {@code @TableLogic}，逻辑删除与下架都不会被 MyBatis-Plus 自动过滤，
      * 因此所有推荐出口（DB 回源、Redis 缓存命中、ItemCF、热门兜底）都必须显式按此口径过滤。</p>
+     *
+     * <p>F-15 修复：可见性同时要求所属店铺营业中（status=1 且未删除），与商品详情/下单口径统一。
+     * 原实现只看商品状态，冻结店铺商品仍出现在推荐位、点详情才报错。批量出口走
+     * {@link #isVisible(Product, Set)} + {@link #activeShopIdsOf(java.util.Collection)} 一次批量查店铺，
+     * 避免逐商品查店铺的 N+1；单商品入口走本方法逐查。</p>
      */
-    private static boolean isVisible(Product p) {
+    private boolean isVisible(Product p) {
+        return isProductOnline(p) && isShopActive(p.getShopId());
+    }
+
+    /** F-15 修复：批量可见性判定（activeShopIds 为同批商品涉及的营业店铺集合）。 */
+    private boolean isVisible(Product p, Set<Long> activeShopIds) {
+        if (!isProductOnline(p)) {
+            return false;
+        }
+        // shopMapper 未注入（单测手工装配）时退化为仅商品状态口径，生产环境恒注入
+        if (shopMapper == null) {
+            return true;
+        }
+        return p.getShopId() != null && activeShopIds != null && activeShopIds.contains(p.getShopId());
+    }
+
+    private static boolean isProductOnline(Product p) {
         return p != null
                 && Integer.valueOf(1).equals(p.getStatus())
                 && Integer.valueOf(0).equals(p.getIsDeleted());
+    }
+
+    /** F-15 修复：单店铺营业判定（店铺不存在/冻结/已删均不可见）。 */
+    private boolean isShopActive(Long shopId) {
+        if (shopMapper == null) {
+            return true;
+        }
+        if (shopId == null) {
+            return false;
+        }
+        com.pzhu.mall.modules.shop.entity.Shop shop = shopMapper.selectById(shopId);
+        return shop != null
+                && Integer.valueOf(1).equals(shop.getStatus())
+                && !Integer.valueOf(1).equals(shop.getIsDeleted());
+    }
+
+    /** F-15 修复：批量查出同批商品中营业店铺的 ID 集合（一次 selectBatchIds，避免 N+1）。 */
+    private Set<Long> activeShopIdsOf(java.util.Collection<Product> products) {
+        if (shopMapper == null || products == null || products.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> shopIds = products.stream()
+                .filter(Objects::nonNull)
+                .map(Product::getShopId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (shopIds.isEmpty()) {
+            return Set.of();
+        }
+        List<com.pzhu.mall.modules.shop.entity.Shop> shops = shopMapper.selectBatchIds(shopIds);
+        if (shops == null || shops.isEmpty()) {
+            return Set.of();
+        }
+        return shops.stream()
+                .filter(s -> s != null && Integer.valueOf(1).equals(s.getStatus())
+                        && !Integer.valueOf(1).equals(s.getIsDeleted()))
+                .map(com.pzhu.mall.modules.shop.entity.Shop::getId)
+                .collect(Collectors.toSet());
     }
 
     /**
      * 将 Product 列表与 RecommendResult 的 score/algorithmType 映射为 RecommendVO。
      */
     private List<RecommendVO> toRecommendVOList(List<Product> products, List<RecommendResult> results) {
+        // F-15 修复：DB 回源路径同样过滤冻结店铺商品（批量查店铺）
+        Set<Long> activeShopIds = activeShopIdsOf(products);
         Map<Long, Product> productMap = products.stream()
                 // 审计修复：已下架/已软删商品不得进入推荐位
-                .filter(RecommendService::isVisible)
+                .filter(p -> isVisible(p, activeShopIds))
                 .collect(Collectors.toMap(Product::getId, p -> p));
         // E2E 实测修复：必须按 results（已按 score 降序）输出，
         // 不能按 selectBatchIds 的返回顺序（主键序）遍历，否则推荐列表顺序错乱

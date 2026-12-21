@@ -38,6 +38,7 @@ class RecommendServiceTest {
     private RecommendCalculateService recommendCalculateService;
     private com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper userBehaviorMapper;
     private com.pzhu.mall.modules.product.mapper.ReviewMapper reviewMapper;
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
     private RecommendService service;
 
     @BeforeAll
@@ -65,6 +66,18 @@ class RecommendServiceTest {
         inject(service, "recommendCalculateService", recommendCalculateService);
         inject(service, "userBehaviorMapper", userBehaviorMapper);
         inject(service, "reviewMapper", reviewMapper);
+        // F-15 修复：可见性含店铺营业状态，默认所有店铺营业中，冻结用例再覆盖
+        shopMapper = mock(com.pzhu.mall.modules.shop.mapper.ShopMapper.class);
+        when(shopMapper.selectById(anyLong())).thenAnswer(inv -> shop(inv.getArgument(0), 1));
+        when(shopMapper.selectBatchIds(any())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(0);
+            // Mockito 打桩期 any() 以 null 触发本 Answer，须判空
+            if (ids == null) {
+                return List.of();
+            }
+            return ids.stream().map(id -> shop(((Number) id).longValue(), 1)).toList();
+        });
+        inject(service, "shopMapper", shopMapper);
     }
 
     // ==================== guessYouLike（猜你喜欢） ====================
@@ -942,16 +955,173 @@ class RecommendServiceTest {
         verify(recommendCalculateService, never()).computeSimilarProducts(anyLong(), anyInt());
     }
 
+    // ==================== F-15 / F-16 回归 ====================
+
+    private org.springframework.data.redis.core.ValueOperations<String, String> stubValueOps() {
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ValueOperations<String, String> valueOps =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        return valueOps;
+    }
+
+    private void stubSimilarFallback(Long productId, Product categoryHot) {
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(eq("mall:recommend:similar:" + productId), eq(0L), anyLong()))
+                .thenReturn(Collections.emptySet());
+        Product current = product(productId, "当前商品", 1);
+        current.setCategoryId(7L);
+        when(productMapper.selectById(productId)).thenReturn(current);
+        when(productMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<Product> p = inv.getArgument(0);
+                    p.setRecords(Collections.singletonList(categoryHot));
+                    return p;
+                });
+    }
+
+    @Test
+    void similar_noSimilar_marksEmptyEvenWhenFallbackNonEmpty() {
+        // F-16：无相似结果时无论兜底是否为空都写负缓存（原实现兜底非空时不写，每次请求重跑全量计算）
+        var valueOps = stubValueOps();
+        stubSimilarFallback(10L, product(20L, "同分类热门", 50));
+        when(recommendCalculateService.computeSimilarProducts(10L, RecommendCalculateService.ITEMCF_M))
+                .thenReturn(Collections.emptyMap());
+
+        List<RecommendVO> result = service.similar(10L, 5);
+
+        assertEquals(1, result.size());
+        assertEquals(20L, result.get(0).getProductId());
+        verify(valueOps).set(eq("mall:recommend:similar:empty:10"), eq("1"), any(java.time.Duration.class));
+    }
+
+    @Test
+    void similar_emptyMarked_skipsComputeAndUsesFallback() {
+        // F-16：负缓存命中 → 跳过实时计算直接兜底（标记语义是"无相似"，不是"无结果"）
+        stubValueOps();
+        when(stringRedisTemplate.hasKey("mall:recommend:similar:empty:10")).thenReturn(true);
+        stubSimilarFallback(10L, product(20L, "同分类热门", 50));
+
+        List<RecommendVO> result = service.similar(10L, 5);
+
+        assertEquals(1, result.size());
+        assertEquals(20L, result.get(0).getProductId());
+        verify(recommendCalculateService, never()).computeSimilarProducts(anyLong(), anyInt());
+    }
+
+    @Test
+    void similar_frozenShopCurrent_returnsEmpty() {
+        // F-15：当前商品所属店铺冻结 → 不返回相似推荐
+        when(productMapper.selectById(10L)).thenReturn(product(10L, "冻结店铺商品", 1));
+        when(shopMapper.selectById(1L)).thenReturn(shop(1L, 0));
+
+        List<RecommendVO> result = service.similar(10L, 5);
+
+        assertTrue(result.isEmpty());
+        verify(recommendCalculateService, never()).computeSimilarProducts(anyLong(), anyInt());
+    }
+
+    @Test
+    void guessYouLike_hotFallback_filtersFrozenShopProducts() {
+        // F-15：热门兜底过滤冻结店铺商品
+        Page<RecommendResult> emptyPage = new Page<>(1, 10);
+        emptyPage.setRecords(Collections.emptyList());
+        when(recommendResultMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<RecommendResult> p = inv.getArgument(0);
+                    p.setRecords(emptyPage.getRecords());
+                    p.setTotal(0L);
+                    return p;
+                });
+        Product frozenShopProduct = product(1L, "冻结店铺商品", 100);
+        frozenShopProduct.setShopId(1L);
+        Product activeShopProduct = product(2L, "正常商品", 90);
+        activeShopProduct.setShopId(2L);
+        when(productMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> {
+                    Page<Product> p = inv.getArgument(0);
+                    p.setRecords(List.of(frozenShopProduct, activeShopProduct));
+                    return p;
+                });
+        // 批量查店铺仅返回营业中的 2 号店
+        when(shopMapper.selectBatchIds(any())).thenReturn(List.of(shop(2L, 1)));
+
+        List<RecommendVO> result = service.guessYouLike(null, 10);
+
+        assertEquals(1, result.size());
+        assertEquals(2L, result.get(0).getProductId());
+    }
+
+    @Test
+    void behaviorBased_cacheMiss_writesBackSimilarCache() {
+        // F-16：行为推荐批量计算结果回写 Redis 相似缓存（原实现不回写，每次请求重算）
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+        stubValueOps();
+
+        var viewed = new com.pzhu.mall.modules.behavior.entity.UserBehavior();
+        viewed.setUserId(1L);
+        viewed.setProductId(10L);
+        viewed.setBehaviorType(1);
+        when(userBehaviorMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(Collections.singletonList(viewed));
+        Map<Long, Double> sim10 = new java.util.LinkedHashMap<>();
+        sim10.put(20L, 0.9);
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), eq(RecommendCalculateService.ITEMCF_M)))
+                .thenReturn(Map.of(10L, sim10));
+        when(productMapper.selectBatchIds(any())).thenReturn(List.of(product(20L, "相似A", 1)));
+
+        List<RecommendVO> result = service.historyBased(1L, 10);
+
+        assertEquals(1, result.size());
+        // 回写：临时键写入后 rename 到 recommend:similar:10
+        verify(stringRedisTemplate).rename(anyString(), eq("mall:recommend:similar:10"));
+    }
+
+    @Test
+    void behaviorBased_emptySimilar_marksEmptyAndReturnsEmpty() {
+        // F-16：种子无相似结果 → 写负缓存标记，下次请求不再触发批量计算
+        ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
+        when(stringRedisTemplate.opsForZSet()).thenReturn(zsetOps);
+        when(zsetOps.reverseRangeWithScores(anyString(), anyLong(), anyLong())).thenReturn(Collections.emptySet());
+        var valueOps = stubValueOps();
+
+        var viewed = new com.pzhu.mall.modules.behavior.entity.UserBehavior();
+        viewed.setUserId(1L);
+        viewed.setProductId(10L);
+        viewed.setBehaviorType(1);
+        when(userBehaviorMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(Collections.singletonList(viewed));
+        when(recommendCalculateService.computeSimilarProductsBatch(anySet(), anyInt()))
+                .thenReturn(Map.of(10L, Map.of()));
+
+        List<RecommendVO> result = service.historyBased(1L, 10);
+
+        assertTrue(result.isEmpty());
+        verify(valueOps).set(eq("mall:recommend:similar:empty:10"), eq("1"), any(java.time.Duration.class));
+    }
+
     // ==================== helpers ====================
 
     private static Product product(Long id, String name, int sales) {
         Product p = new Product();
         p.setId(id);
+        p.setShopId(1L);
         p.setName(name);
         p.setSales(sales);
         p.setStatus(1);
         p.setIsDeleted(0);
         return p;
+    }
+
+    private static com.pzhu.mall.modules.shop.entity.Shop shop(Long id, int status) {
+        var s = new com.pzhu.mall.modules.shop.entity.Shop();
+        s.setId(id);
+        s.setStatus(status);
+        s.setIsDeleted(0);
+        return s;
     }
 
     private static void inject(Object target, String fieldName, Object value) {

@@ -7,7 +7,7 @@ A full-stack online shopping mall with a hybrid collaborative-filtering recommen
 | Layer | Technology |
 | --- | --- |
 | Backend | JDK 17, Spring Boot 2.7.18, MyBatis-Plus, Spring Validation, Spring Data Redis, Redisson, JWT (HS256); Knife4j/OpenAPI (optional, disabled by default) |
-| Database | MySQL 8.0 (30 tables, including behavior logs, recommendation results and statistics snapshots) |
+| Database | MySQL 8.0 (31 tables, including behavior logs, recommendation results and statistics snapshots) |
 | Frontend | Vue 3, Vite, Vue Router, Pinia, Element Plus, ECharts, Axios |
 | Recommendation | UserCF + ItemCF hybrid collaborative filtering with dynamic α weighting, time decay, per-user max normalization (`score / max`), cold-start popularity fallback and ItemCF similar-product cache |
 | Deployment | Docker / Docker Compose, Nginx (static frontend hosting + `/api` reverse proxy) |
@@ -57,7 +57,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 Local checks mirror CI (`.github/workflows/ci.yml`):
 
 ```bash
-# Backend: 699 tests + Checkstyle + SpotBugs (failOnError=true after findings reached zero)
+# Backend: 786 tests + Checkstyle + SpotBugs (failOnError=true after findings reached zero)
 cd backend && mvn verify
 # Frontend: lint -> format check -> unit tests (17 files / 70 cases) -> build
 cd frontend && npm run lint && npm run format:check && npm test && npm run build

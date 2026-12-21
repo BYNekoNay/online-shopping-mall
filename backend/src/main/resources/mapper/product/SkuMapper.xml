@@ -21,4 +21,22 @@
       AND is_deleted = 0
   </update>
 
+  <!-- F-14 修复：存量订单支付扣减（快照语义，不带 is_deleted 条件；
+       商家软删 SKU 后存量未支付订单仍可支付，stock >= ? 防超卖条件保留） -->
+  <update id="deductStockForOrder">
+    UPDATE sku
+    SET stock = stock - #{quantity},
+        update_time = NOW()
+    WHERE id = #{skuId}
+      AND stock >= #{quantity}
+  </update>
+
+  <!-- F-14 修复：存量订单退款回补（快照语义，不带 is_deleted 条件，与支付扣减口径一致） -->
+  <update id="restoreStockForOrder">
+    UPDATE sku
+    SET stock = stock + #{quantity},
+        update_time = NOW()
+    WHERE id = #{skuId}
+  </update>
+
 </mapper>
