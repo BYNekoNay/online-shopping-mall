@@ -65,7 +65,7 @@ public class PromotionService {
                         Object pctObj = rule.getOrDefault("discountPercent", 1.0);
                         percent = pctObj instanceof Number n ? n.doubleValue()
                                 : Double.parseDouble(String.valueOf(pctObj).trim());
-                    } catch (Exception ex) {
+                    } catch (NumberFormatException ex) {
                         log.warn("[促销] 折扣比例格式异常 promotionId={} value={}", p.getId(), rule.get("discountPercent"));
                         yield BigDecimal.ZERO;
                     }
@@ -107,7 +107,7 @@ public class PromotionService {
                 }
                 default -> BigDecimal.ZERO;
             };
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | ClassCastException e) {
             log.warn("[促销] 解析 rule_json 失败 promotionId={} rule={}", p.getId(), p.getRuleJson(), e);
             return BigDecimal.ZERO;
         }
@@ -221,7 +221,7 @@ public class PromotionService {
                 }
                 log.info("[促销] 满赠命中 shopId={} 金额={} 赠送 SKU={} ×{}", shopId, goodsAmount, giftSkuObj, giftQuantity);
                 return new GiftInfo(Long.valueOf(giftProductObj.toString()), Long.valueOf(giftSkuObj.toString()), giftQuantity);
-            } catch (Exception e) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException | ClassCastException | NumberFormatException e) {
                 log.warn("[促销] 解析满赠 rule_json 失败 promotionId={} rule={}", p.getId(), p.getRuleJson(), e);
             }
         }
@@ -331,7 +331,7 @@ public class PromotionService {
             OBJECT_MAPPER.readTree(p.getRuleJson());
         } catch (BusinessException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "活动规则 rule_json 必须是合法 JSON");
         }
     }
@@ -356,7 +356,7 @@ public class PromotionService {
                     }
                 } catch (BusinessException e) {
                     throw e;
-                } catch (Exception e) {
+                } catch (NumberFormatException e) {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣比例 discountPercent 必须为数字");
                 }
             }
