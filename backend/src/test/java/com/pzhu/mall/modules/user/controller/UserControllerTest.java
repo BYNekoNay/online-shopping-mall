@@ -29,6 +29,9 @@ class UserControllerTest {
     private UserService userService;
     private AddressService addressService;
     private com.pzhu.mall.modules.user.mapper.UserMapper userMapper;
+    private com.pzhu.mall.security.RefreshTokenService refreshTokenService;
+    private com.pzhu.mall.security.TokenBlacklistService tokenBlacklistService;
+    private com.pzhu.mall.security.JwtUtil jwtUtil;
     private UserController controller;
 
     @BeforeEach
@@ -36,10 +39,16 @@ class UserControllerTest {
         userService = mock(UserService.class);
         addressService = mock(AddressService.class);
         userMapper = mock(com.pzhu.mall.modules.user.mapper.UserMapper.class);
+        refreshTokenService = mock(com.pzhu.mall.security.RefreshTokenService.class);
+        tokenBlacklistService = mock(com.pzhu.mall.security.TokenBlacklistService.class);
+        jwtUtil = mock(com.pzhu.mall.security.JwtUtil.class);
         controller = new UserController();
         inject(controller, "userService", userService);
         inject(controller, "addressService", addressService);
         inject(controller, "userMapper", userMapper);
+        inject(controller, "refreshTokenService", refreshTokenService);
+        inject(controller, "tokenBlacklistService", tokenBlacklistService);
+        inject(controller, "jwtUtil", jwtUtil);
     }
 
     @AfterEach
@@ -105,6 +114,62 @@ class UserControllerTest {
 
         assertEquals(1, result.getData().size());
         verify(addressService).listByUser(100L);
+    }
+
+    @Test
+    void refresh_validToken_rotatesAccessAndRefresh() {
+        // #9：旧 refresh 单次消费，签发新 access + 新 refresh
+        when(refreshTokenService.consume("old-refresh")).thenReturn(100L);
+        com.pzhu.mall.modules.user.entity.User user = new com.pzhu.mall.modules.user.entity.User();
+        user.setId(100L);
+        user.setRole(1);
+        user.setStatus(1);
+        user.setNickname("昵称");
+        when(userMapper.selectOne(any())).thenReturn(user);
+        when(jwtUtil.generateToken(100L, 1)).thenReturn("new-access");
+        when(refreshTokenService.issue(100L)).thenReturn("new-refresh");
+
+        Result<LoginVO> result = controller.refresh(java.util.Map.of("refreshToken", "old-refresh"));
+
+        assertEquals("new-access", result.getData().getToken());
+        assertEquals("new-refresh", result.getData().getRefreshToken());
+        assertEquals(100L, result.getData().getUserId());
+        verify(refreshTokenService).consume("old-refresh");
+        verify(refreshTokenService).issue(100L);
+    }
+
+    @Test
+    void refresh_invalidOrReusedToken_throwsUnauthorized() {
+        when(refreshTokenService.consume("used-refresh")).thenReturn(null);
+
+        com.pzhu.mall.common.exception.BusinessException ex = assertThrows(
+                com.pzhu.mall.common.exception.BusinessException.class,
+                () -> controller.refresh(java.util.Map.of("refreshToken", "used-refresh")));
+        assertEquals(com.pzhu.mall.common.enums.ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
+        verifyNoInteractions(jwtUtil);
+    }
+
+    @Test
+    void logout_revokesAccessAndRefreshTokens() {
+        controller.logout("Bearer access-1", "refresh-1");
+
+        verify(tokenBlacklistService).revoke("access-1");
+        verify(refreshTokenService).revoke("refresh-1");
+    }
+
+    @Test
+    void changePassword_revokesAllRefreshTokensAndCurrentAccessToken() {
+        LoginUserContext.set(100L, 1);
+        UserController.PasswordDTO dto = new UserController.PasswordDTO();
+        dto.setOldPassword("oldPass123");
+        dto.setNewPassword("newPass123");
+
+        controller.changePassword(dto, "Bearer access-1");
+
+        verify(userService).changePassword(100L, "oldPass123", "newPass123");
+        verify(tokenBlacklistService).markPasswordChanged(100L);
+        verify(refreshTokenService).revokeAllForUser(100L);
+        verify(tokenBlacklistService).revoke("access-1");
     }
 
     private static void inject(Object target, String fieldName, Object value) {

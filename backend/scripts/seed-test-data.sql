@@ -3163,8 +3163,8 @@ INSERT INTO `logistics_company` (`id`, `name`, `code`, `sort`, `status`) VALUES
 
 -- 28. 系统配置
 INSERT INTO `system_config` (`config_key`, `config_value`, `description`) VALUES
-  ('site_name', '智慧商城', '网站名称'),
-  ('order_timeout_minutes', '30', '订单超时取消时间（分钟）'),
-  ('recommend_refresh_interval', '86400', '推荐结果刷新间隔（秒）'),
-  ('upload_max_size', '10485760', '上传文件大小限制（字节）');
+  ('site.name', '智慧商城', '网站名称'),
+  ('order.timeout.minutes', '30', '订单超时取消时间（分钟）'),
+  ('recommend.refresh.hours', '24', '推荐结果刷新周期（小时）'),
+  ('logistics.timeout.seconds', '3', '物流查询超时（秒）');
 

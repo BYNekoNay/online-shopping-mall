@@ -51,6 +51,14 @@ class JwtUtilTest {
     }
 
     @Test
+    void generateToken_accessLifetimeCappedAt30Minutes() {
+        // #9：即使 yml 仍配置 7 天，新签发 access token 最长 30 分钟
+        var claims = jwtUtil.parseToken(jwtUtil.generateToken(100L, 1));
+        long lifetimeMs = claims.getExpiration().getTime() - claims.getIssuedAt().getTime();
+        assertEquals(1800_000L, lifetimeMs);
+    }
+
+    @Test
     void isExpired_malformedToken_throwsIllegalArgument() {
         // M2 修复后：格式错误/签名无效的 token 不再视为"过期"，而是抛出异常让调用方区分
         assertThrows(IllegalArgumentException.class, () -> jwtUtil.isExpired("not-a-valid-token"));
