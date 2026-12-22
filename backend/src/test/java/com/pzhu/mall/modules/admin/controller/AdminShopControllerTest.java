@@ -75,14 +75,19 @@ class AdminShopControllerTest {
         shop.setId(1L);
         shop.setLevel(1);
         when(shopMapper.selectById(1L)).thenReturn(shop);
+        when(shopMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
 
         AdminShopController.LevelDTO dto = new AdminShopController.LevelDTO();
         dto.setLevel(2);
 
         controller.updateLevel(1L, dto);
 
-        assertEquals(2, shop.getLevel());
-        verify(shopMapper).updateById(shop);
+        // #19：只更新 level 列
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(shopMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(2));
+        verify(shopMapper, never()).updateById(any());
     }
 
     @Test

@@ -107,7 +107,7 @@ public class PlatformStatisticsService {
         long todayOrders = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
                         .eq(Order::getIsDeleted, 0)
-                        .in(Order::getStatus, 1, 2, 3, 4, 6)
+                        .in(Order::getStatus, 1, 2, 4, 6)
                         .ge(Order::getCreateTime, dayStart)
         );
 
@@ -149,7 +149,7 @@ public class PlatformStatisticsService {
                         .eq("is_deleted", 0)
                         // 审计修复（P2）：仅统计有效订单（待发货/待收货/已收货/已完成/退款中），
                         // 已取消(5)/已退款(7) 不计入下单用户，避免转化率虚高
-                        .in("status", 1, 2, 3, 4, 6)
+                        .in("status", 1, 2, 4, 6)
         ));
         // 审计修复（P2）：上界钳制，浏览用户仅计 type=1 行为时下单用户可能多于浏览用户（直接下单），
         // 转化率不得超过 100%
@@ -232,9 +232,9 @@ public class PlatformStatisticsService {
         long payCount = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
                         .eq(Order::getIsDeleted, 0)
-                        // 审计修复（P1-14）：仅统计有效已支付订单（1待发货/2已发货/3已收货/4已完成/6退款中），
+                        // 审计修复（P1-14）：仅统计有效已支付订单（1待发货/2已发货/4已完成/6退款中），
                         // 原实现仅判 pay_time 非空，已退款(7)/已取消(5)订单也会计入漏斗"已支付"层
-                        .in(Order::getStatus, 1, 2, 3, 4, 6)
+                        .in(Order::getStatus, 1, 2, 4, 6)
                         .ge(Order::getCreateTime, start)
                         .lt(Order::getCreateTime, end)
                         .isNotNull(Order::getPayTime)
@@ -280,7 +280,7 @@ public class PlatformStatisticsService {
     /**
      * 近 N 天平台 GMV & 有效订单量趋势（按天聚合，无订单日期补 0）。
      *
-     * <p>口径与看板 GMV 卡片一致：仅统计已支付订单（status IN (1,2,3,4,6)），
+     * <p>口径与看板 GMV 卡片一致：仅统计已支付订单（status IN (1,2,4,6)），
      * 排除待付款(0)、已取消(5)、已退款(7)，保证看板内部自洽。
      *
      * @param days 统计天数；为空或非法时取默认 30，上限 90

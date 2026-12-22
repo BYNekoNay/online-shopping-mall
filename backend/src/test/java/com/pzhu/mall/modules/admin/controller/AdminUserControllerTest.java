@@ -125,8 +125,12 @@ class AdminUserControllerTest {
 
         controller.updateStatus(5L, dto);
 
-        assertEquals(0, target.getStatus());
-        verify(userMapper).updateById(target);
+        // #19：只更新 status 列（LambdaUpdateWrapper），不整行写回
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(userMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(0));
+        verify(userMapper, never()).updateById(any());
         verify(accountStatusService).evict(5L);
         verify(operationLogService).record(100L, "禁用用户", "用户#5");
     }
@@ -154,8 +158,11 @@ class AdminUserControllerTest {
 
         controller.updateRole(5L, dto);
 
-        assertEquals(2, target.getRole());
-        verify(userMapper).updateById(target);
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(userMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(2));
+        verify(userMapper, never()).updateById(any());
         verify(accountStatusService).evict(5L);
         verify(operationLogService).record(100L, "分配用户角色", "用户#5 → 角色2");
     }

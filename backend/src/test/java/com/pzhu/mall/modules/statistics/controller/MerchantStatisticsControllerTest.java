@@ -78,7 +78,7 @@ class MerchantStatisticsControllerTest {
     @Test
     void sales_validRange_delegatesToService() {
         LoginUserContext.set(100L, 2);
-        when(shopService.getMerchantShopIdOrThrow(100L)).thenReturn(1L);
+        when(shopService.getMerchantShopIdForFulfillmentOrThrow(100L)).thenReturn(1L);
         when(merchantStatisticsService.getSalesStatistics(eq(1L), any(), any(), eq("day")))
                 .thenReturn(Collections.emptyMap());
 
@@ -91,7 +91,7 @@ class MerchantStatisticsControllerTest {
     @Test
     void sales_exactly365Days_allowed() {
         LoginUserContext.set(100L, 2);
-        when(shopService.getMerchantShopIdOrThrow(100L)).thenReturn(1L);
+        when(shopService.getMerchantShopIdForFulfillmentOrThrow(100L)).thenReturn(1L);
         when(merchantStatisticsService.getSalesStatistics(eq(1L), any(), any(), eq("day")))
                 .thenReturn(Collections.emptyMap());
 

@@ -204,6 +204,11 @@ public class OrderEstimateController {
                 if (userCoupon != null) {
                     couponDiscount = couponService.calculateDiscountByUserCoupon(
                             userCoupon.getId(), goodsAmount, userId, shopId, new ArrayList<>(categoryIds), categoryAmounts);
+                    // #14：券抵扣不得侵蚀运费，按促销后商品剩余金额钳制（与 OrderGroupProcessor 同口径）
+                    BigDecimal couponCap = goodsAmount.subtract(promotionDiscount).max(BigDecimal.ZERO);
+                    if (couponDiscount.compareTo(couponCap) > 0) {
+                        couponDiscount = couponCap.setScale(2, java.math.RoundingMode.DOWN);
+                    }
                     // 安全修复：仅本分组实际产生抵扣才视为已处理，券不适用当前分组时后续分组仍可命中
                     if (couponDiscount.compareTo(BigDecimal.ZERO) > 0) {
                         couponProcessed = true;

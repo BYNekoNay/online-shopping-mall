@@ -82,9 +82,7 @@ private PointsRecordMapper pointsRecordMapper;
                         .ge(com.pzhu.mall.modules.user.entity.User::getPoints, pointsUsed)
         );
         if (updated == 0) {
-            // 检查用户是否存在
-            com.pzhu.mall.modules.user.entity.User user = userMapper.selectById(userId);
-            if (user == null) return;
+            // 用户不存在也按参数/积分不足拦截，禁止静默跳过导致未扣积分却记流水或订单白嫖
             throw new BusinessException(ErrorCode.PARAM_ERROR, "积分不足，无法抵扣");
         }
 

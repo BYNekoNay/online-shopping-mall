@@ -10,6 +10,11 @@ import com.pzhu.mall.modules.marketing.mapper.CouponMapper;
 import com.pzhu.mall.modules.marketing.mapper.UserCouponMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.pzhu.mall.modules.order.entity.Order;
+import com.pzhu.mall.modules.order.mapper.OrderMapper;
+import com.pzhu.mall.modules.user.entity.User;
+import com.pzhu.mall.modules.user.mapper.UserMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +39,36 @@ public class CouponService {
     @Resource
     private UserCouponMapper userCouponMapper;
 
+    @Resource
+    private UserMapper userMapper;
+
+    @Resource
+    private OrderMapper orderMapper;
+
+    /** 新人券注册时间窗口（天），可由 mall.coupon.newcomer-days 覆盖 */
+    @Value("${mall.coupon.newcomer-days:30}")
+    private int newcomerDays = 30;
+
+    /**
+     * 新人券（type=1）资格：注册 30 天内，或无已支付历史订单（口径 #6-3A）。
+     */
+    private boolean isNewcomerEligible(Long userId) {
+        if (userId == null) return false;
+        User user = userMapper.selectById(userId);
+        if (user == null) return false;
+        LocalDateTime now = LocalDateTime.now();
+        if (user.getCreateTime() != null
+                && !user.getCreateTime().isBefore(now.minusDays(newcomerDays))) {
+            return true;
+        }
+        Long paidOrders = orderMapper.selectCount(
+                new LambdaQueryWrapper<Order>()
+                        .eq(Order::getUserId, userId)
+                        .in(Order::getStatus, 1, 2, 4, 6)
+        );
+        return paidOrders == null || paidOrders == 0;
+    }
+
     /**
      * 用户领取优惠券。
      *
@@ -55,6 +90,11 @@ public class CouponService {
         }
         if (coupon.getReceivedCount() >= coupon.getStock()) {
             throw new BusinessException(ErrorCode.COUPON_SOLD_OUT);
+        }
+        // 新人券资格校验（type=1）：注册窗口外且已有已支付订单的用户不可领取
+        if (coupon.getType() != null && coupon.getType() == 1 && !isNewcomerEligible(userId)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "新人券仅限注册 " + newcomerDays + " 天内或无历史订单的新用户领取");
         }
         // M-03 修复：每人限领 1 张（与 listAvailable"已领排除"口径一致）。
         // 原实现仅靠列表接口排除已领，receive 接口可被直接调用重复领取，此处后端兜底校验
@@ -414,8 +454,12 @@ public class CouponService {
                 .map(UserCoupon::getCouponId)
                 .collect(java.util.stream.Collectors.toSet());
 
+        // 不满足新人资格的用户直接隐藏新人券，避免点击后才报错
+        boolean newcomerEligible = isNewcomerEligible(userId);
+
         return all.stream()
                 .filter(c -> !receivedIds.contains(c.getId()))
+                .filter(c -> newcomerEligible || c.getType() == null || c.getType() != 1)
                 .toList();
     }
 

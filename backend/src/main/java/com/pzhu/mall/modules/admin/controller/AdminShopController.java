@@ -15,9 +15,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -32,8 +29,6 @@ import java.util.List;
 @RequireRole(3)
 public class AdminShopController {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminShopController.class);
-
     @Resource
     private ShopService shopService;
 
@@ -42,12 +37,6 @@ public class AdminShopController {
 
     @Resource
     private OperationLogService operationLogService;
-
-    @Resource
-    private com.pzhu.mall.modules.product.mapper.ProductMapper productMapper;
-
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
 
     @Operation(summary = "店铺列表")
     @GetMapping
@@ -125,52 +114,11 @@ public class AdminShopController {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     target == 3 ? "仅正常营业店铺可冻结" : "仅冻结店铺可解冻");
         }
-        // 第11批 P1：冻结店铺时同步下架该店全部在售商品，冻结期间消费者无法浏览/下单
-        if (target == 3) {
-            List<com.pzhu.mall.modules.product.entity.Product> onlineProducts = productMapper.selectList(
-                    new LambdaQueryWrapper<com.pzhu.mall.modules.product.entity.Product>()
-                            .select(com.pzhu.mall.modules.product.entity.Product::getId)
-                            .eq(com.pzhu.mall.modules.product.entity.Product::getShopId, id)
-                            .eq(com.pzhu.mall.modules.product.entity.Product::getStatus, 1)
-                            .eq(com.pzhu.mall.modules.product.entity.Product::getIsDeleted, 0));
-            productMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
-                            com.pzhu.mall.modules.product.entity.Product>()
-                            .set(com.pzhu.mall.modules.product.entity.Product::getStatus, 0)
-                            .eq(com.pzhu.mall.modules.product.entity.Product::getShopId, id)
-                            .eq(com.pzhu.mall.modules.product.entity.Product::getStatus, 1)
-                            .eq(com.pzhu.mall.modules.product.entity.Product::getIsDeleted, 0));
-            // 事务提交后清理这些商品的相似推荐缓存（与单商品下架口径一致，24h TTL 兜底）
-            if (onlineProducts != null && !onlineProducts.isEmpty()) {
-                List<Long> productIds = onlineProducts.stream()
-                        .map(com.pzhu.mall.modules.product.entity.Product::getId)
-                        .toList();
-                com.pzhu.mall.common.util.AfterCommitExecutor.run(
-                        () -> evictSimilarCache(productIds),
-                        "冻结店铺后清理相似推荐缓存 shopId=" + id);
-            }
-        }
+        // #20：冻结仅改店铺状态，不再把商品置 OFFLINE——消费者列表/详情/推荐/下单已统一校验
+        // shop.status == 1；解冻后商品自然恢复，避免“解冻后店铺变空”且无需记录下架集合。
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(operatorId, target == 3 ? "冻结店铺" : "解冻店铺", "店铺#" + id);
         return Result.success();
-    }
-
-    private void evictSimilarCache(List<Long> productIds) {
-        if (stringRedisTemplate == null || productIds == null || productIds.isEmpty()) {
-            return;
-        }
-        try {
-            String prefix = com.pzhu.mall.common.config.RedisKeyPrefix.RECOMMEND + ":similar:";
-            for (Long productId : productIds) {
-                if (productId == null) {
-                    continue;
-                }
-                stringRedisTemplate.delete(prefix + productId);
-                stringRedisTemplate.delete(prefix + "empty:" + productId);
-            }
-        } catch (Exception e) {
-            log.warn("[店铺] 清理相似推荐缓存失败 shop productIds={}（24h TTL 兜底）", productIds, e);
-        }
     }
 
     public static class StatusDTO {
@@ -188,8 +136,15 @@ public class AdminShopController {
         if (shop == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        shop.setLevel(dto.getLevel());
-        shopMapper.updateById(shop);
+        // #19：只更新 level 列，避免整行写回覆盖并发冻结的 status 等字段
+        int updated = shopMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop>()
+                        .set(Shop::getLevel, dto.getLevel())
+                        .eq(Shop::getId, id)
+                        .eq(Shop::getIsDeleted, 0));
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
 
         Long operatorId = LoginUserContext.getCurrentUserId();
         operationLogService.record(

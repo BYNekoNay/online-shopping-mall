@@ -8,6 +8,10 @@ import com.pzhu.mall.modules.marketing.entity.Coupon;
 import com.pzhu.mall.modules.marketing.entity.UserCoupon;
 import com.pzhu.mall.modules.marketing.mapper.CouponMapper;
 import com.pzhu.mall.modules.marketing.mapper.UserCouponMapper;
+import com.pzhu.mall.modules.order.entity.Order;
+import com.pzhu.mall.modules.order.mapper.OrderMapper;
+import com.pzhu.mall.modules.user.entity.User;
+import com.pzhu.mall.modules.user.mapper.UserMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +36,8 @@ class CouponServiceTest {
 
     private CouponMapper couponMapper;
     private UserCouponMapper userCouponMapper;
+    private UserMapper userMapper;
+    private OrderMapper orderMapper;
     private CouponService service;
 
     @BeforeAll
@@ -45,9 +51,13 @@ class CouponServiceTest {
     void setUp() {
         couponMapper = mock(CouponMapper.class);
         userCouponMapper = mock(UserCouponMapper.class);
+        userMapper = mock(UserMapper.class);
+        orderMapper = mock(OrderMapper.class);
         service = new CouponService();
         inject(service, "couponMapper", couponMapper);
         inject(service, "userCouponMapper", userCouponMapper);
+        inject(service, "userMapper", userMapper);
+        inject(service, "orderMapper", orderMapper);
     }
 
     // ==================== calculateDiscount ====================
@@ -223,6 +233,75 @@ class CouponServiceTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.receive(100L, 1L));
         assertEquals(ErrorCode.COUPON_SOLD_OUT.getCode(), ex.getCode());
         verify(userCouponMapper, never()).insert(any(UserCoupon.class));
+    }
+
+    @Test
+    void receive_newcomerWithin30Days_ok() {
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setType(1);
+        when(couponMapper.selectById(1L)).thenReturn(c);
+        User u = new User();
+        u.setId(100L);
+        u.setCreateTime(LocalDateTime.now().minusDays(29));
+        when(userMapper.selectById(100L)).thenReturn(u);
+        when(couponMapper.update(isNull(), any())).thenReturn(1);
+        when(userCouponMapper.insert(any(UserCoupon.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.receive(100L, 1L));
+    }
+
+    @Test
+    void receive_newcomerExpiredAndHasPaidOrder_rejected() {
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setType(1);
+        when(couponMapper.selectById(1L)).thenReturn(c);
+        User u = new User();
+        u.setId(100L);
+        u.setCreateTime(LocalDateTime.now().minusDays(31));
+        when(userMapper.selectById(100L)).thenReturn(u);
+        when(orderMapper.selectCount(any())).thenReturn(2L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.receive(100L, 1L));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void receive_newcomerOldButNoPaidOrder_ok() {
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
+        c.setType(1);
+        when(couponMapper.selectById(1L)).thenReturn(c);
+        User u = new User();
+        u.setId(100L);
+        u.setCreateTime(LocalDateTime.now().minusDays(90));
+        when(userMapper.selectById(100L)).thenReturn(u);
+        when(orderMapper.selectCount(any())).thenReturn(0L);
+        when(couponMapper.update(isNull(), any())).thenReturn(1);
+        when(userCouponMapper.insert(any(UserCoupon.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.receive(100L, 1L));
+    }
+
+    @Test
+    void listAvailable_hidesNewcomerForIneligibleUser() {
+        Coupon newcomer = coupon("{\"discount\":10}");
+        newcomer.setId(1L);
+        newcomer.setType(1);
+        Coupon normal = coupon("{\"discount\":10}");
+        normal.setId(2L);
+        normal.setType(2);
+        when(couponMapper.selectList(any())).thenReturn(List.of(newcomer, normal));
+        when(userCouponMapper.selectList(any())).thenReturn(List.of());
+        User u = new User();
+        u.setId(100L);
+        u.setCreateTime(LocalDateTime.now().minusDays(60));
+        when(userMapper.selectById(100L)).thenReturn(u);
+        when(orderMapper.selectCount(any())).thenReturn(1L);
+
+        List<Coupon> result = service.listAvailable(100L);
+
+        assertEquals(1, result.size());
+        assertEquals(2L, result.get(0).getId());
     }
 
     // ==================== releaseByOrderId ====================

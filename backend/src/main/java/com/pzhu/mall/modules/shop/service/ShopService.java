@@ -103,8 +103,25 @@ public class ShopService {
      * 获取当前商家的店铺信息。
      */
     public Shop getMerchantShop(Long merchantUserId) {
+        return getMerchantShopByStatus(merchantUserId, false);
+    }
+
+    /**
+     * #20：履约类操作（订单查看/发货、退款审核、统计）允许冻结店铺(status=3)继续处理存量订单。
+     */
+    public Shop getMerchantShopForFulfillment(Long merchantUserId) {
+        return getMerchantShopByStatus(merchantUserId, true);
+    }
+
+    private Shop getMerchantShopByStatus(Long merchantUserId, boolean allowFrozen) {
         var qw = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Shop>();
-        qw.eq(Shop::getMerchantUserId, merchantUserId).eq(Shop::getStatus, 1).eq(Shop::getIsDeleted, 0);
+        qw.eq(Shop::getMerchantUserId, merchantUserId)
+                .eq(Shop::getIsDeleted, 0);
+        if (allowFrozen) {
+            qw.in(Shop::getStatus, 1, 3);
+        } else {
+            qw.eq(Shop::getStatus, 1);
+        }
         Shop shop = shopMapper.selectOne(qw);
         if (shop == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -124,28 +141,36 @@ public class ShopService {
         if (dto == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "更新内容不能为空");
         }
+        // #19：只更新资料列并带 status=1 条件，禁止整行写回覆盖并发变更/撤销冻结
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop> uw =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop>()
+                        .set(Shop::getUpdateTime, LocalDateTime.now())
+                        .eq(Shop::getId, shop.getId())
+                        .eq(Shop::getStatus, 1)
+                        .eq(Shop::getIsDeleted, 0);
         if (dto.getName() != null) {
-            // 审计修复（P2）：店铺名不能提交空白串（原来会把店铺名更新为空）
             if (dto.getName().trim().isEmpty()) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺名称不能为空");
             }
-            shop.setName(dto.getName().trim());
+            uw.set(Shop::getName, dto.getName().trim());
         }
         if (dto.getLogo() != null) {
             // 审计修复（P2）：Logo 只允许空值（清空）或站内相对路径 / http(s) 绝对地址，杜绝 javascript: 等注入
             com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getLogo(), "店铺 Logo");
-            shop.setLogo(dto.getLogo().trim());
+            uw.set(Shop::getLogo, dto.getLogo().trim());
         }
         if (dto.getDescription() != null) {
-            shop.setDescription(dto.getDescription());
+            uw.set(Shop::getDescription, dto.getDescription());
         }
         if (dto.getDecorationConfig() != null) {
             // B-5：装修 JSON 校验（合法 JSON + 关键字段类型/长度）
             validateDecorationConfig(dto.getDecorationConfig());
-            shop.setDecorationConfig(dto.getDecorationConfig());
+            uw.set(Shop::getDecorationConfig, dto.getDecorationConfig());
         }
-        shop.setUpdateTime(LocalDateTime.now());
-        shopMapper.updateById(shop);
+        int updated = shopMapper.update(null, uw);
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺状态已变更，无法更新资料");
+        }
     }
 
     /**
@@ -236,6 +261,12 @@ public class ShopService {
      */
     public Long getMerchantShopIdOrThrow(Long merchantUserId) {
         Shop shop = getMerchantShop(merchantUserId);
+        return shop.getId();
+    }
+
+    /** #20：履约类操作获取店铺 ID（允许冻结店铺 status=3）。 */
+    public Long getMerchantShopIdForFulfillmentOrThrow(Long merchantUserId) {
+        Shop shop = getMerchantShopForFulfillment(merchantUserId);
         return shop.getId();
     }
 

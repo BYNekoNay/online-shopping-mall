@@ -79,9 +79,9 @@ public class ReviewService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权评价该订单项");
         }
 
-        // M-16 修复：仅"已收货"(3)或"已完成"(4)的订单允许评价，防止未付款/未收货即评价
+        // #12：确认收货直跳已完成(4)，状态3为死状态已清理；仅已完成订单可评价
         Integer orderStatus = order.getStatus();
-        if (orderStatus == null || (orderStatus != 3 && orderStatus != 4)) {
+        if (orderStatus == null || orderStatus != 4) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单未完成，无法评价");
         }
 

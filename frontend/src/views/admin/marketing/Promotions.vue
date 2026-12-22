@@ -41,7 +41,7 @@
             <el-option label="限时折扣" :value="1" />
             <el-option label="满减" :value="2" />
             <el-option label="满赠" :value="3" />
-            <el-option label="组合套餐" :value="4" />
+            <el-option label="组合套餐（暂未开放）" :value="4" disabled />
           </el-select>
         </el-form-item>
         <el-form-item label="范围">

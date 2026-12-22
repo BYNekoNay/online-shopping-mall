@@ -56,7 +56,7 @@
           <el-table-column label="小计" width="120">
             <template #default="{ row }">¥{{ (row.price * row.quantity).toFixed(2) }}</template>
           </el-table-column>
-          <!-- 评价入口：仅已收货(3)/已完成(4) 订单的非赠品行可评价；已评价的展示状态不重复提交 -->
+          <!-- 评价入口：仅已完成(4) 订单的非赠品行可评价；已评价的展示状态不重复提交 -->
           <el-table-column label="评价" width="140" align="center">
             <template #default="{ row }">
               <el-tag v-if="reviewedMap[row.id]" type="success" size="small" effect="light">已评价</el-tag>
@@ -107,8 +107,8 @@
             :disabled="actionLoading !== ''"
             >确认收货</el-button
           >
-          <!-- R-1：申请退款（待发货1/已发货2/已收货3/已完成4，与后端 RefundService 放行口径一致） -->
-          <el-button v-if="order.status >= 1 && order.status <= 4" type="warning" plain @click="openRefundDialog"
+          <!-- R-1：申请退款（待发货1/已发货2/已完成4，与后端 RefundService 放行口径一致） -->
+          <el-button v-if="[1, 2, 4].includes(order.status)" type="warning" plain @click="openRefundDialog"
             >申请退款</el-button
           >
           <el-button v-if="order.status >= 2 && order.status !== 5 && order.status !== 7" @click="showLogistics"
@@ -149,7 +149,7 @@
           </div>
         </el-dialog>
 
-        <!-- 评价商品 Dialog（已收货3 / 已完成4 的订单项可评价，后端同一订单项仅可评价一次） -->
+        <!-- 评价商品 Dialog（已完成4 的订单项可评价，后端同一订单项仅可评价一次） -->
         <el-dialog v-model="reviewDialogVisible" title="评价商品" width="480px">
           <div v-if="reviewForm.productName" class="review-product">
             {{ reviewForm.productName }}
@@ -182,7 +182,7 @@
           </template>
         </el-dialog>
 
-        <!-- 退款申请 Dialog（R-1：待发货1/已发货2/已收货3/已完成4 可申请） -->
+        <!-- 退款申请 Dialog（R-1：待发货1/已发货2/已完成4 可申请） -->
         <el-dialog v-model="refundDialogVisible" title="申请退款" width="480px">
           <el-form :model="refundForm" label-width="100px">
             <el-form-item label="退款商品" required>
@@ -250,8 +250,7 @@ const statusMap = {
   0: '待付款',
   1: '待发货',
   2: '已发货',
-  3: '已收货',
-  4: '已完成',
+    4: '已完成',
   5: '已取消',
   6: '退款中',
   7: '已退款'
@@ -361,15 +360,15 @@ async function confirmOrder() {
     actionLoading.value = ''
   }
 }
-// ==================== 评价商品（已收货3 / 已完成4） ====================
+// ==================== 评价商品（已完成4） ====================
 const reviewDialogVisible = ref(false)
 const reviewSubmitting = ref(false)
 const reviewForm = ref({ orderItemId: null, productName: '', rating: 5, content: '' })
 /** 已评价的订单项：{ [orderItemId]: true }（雪花 ID 以字符串为键） */
 const reviewedMap = ref({})
 
-/** 后端口径：仅"已收货"(3) / "已完成"(4) 的订单允许评价（ReviewService.submit 同样校验） */
-const canReview = computed(() => [3, 4].includes(order.value.status))
+/** 后端口径：仅"已完成"(4) 的订单允许评价（状态3已废弃；ReviewService.submit 同样校验） */
+const canReview = computed(() => order.value.status === 4)
 
 function openReviewDialog(item) {
   if (reviewedMap.value[item.id]) {
@@ -424,7 +423,7 @@ async function submitReview() {
   }
 }
 
-// ==================== R-1 申请退款（已收货3/已完成4） ====================
+// ==================== R-1 申请退款（已完成4） ====================
 // 审计修复（P0-4）：整单退款哨兵值（el-select 无法选中 null，提交时映射为 orderItemId=null）
 const WHOLE_ORDER = 'ALL'
 const refundDialogVisible = ref(false)

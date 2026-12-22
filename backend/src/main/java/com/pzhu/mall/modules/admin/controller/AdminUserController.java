@@ -46,6 +46,9 @@ public class AdminUserController {
     @Resource
     private com.pzhu.mall.modules.behavior.mapper.UserBehaviorMapper userBehaviorMapper;
 
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     @Operation(summary = "用户列表")
     @GetMapping
     public Result<PageResult<AdminUserVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
@@ -106,8 +109,22 @@ public class AdminUserController {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "不能禁用其他管理员账号");
             }
         }
-        user.setStatus(dto.getStatus());
-        userMapper.updateById(user);
+        // #19：只更新 status 列，禁止整行 updateById 用快照覆盖并发变更的积分/密码等字段
+        userMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                        .set(User::getStatus, dto.getStatus())
+                        .eq(User::getId, id)
+                        .eq(User::getIsDeleted, 0));
+        // #20：禁用商家账号时联动冻结其名下营业中店铺，避免商品继续在售却无人履约
+        if (disabling && shopMapper != null) {
+            shopMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                            com.pzhu.mall.modules.shop.entity.Shop>()
+                            .set(com.pzhu.mall.modules.shop.entity.Shop::getStatus, 3)
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getMerchantUserId, id)
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getStatus, 1)
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getIsDeleted, 0));
+        }
         // H-2 修复：清除账号状态缓存，使禁用/启用立即对该用户已签发的 JWT 生效
         accountStatusService.evict(id);
 
@@ -138,8 +155,23 @@ public class AdminUserController {
         if (id.equals(operatorId) && role != 3) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "不能修改自己的管理员角色");
         }
-        user.setRole(role);
-        userMapper.updateById(user);
+        Integer oldRole = user.getRole();
+        // #19：只更新 role 列，避免整行写回覆盖积分/密码等并发字段
+        userMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                        .set(User::getRole, role)
+                        .eq(User::getId, id)
+                        .eq(User::getIsDeleted, 0));
+        // #20：商家被降级为非商家角色时联动冻结其营业中店铺
+        if (Integer.valueOf(2).equals(oldRole) && role != 2 && shopMapper != null) {
+            shopMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                            com.pzhu.mall.modules.shop.entity.Shop>()
+                            .set(com.pzhu.mall.modules.shop.entity.Shop::getStatus, 3)
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getMerchantUserId, id)
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getStatus, 1)
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getIsDeleted, 0));
+        }
         // 角色变更后旧 JWT 中的角色声明失效：清除账号状态缓存，强制重新登录
         accountStatusService.evict(id);
         operationLogService.record(operatorId, "分配用户角色", "用户#" + id + " → 角色" + role);
@@ -158,7 +190,7 @@ public class AdminUserController {
                 new LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Order>()
                         .eq(com.pzhu.mall.modules.order.entity.Order::getUserId, id)
                         .eq(com.pzhu.mall.modules.order.entity.Order::getIsDeleted, 0)
-                        .in(com.pzhu.mall.modules.order.entity.Order::getStatus, 1, 2, 3, 4, 6));
+                        .in(com.pzhu.mall.modules.order.entity.Order::getStatus, 1, 2, 4, 6));
         java.math.BigDecimal totalSpend = orderMapper.sumPayAmountByUserId(id);
         if (totalSpend == null) {
             totalSpend = java.math.BigDecimal.ZERO;

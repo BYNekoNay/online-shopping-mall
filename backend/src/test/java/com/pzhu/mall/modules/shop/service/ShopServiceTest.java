@@ -192,12 +192,14 @@ class ShopServiceTest {
         shop.setMerchantUserId(100L);
         shop.setStatus(1);
         when(shopMapper.selectOne(any())).thenReturn(shop);
+        when(shopMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
 
         var dto = new com.pzhu.mall.modules.shop.dto.ShopUpdateDTO();
         dto.setDecorationConfig("{\"bannerImage\":\"http://a/b.jpg\",\"themeColor\":\"#FF6B35\",\"announcement\":\"满199包邮\",\"intro\":\"正品保障\"}");
         service.updateInfo(100L, dto);
 
-        org.mockito.Mockito.verify(shopMapper).updateById(shop);
+        org.mockito.Mockito.verify(shopMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
+        org.mockito.Mockito.verify(shopMapper, org.mockito.Mockito.never()).updateById(any());
     }
 
     @Test

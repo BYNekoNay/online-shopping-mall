@@ -206,8 +206,22 @@ public class PointsExchangeService {
         if (existing == null || Integer.valueOf(1).equals(existing.getIsDeleted())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "兑换商品不存在");
         }
-        validateGoods(goods);
-        pointsGoodsMapper.updateById(goods);
+        int deltaStock = goods.getStock() - (existing.getStock() != null ? existing.getStock() : 0);
+        // #19：只更新非库存列；库存按本次提交意图的差值原子增减，
+        // 避免整行 updateById 用旧快照覆盖并发兑换已扣减的库存
+        LambdaUpdateWrapper<PointsGoods> uw = new LambdaUpdateWrapper<PointsGoods>()
+                .set(PointsGoods::getName, goods.getName())
+                .set(PointsGoods::getPointsCost, goods.getPointsCost())
+                .set(PointsGoods::getImage, goods.getImage())
+                .set(PointsGoods::getDescription, goods.getDescription())
+                .set(PointsGoods::getStatus, goods.getStatus() != null ? goods.getStatus() : existing.getStatus())
+                .eq(PointsGoods::getId, goods.getId())
+                .eq(PointsGoods::getIsDeleted, 0);
+        if (deltaStock != 0) {
+            // 原子差值更新，不低于 0（防止管理员以旧快照下调库存时把并发兑换结果覆盖或扣成负数）
+            uw.setSql("stock = GREATEST(stock + ({0}), 0)", deltaStock);
+        }
+        pointsGoodsMapper.update(null, uw);
     }
 
     /** 软删除。 */

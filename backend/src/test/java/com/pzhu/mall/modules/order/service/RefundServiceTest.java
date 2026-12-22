@@ -24,6 +24,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 
@@ -341,6 +342,96 @@ class RefundServiceTest {
         verify(valueOperations, never()).increment(anyString(), anyLong());
     }
 
+    // ==================== Issue #8：退款口径（仅退款不回补库存/退款扣销量/售后时效） ====================
+
+    @Test
+    void audit_approve_onlyRefund_noStockRestore_butDeductsSales() {
+        Refund refund = refund(1L, 5L, 0);
+        refund.setType(1); // 仅退款：不退货
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        OrderItem item = new OrderItem();
+        item.setId(1001L);
+        item.setOrderId(5L);
+        item.setProductId(900L);
+        item.setSkuId(700L);
+        item.setQuantity(2);
+        item.setIsGift(0);
+        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(item));
+
+        service.audit(1L, true, "同意仅退款", 8L);
+
+        verify(skuMapper, never()).restoreStockForOrder(anyLong(), anyInt());
+        verify(productMapper, never()).restoreStockForOrder(anyLong(), anyInt());
+        verify(stockService, never()).rollbackWithCompensation(anyLong(), anyInt());
+        verify(stockService, never()).rollbackProductWithCompensation(anyLong(), anyInt());
+        verify(productMapper).decrementSales(900L, 2);
+    }
+
+    @Test
+    void audit_approve_returnRefund_restoresStockAndDeductsSales() {
+        Refund refund = refund(1L, 5L, 0);
+        refund.setType(2); // 退货退款
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+        OrderItem item = new OrderItem();
+        item.setId(1001L);
+        item.setOrderId(5L);
+        item.setProductId(900L);
+        item.setSkuId(700L);
+        item.setQuantity(2);
+        item.setIsGift(0);
+        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(item));
+
+        service.audit(1L, true, "同意退货退款", 8L);
+
+        verify(skuMapper).restoreStockForOrder(700L, 2);
+        verify(productMapper).restoreStockForOrder(900L, 2);
+        verify(productMapper).decrementSales(900L, 2);
+    }
+
+    @Test
+    void audit_repeatAudit_doesNotDoubleDeductSales() {
+        Refund refund = refund(1L, 5L, 1); // 已通过
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+
+        assertThrows(BusinessException.class, () -> service.audit(1L, true, "重复审核", 8L));
+
+        verify(refundMapper, never()).update(any(), any());
+        verify(productMapper, never()).decrementSales(anyLong(), anyInt());
+    }
+
+    @Test
+    void apply_completedWithin15Days_allowed() {
+        when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(4);
+        o.setUpdateTime(LocalDateTime.now().minusDays(14).plusHours(23));
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.selectCount(any())).thenReturn(0L);
+
+        assertDoesNotThrow(() -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
+        verify(refundMapper).insert(any(Refund.class));
+    }
+
+    @Test
+    void apply_completedOver15Days_rejected() {
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(4);
+        o.setUpdateTime(LocalDateTime.now().minusDays(16));
+        when(orderMapper.selectById(5L)).thenReturn(o);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("15"));
+        verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
     // ==================== 审计修复（P0-4）：优惠抵扣订单行级退款 ====================
 
     @Test
@@ -465,7 +556,7 @@ class RefundServiceTest {
 
         ArgumentCaptor<Refund> captor = ArgumentCaptor.forClass(Refund.class);
         verify(refundMapper).insert(captor.capture());
-        assertEquals(3, captor.getValue().getPrevOrderStatus(), "应快照申请前的订单状态");
+        assertEquals(4, captor.getValue().getPrevOrderStatus(), "应快照申请前的订单状态");
         verify(orderMapper).update(isNull(), any()); // 订单 → 退款中(6)
     }
 
@@ -911,7 +1002,7 @@ class RefundServiceTest {
         o.setUserId(userId);
         o.setShopId(shopId);
         o.setPayAmount(payAmount);
-        o.setStatus(3);
+        o.setStatus(4);
         return o;
     }
 
@@ -920,6 +1011,7 @@ class RefundServiceTest {
         r.setId(id);
         r.setOrderId(orderId);
         r.setStatus(status);
+        r.setType(2); // 默认退货退款（需回补库存）；仅退款专项用例显式改为 1
         r.setAmount(new BigDecimal("100.00"));
         return r;
     }

@@ -53,4 +53,9 @@ public interface ProductMapper extends BaseMapper<Product> {
      * @return 受影响行数
      */
     int incrementSales(@Param("productId") Long productId, @Param("quantity") int quantity);
+
+    /**
+     * Issue #8：原子扣减商品销量（退款审核通过时对非赠品退款行调用），GREATEST 防负。
+     */
+    int decrementSales(@Param("productId") Long productId, @Param("quantity") int quantity);
 }

@@ -58,7 +58,7 @@ public class OrderService {
     private StringRedisTemplate stringRedisTemplate;
 
     private static final Map<Integer, String> STATUS_MAP = Map.of(
-        0, "待付款", 1, "待发货", 2, "已发货", 3, "已收货",
+        0, "待付款", 1, "待发货", 2, "已发货",
         4, "已完成", 5, "已取消", 6, "退款中", 7, "已退款"
     );
 

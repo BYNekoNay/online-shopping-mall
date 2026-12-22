@@ -64,4 +64,13 @@
       AND is_deleted = 0
   </update>
 
+<!-- Issue #8：退款审核通过时原子扣减销量（GREATEST 防负） -->
+  <update id="decrementSales">
+    UPDATE product
+    SET sales = GREATEST(COALESCE(sales, 0) - #{quantity}, 0),
+        update_time = NOW()
+    WHERE id = #{productId}
+      AND is_deleted = 0
+  </update>
+
 </mapper>

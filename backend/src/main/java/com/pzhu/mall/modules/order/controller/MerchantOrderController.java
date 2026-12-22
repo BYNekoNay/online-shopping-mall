@@ -37,7 +37,7 @@ public class MerchantOrderController {
             @RequestParam(required = false) Integer pageNum,
             @RequestParam(required = false) Integer pageSize) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
         int safePageNum = (pageNum == null || pageNum < 1) ? 1 : pageNum;
         int safePageSize = (pageSize == null || pageSize <= 0) ? 50 : Math.min(pageSize, 100);
         java.util.List<OrderVO> records = orderService.listByMerchant(shopId, status, safePageNum, safePageSize);
@@ -51,7 +51,7 @@ public class MerchantOrderController {
     @GetMapping("/{id}")
     public Result<OrderVO> detail(@PathVariable Long id) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
         OrderVO order = orderService.getMerchantOrderDetail(id, shopId);
         return Result.success(order);
     }
@@ -60,7 +60,7 @@ public class MerchantOrderController {
     @PutMapping("/{id}/ship")
     public Result<Void> ship(@PathVariable Long id, @Validated @RequestBody ShipDTO dto) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
         orderService.ship(id, dto.getLogisticsCompany(), dto.getTrackingNo(), shopId);
         return Result.success();
     }

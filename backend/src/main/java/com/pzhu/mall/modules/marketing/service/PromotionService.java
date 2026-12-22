@@ -90,21 +90,11 @@ public class PromotionService {
                     yield BigDecimal.ZERO;
                 }
                 case 3 -> BigDecimal.ZERO; // 满赠：无金额减免，仅返回是否达到门槛
-                case 4 -> { // 组合套餐：ruleJson={"packagePrice":299}
-                    Object priceObj = rule.get("packagePrice");
-                    if (priceObj != null) {
-                        BigDecimal packagePrice = toDecimal(priceObj);
-                        // 审计修复（P1-12）：套餐价必须为正，负价/零价配置一律视为无效
-                        if (packagePrice.compareTo(BigDecimal.ZERO) <= 0) {
-                            log.warn("[促销] 组合套餐价异常 promotionId={} packagePrice={}", p.getId(), packagePrice);
-                            yield BigDecimal.ZERO;
-                        }
-                        // H-14 修复：套餐价高于商品金额时折扣为负，会把订单金额越减越大，需与 0 取较大值
-                        BigDecimal diff = goodsAmount.subtract(packagePrice);
-                        yield diff.compareTo(BigDecimal.ZERO) > 0 ? diff : BigDecimal.ZERO;
-                    }
-                    yield BigDecimal.ZERO;
-                }
+                /*
+                 * #14：组合套餐(type=4)原实现无商品绑定，任意金额都会被封顶为套餐价，已下线；
+                 * 保留类型枚举仅为兼容历史数据，计算恒返回 0。
+                 */
+                case 4 -> BigDecimal.ZERO;
                 default -> BigDecimal.ZERO;
             };
         } catch (com.fasterxml.jackson.core.JsonProcessingException | ClassCastException e) {
@@ -300,8 +290,9 @@ public class PromotionService {
         if (p.getName().length() > 50) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "促销名称过长（≤50）");
         }
-        if (p.getType() == null || (p.getType() < 1 || p.getType() > 4)) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "促销类型仅支持 1=限时折扣/2=满减/3=满赠/4=组合套餐");
+        if (p.getType() == null || (p.getType() < 1 || p.getType() > 3)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "促销类型仅支持 1=限时折扣/2=满减/3=满赠（组合套餐 type=4 暂未开放）");
         }
         if (p.getScope() == null || p.getScope().isBlank()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "促销范围 scope 不能为空");

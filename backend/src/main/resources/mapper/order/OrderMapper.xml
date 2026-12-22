@@ -68,7 +68,7 @@
         FROM orders
         WHERE shop_id = #{shopId}
           AND is_deleted = 0
-          AND status IN (1, 2, 3, 4, 6)
+          AND status IN (1, 2, 4, 6)
           AND create_time &gt;= #{start}
           AND create_time &lt; #{end}
         GROUP BY bucket
@@ -80,9 +80,9 @@
         FROM orders
         WHERE is_deleted = 0
           AND pay_amount IS NOT NULL
-          <!-- H-15 修复：GMV 仅统计已支付订单（1待发货/2已发货/3已收货/4已完成/6退款中），
+          <!-- H-15 修复：GMV 仅统计已支付订单（1待发货/2已发货/4已完成/6退款中），
                排除待付款(0)、已取消(5)、已退款(7)，避免数据虚高 -->
-          AND status IN (1, 2, 3, 4, 6)
+          AND status IN (1, 2, 4, 6)
     </select>
 
 </mapper>

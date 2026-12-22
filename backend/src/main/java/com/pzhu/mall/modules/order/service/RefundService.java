@@ -72,6 +72,10 @@ public class RefundService {
     /** 退款幂等 key 过期时间（3 天） */
     private static final long REFUND_IDEMPOTENT_TTL_HOURS = 72;
 
+    /** 售后申请时效（自订单完成起，天），可由 mall.refund.after-sale-days 覆盖 */
+    @org.springframework.beans.factory.annotation.Value("${mall.refund.after-sale-days:15}")
+    private int afterSaleDays = 15;
+
     /**
      * 审计修复（P0-2）：Redis 库存归还仅在 key 已存在时 INCRBY。
      * <p>原实现直接 {@code INCRBY}：key 不存在（Redis 预扣 key 未懒加载/已被失效）时会被
@@ -96,7 +100,7 @@ public class RefundService {
      * <p>
      * 校验规则：
      * <ul>
-     *   <li>H-7 修复：订单状态必须为待发货/已发货/已收货/已完成，其余状态不允许退款。</li>
+     *   <li>H-7 修复：订单状态必须为待发货/已发货/已完成，其余状态不允许退款（状态3为已清理的死状态）。</li>
      *   <li>H-8 修复：同一订单存在进行中或已完成的退款记录时拒绝，防止重复退款。</li>
      *   <li>退款金额不能超过订单实付金额。</li>
      *   <li>赠品行（is_gift=1）不允许单独退款。</li>
@@ -114,11 +118,17 @@ public class RefundService {
         if (order.getUserId() == null || !order.getUserId().equals(currentUserId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        // H-7 修复：仅"待发货(1)/已发货(2)/已收货(3)/已完成(4)"允许申请退款。
+        // H-7 修复：仅"待发货(1)/已发货(2)/已完成(4)"允许申请退款（状态3已废弃）。
         // 待付款(0)/已取消(5)订单没有支付事实，对其退款会造成非法状态迁移（如 5→7）
         int status = order.getStatus() != null ? order.getStatus() : -1;
-        if (status != 1 && status != 2 && status != 3 && status != 4) {
+        if (status != 1 && status != 2 && status != 4) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
+        }
+        // Issue #8（4A）：已完成订单仅可在完成后 15 天内申请售后（以完成时间 updateTime 为准）
+        if (status == 4 && order.getUpdateTime() != null
+                && java.time.LocalDateTime.now().isAfter(order.getUpdateTime().plusDays(afterSaleDays))) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "订单已完成超过 " + afterSaleDays + " 天，已超过售后申请时效");
         }
         // 第8批：仅拦截重复/并发退款——
         // 1) 行级退款：同一订单行存在待审核或已通过记录即拒绝，其他行可在上一笔部分退款审核通过后继续申请；
@@ -354,16 +364,27 @@ public class RefundService {
                     }
                 }, "部分退款后释放幂等键 key=" + applyKey);
             }
-            // O-01 修复：退款审核通过后恢复库存（整单退全部；行级退款只恢复被退款行）。
-            // F-12 修复：整单退款时排除此前已退行，避免已回补库存被二次回补虚增。
-            if (wholeOrderRefund) {
-                restoreStockExcludingRefunded(order.getId(), refund.getId());
-            } else {
-                restoreStock(order.getId(), refund.getOrderItemId());
+            // Issue #8（1A）：仅退货退款(type=2)回补库存；仅退款(type=1)不退货不回补库存，避免可售库存虚增
+            boolean isReturnRefund = refund.getType() != null && refund.getType() == 2;
+            if (isReturnRefund) {
+                // O-01 修复：退款审核通过后恢复库存（整单退全部；行级退款只恢复被退款行）。
+                // F-12 修复：整单退款时排除此前已退行，避免已回补库存被二次回补虚增。
+                if (wholeOrderRefund) {
+                    restoreStockExcludingRefunded(order.getId(), refund.getId());
+                } else {
+                    restoreStock(order.getId(), refund.getOrderItemId());
+                }
+                // 第10批 P1：逐件全退赠品时不重复退款，所有非赠品行均已退完则自动回滚赠品库存（仅一次）
+                if (fullyRefunded && !wholeOrderRefund && !wasFullyRefundedStatus) {
+                    restoreGiftStock(order.getId());
+                }
             }
-            // 第10批 P1：逐件全退赠品时不重复退款，所有非赠品行均已退完则自动回滚赠品库存（仅一次）
-            if (fullyRefunded && !wholeOrderRefund && !wasFullyRefundedStatus) {
-                restoreGiftStock(order.getId());
+            // Issue #8（1A）：退款审核通过时按退款行扣减销量（整单按未退非赠品行、行级按该行），
+            // 与库存回补同事务；审核状态已原子置为 1，重复审核不会二次扣减
+            if (wholeOrderRefund) {
+                deductSalesExcludingRefunded(order.getId(), refund.getId());
+            } else {
+                deductSales(order.getId(), refund.getOrderItemId());
             }
             // 积分结算：
             // - 整单退款 / 最终全部退完：走原有全额扣回与返还（带订单级幂等）
@@ -630,6 +651,58 @@ public class RefundService {
             }
         }
         return shipped ? 2 : 1;
+    }
+
+    /**
+     * Issue #8：行级退款扣减该行非赠品销量；整单退款排除此前已通过行级退款的行，防止重复扣减。
+     * 销量按支付时累加的同一口径（非赠品行 quantity）扣减。
+     */
+    private void deductSales(Long orderId, Long refundOrderItemId) {
+        List<OrderItem> items = orderItemMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<OrderItem>()
+                        .eq(OrderItem::getOrderId, orderId)
+        );
+        if (items == null) return;
+        for (OrderItem item : items) {
+            if (Integer.valueOf(1).equals(item.getIsGift())) continue;
+            if (item.getProductId() == null || item.getQuantity() == null || item.getQuantity() <= 0) continue;
+            if (refundOrderItemId != null && !refundOrderItemId.equals(item.getId())) continue;
+            int updated = productMapper.decrementSales(item.getProductId(), item.getQuantity());
+            if (updated == 0) {
+                log.warn("[退款] 销量扣减未命中 productId={} qty={}", item.getProductId(), item.getQuantity());
+            }
+        }
+    }
+
+    private void deductSalesExcludingRefunded(Long orderId, Long currentRefundId) {
+        List<OrderItem> items = orderItemMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<OrderItem>()
+                        .eq(OrderItem::getOrderId, orderId)
+        );
+        if (items == null) return;
+        java.util.Set<Long> alreadyRefundedItemIds = new java.util.HashSet<>();
+        List<Refund> approvedRefunds = refundMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
+                        .eq(Refund::getOrderId, orderId)
+                        .eq(Refund::getStatus, 1)
+        );
+        if (approvedRefunds != null) {
+            for (Refund r : approvedRefunds) {
+                if (r.getOrderItemId() != null
+                        && !java.util.Objects.equals(r.getId(), currentRefundId)) {
+                    alreadyRefundedItemIds.add(r.getOrderItemId());
+                }
+            }
+        }
+        for (OrderItem item : items) {
+            if (Integer.valueOf(1).equals(item.getIsGift())) continue;
+            if (item.getProductId() == null || item.getQuantity() == null || item.getQuantity() <= 0) continue;
+            if (item.getId() != null && alreadyRefundedItemIds.contains(item.getId())) continue;
+            int updated = productMapper.decrementSales(item.getProductId(), item.getQuantity());
+            if (updated == 0) {
+                log.warn("[退款] 销量扣减未命中 productId={} qty={}", item.getProductId(), item.getQuantity());
+            }
+        }
     }
 
     /**

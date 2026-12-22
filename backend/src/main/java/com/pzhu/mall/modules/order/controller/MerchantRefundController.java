@@ -46,7 +46,7 @@ public class MerchantRefundController {
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
 
         // 第6批 P1-5：店铺订单 ID 使用显式 SQL（含买家已软删订单），避免对账/退款记录丢失
         List<Long> orderIds = orderMapper.selectOrderIdsByShopIdIncludeDeleted(shopId);
@@ -80,7 +80,7 @@ public class MerchantRefundController {
     @PutMapping("/{id}/audit")
     public Result<Void> audit(@PathVariable Long id, @Validated @RequestBody AuditDTO dto) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
         refundService.audit(id, dto.getApproved(), dto.getHandleRemark(), shopId);
         return Result.success();
     }

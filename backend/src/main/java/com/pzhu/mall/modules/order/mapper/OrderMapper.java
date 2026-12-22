@@ -58,7 +58,7 @@ public interface OrderMapper extends BaseMapper<Order> {
      * 按天聚合 GMV 与有效订单量（管理端"运营趋势"数据源）。
      *
      * <p>口径与 {@link #selectAllTotalPayAmount()} 完全一致：排除待付款(0)、已取消(5)、已退款(7)，
-     * 只统计已支付订单（1待发货/2已发货/3已收货/4已完成/6退款中），保证看板内部自洽。
+     * 只统计已支付订单（1待发货/2已发货/4已完成/6退款中，确认收货直跳已完成，无状态3），保证看板内部自洽。
      * <p>仅返回有订单的日期，无订单的日期由 Service 层补 0，避免前端出现断点。
      *
      * @param since 统计起始时间（含），一般为 N 天前的 00:00:00
@@ -67,7 +67,7 @@ public interface OrderMapper extends BaseMapper<Order> {
     @Select("SELECT DATE_FORMAT(create_time, '%Y-%m-%d') AS statDate, " +
             "COALESCE(SUM(pay_amount), 0) AS gmv, COUNT(*) AS orderCount " +
             "FROM orders WHERE is_deleted = 0 AND pay_amount IS NOT NULL " +
-            "AND status IN (1, 2, 3, 4, 6) AND create_time >= #{since} " +
+            "AND status IN (1, 2, 4, 6) AND create_time >= #{since} " +
             "GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d') " +
             "ORDER BY statDate")
     List<Map<String, Object>> selectDailySalesTrend(@Param("since") LocalDateTime since);
@@ -80,6 +80,6 @@ public interface OrderMapper extends BaseMapper<Order> {
 
     /** 第8批 P1：管理员用户详情总消费金额下推到 SQL SUM，避免拉取用户全部订单进内存。 */
     @Select("SELECT COALESCE(SUM(pay_amount), 0) FROM orders " +
-            "WHERE user_id = #{userId} AND is_deleted = 0 AND status IN (1, 2, 3, 4, 6)")
+            "WHERE user_id = #{userId} AND is_deleted = 0 AND status IN (1, 2, 4, 6)")
     BigDecimal sumPayAmountByUserId(@Param("userId") Long userId);
 }

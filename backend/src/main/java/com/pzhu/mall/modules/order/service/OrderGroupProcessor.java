@@ -225,6 +225,12 @@ public class OrderGroupProcessor {
             }
             couponDiscount = couponService.calculateDiscountByUserCoupon(
                     dto.getUserCouponId(), goodsAmount, userId, shopId, categoryIds, categoryAmounts);
+            // #14：券抵扣不得侵蚀运费，也不得叠加促销后超过商品剩余金额；
+            // 按整组口径钳制为 max(0, goodsAmount - promotionDiscount)（品类券的适用金额已由 CouponService 钳制）
+            BigDecimal couponCap = goodsAmount.subtract(promotionDiscount).max(BigDecimal.ZERO);
+            if (couponDiscount.compareTo(couponCap) > 0) {
+                couponDiscount = couponCap.setScale(2, java.math.RoundingMode.DOWN);
+            }
         }
 
         // 积分抵扣

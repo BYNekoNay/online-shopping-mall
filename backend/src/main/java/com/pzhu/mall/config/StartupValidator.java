@@ -28,6 +28,18 @@ public class StartupValidator {
                 break;
             }
         }
+        // 订单超时配置需始终合法：非法值会导致 OrderTimeoutTask 永不取消或启动失败
+        String timeoutRaw = env.getProperty("mall.order.timeout-minutes", "30");
+        int timeoutMinutes;
+        try {
+            timeoutMinutes = Integer.parseInt(timeoutRaw.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("mall.order.timeout-minutes 必须为正整数，当前值: " + timeoutRaw);
+        }
+        if (timeoutMinutes <= 0) {
+            throw new IllegalStateException("mall.order.timeout-minutes 必须大于 0，当前值: " + timeoutRaw);
+        }
+
         if (!isProd) return;
 
         // 校验 JWT_SECRET 非默认值：必须是足够长度的随机密钥，且不含任何占位符特征

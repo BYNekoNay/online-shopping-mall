@@ -304,6 +304,10 @@ public class CartService {
         if (exist == null || !exist.getUserId().equals(userId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+        // 空更新直接返回：quantity/selected 均为空时不再执行无意义 UPDATE（也避免全 null 实体报错）
+        if (data == null || (data.getQuantity() == null && data.getSelected() == null)) {
+            return;
+        }
         // 第7批 P2-7：selected 仅允许 0/1（null 表示本次不更新选中状态）
         if (data.getSelected() != null && data.getSelected() != 0 && data.getSelected() != 1) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "选中状态不合法");

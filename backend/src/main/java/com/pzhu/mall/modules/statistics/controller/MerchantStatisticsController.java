@@ -54,7 +54,7 @@ public class MerchantStatisticsController {
                     "查询跨度不能超过 " + MAX_RANGE_DAYS + " 天");
         }
         Long userId = LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
         Map<String, Object> data = merchantStatisticsService.getSalesStatistics(shopId, start, end, granularity);
         return Result.success(data);
     }
@@ -64,7 +64,7 @@ public class MerchantStatisticsController {
     @GetMapping("/top-products")
     public Result<?> topProducts() {
         Long userId = LoginUserContext.getCurrentUserId();
-        Long shopId = shopService.getMerchantShopIdOrThrow(userId);
+        Long shopId = shopService.getMerchantShopIdForFulfillmentOrThrow(userId);
         return Result.success(merchantStatisticsService.getTopProducts(shopId));
     }
 

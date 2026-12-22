@@ -88,6 +88,24 @@ class StartupValidatorTest {
     }
 
     @Test
+    void timeoutConfig_nonPositive_throws() {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("dev");
+        env.setProperty("mall.order.timeout-minutes", "0");
+        StartupValidator validator = new StartupValidator(env);
+        assertThrows(IllegalStateException.class, validator::validate);
+    }
+
+    @Test
+    void timeoutConfig_notNumber_throws() {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("dev");
+        env.setProperty("mall.order.timeout-minutes", "abc");
+        StartupValidator validator = new StartupValidator(env);
+        assertThrows(IllegalStateException.class, validator::validate);
+    }
+
+    @Test
     void dev_defaultSecrets_skipsValidation() {
         MockEnvironment env = new MockEnvironment();
         env.setActiveProfiles("dev");

@@ -115,11 +115,12 @@ class PointsServiceTest {
     }
 
     @Test
-    void settleDeduct_userMissing_silentSkip() {
+    void settleDeduct_userMissing_throws() {
         when(userMapper.update(isNull(), any())).thenReturn(0);
         when(userMapper.selectById(1L)).thenReturn(null);
 
-        assertDoesNotThrow(() -> service.settleDeduct(1L, 300, 55L));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.settleDeduct(1L, 300, 55L));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         verify(pointsRecordMapper, never()).insert(any(PointsRecord.class));
     }
 
