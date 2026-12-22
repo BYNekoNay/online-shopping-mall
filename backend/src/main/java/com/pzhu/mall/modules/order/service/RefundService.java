@@ -57,6 +57,12 @@ public class RefundService {
     @Resource
     private com.pzhu.mall.modules.product.mapper.SkuMapper skuMapper;
 
+    @Resource
+    private com.pzhu.mall.modules.order.mapper.PaymentMapper paymentMapper;
+
+    @Resource
+    private com.pzhu.mall.modules.product.mapper.ReviewMapper reviewMapper;
+
     // F-04 修复：Redis 库存归还走 StockService（带锁 + 失败落补偿记录重试）；
     // 可选注入，未注入时回退到本类原有的直连归还（单测兼容）
     @Resource
@@ -108,7 +114,7 @@ public class RefundService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void apply(RefundApplyDTO dto) {
-        // 1. 校验退款金额不超过订单实付金额
+        // 1. 校验订单与用户归属
         Order order = orderMapper.selectById(dto.getOrderId());
         if (order == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -151,22 +157,33 @@ public class RefundService {
         if (existing != null && existing > 0) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "该订单或商品行已有退款记录，请勿重复申请");
         }
-        if (dto.getAmount() == null || dto.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "退款金额必须大于 0");
+        if (dto.getAmount() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "退款金额不能为空");
         }
         // L-06 修复：退款金额拒绝超精度（服务层校验为权威口径，覆盖非 Controller 调用方；
         // DTO 另有 @Digits 做声明式拦截）。超 2 位小数直接拒绝而非静默舍入，
         // 避免申请金额与落库金额（DECIMAL(10,2) 舍入后）不一致；末尾零（如 10.990）视为 2 位精度并归一化。
-        BigDecimal amount = dto.getAmount().stripTrailingZeros();
+        BigDecimal payAmount = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
+        boolean zeroPayOrder = payAmount.compareTo(BigDecimal.ZERO) <= 0;
+        // #25 S-8/L-3：0 元订单（全额积分/优惠券抵扣）允许申请退货退款，金额只能为 0
+        if (dto.getAmount() == null || (!zeroPayOrder && dto.getAmount().compareTo(BigDecimal.ZERO) <= 0)
+                || (zeroPayOrder && dto.getAmount().compareTo(BigDecimal.ZERO) < 0)
+                || (zeroPayOrder && dto.getAmount().compareTo(BigDecimal.ZERO) > 0)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    zeroPayOrder ? "0元订单退款金额只能为0" : "退款金额必须大于 0");
+        }
+        // L-06 修复：退款金额拒绝超精度（服务层校验为权威口径，覆盖非 Controller 调用方；
+        // DTO 另有 @Digits 做声明式拦截）。超 2 位小数直接拒绝而非静默舍入，
+        // 避免申请金额与落库金额（DECIMAL(10,2) 舍入后）不一致；末尾零（如 10.990）视为 2 位精度并归一化。
+        BigDecimal amount = dto.getAmount() == null ? BigDecimal.ZERO : dto.getAmount().stripTrailingZeros();
         if (amount.scale() > 2) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "退款金额最多保留2位小数");
         }
         amount = amount.setScale(2);
         // 第10批 P0：累计已通过退款不得超过订单实付，剩余可退金额对所有退款方式统一生效
-        BigDecimal payAmount = order.getPayAmount() != null ? order.getPayAmount() : BigDecimal.ZERO;
         BigDecimal approvedTotal = sumApprovedRefundAmount(dto.getOrderId());
-        BigDecimal remainingRefundable = payAmount.subtract(approvedTotal);
-        if (remainingRefundable.compareTo(BigDecimal.ZERO) <= 0) {
+        BigDecimal remainingRefundable = zeroPayOrder ? BigDecimal.ZERO : payAmount.subtract(approvedTotal);
+        if (!zeroPayOrder && remainingRefundable.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "订单已无可退金额");
         }
         if (amount.compareTo(remainingRefundable) > 0) {
@@ -229,12 +246,21 @@ public class RefundService {
         // O-02 修复：幂等键移至全部校验通过后写入。
         // 此前在校验前 SET NX，校验失败（金额超限/状态不符/赠品）后同订单 72h 内无法重试。
         String idempotentKey = RedisKeyPrefix.ORDER + ":refund:apply:" + dto.getOrderId() + ":" + (dto.getOrderItemId() != null ? dto.getOrderItemId() : "all");
-        Boolean alreadyApplied = stringRedisTemplate.opsForValue().setIfAbsent(idempotentKey, "1", REFUND_IDEMPOTENT_TTL_HOURS, TimeUnit.HOURS);
-        if (alreadyApplied != null && !alreadyApplied) {
+        // #25 S-6：Redis 幂等键写入失败（故障）时降级放行，由 DB 查重 + 订单状态 CAS 兜底
+        Boolean alreadyApplied = null;
+        boolean redisIdempotentActive = false;
+        try {
+            alreadyApplied = stringRedisTemplate.opsForValue().setIfAbsent(
+                    idempotentKey, "1", REFUND_IDEMPOTENT_TTL_HOURS, TimeUnit.HOURS);
+            redisIdempotentActive = true;
+        } catch (Exception e) {
+            log.warn("[退款] Redis 幂等键写入失败，降级依赖 DB 查重与状态 CAS key={}", idempotentKey, e);
+        }
+        if (Boolean.FALSE.equals(alreadyApplied)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "已提交过退款申请，请勿重复操作");
         }
         // 第7批 P2-4：事务回滚/异常未提交时自动释放幂等键，防止失败后 72h 内无法再次申请
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        if (redisIdempotentActive && TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
@@ -280,6 +306,38 @@ public class RefundService {
                 log.warn("[退款] 订单状态变化后释放幂等键失败 key={}（TTL 到期自动释放）", idempotentKey, e);
             }
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单状态已变化，请刷新后重试");
+        }
+    }
+
+    /**
+     * #25 S-7：审核状态回写未命中时自愈——若历史退款单对应订单曾被置 7（已退款）
+     * 但实际存在评价（说明订单已完成且有售后/误置），还原为 4（已完成）。
+     */
+    private void restoreOrderStatusSelfHeal(Order order) {
+        try {
+            if (order == null || order.getId() == null) {
+                return;
+            }
+            Order latest = orderMapper.selectById(order.getId());
+            if (latest == null || latest.getStatus() == null || latest.getStatus() != 7 || reviewMapper == null) {
+                return;
+            }
+            Long reviewCount = reviewMapper.selectCount(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                            com.pzhu.mall.modules.product.entity.Review>()
+                            .eq(com.pzhu.mall.modules.product.entity.Review::getUserId, latest.getUserId())
+                            .inSql(com.pzhu.mall.modules.product.entity.Review::getOrderItemId,
+                                    "SELECT id FROM order_item WHERE order_id = " + latest.getId()));
+            if (reviewCount != null && reviewCount > 0) {
+                orderMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
+                                .set(Order::getStatus, 4)
+                                .eq(Order::getId, latest.getId())
+                                .eq(Order::getStatus, 7));
+                log.warn("[退款] 历史单 status=7 但已有评价，已自愈还原为 4 orderId={}", latest.getId());
+            }
+        } catch (Exception e) {
+            log.warn("[退款] 订单状态自愈失败 orderId={}", order != null ? order.getId() : null, e);
         }
     }
 
@@ -363,6 +421,7 @@ public class RefundService {
                 if (restored == 0) {
                     log.warn("[退款] 部分退款后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
                             refundId, order.getId(), order.getStatus());
+                    restoreOrderStatusSelfHeal(order);
                 }
                 // 行级追加退款不再受"同一订单只允许一笔审核中退款"之外的限制，释放幂等键允许继续申请
                 // 第10批 P1：事务提交后再删 Redis 幂等键，避免事务回滚/并发请求读到未提交状态
@@ -389,6 +448,20 @@ public class RefundService {
                 // 第10批 P1：逐件全退赠品时不重复退款，所有非赠品行均已退完则自动回滚赠品库存（仅一次）
                 if (fullyRefunded && !wholeOrderRefund && !wasFullyRefundedStatus) {
                     restoreGiftStock(order.getId());
+                }
+            }
+            // #25 S-9：回写支付记录状态（3-已退款 / 4-部分退款）
+            if (paymentMapper != null) {
+                try {
+                    paymentMapper.update(null,
+                            new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                                    com.pzhu.mall.modules.order.entity.Payment>()
+                                    .set(com.pzhu.mall.modules.order.entity.Payment::getStatus,
+                                            fullyRefunded ? 3 : 4)
+                                    .eq(com.pzhu.mall.modules.order.entity.Payment::getOrderId, order.getId())
+                                    .in(com.pzhu.mall.modules.order.entity.Payment::getStatus, 1, 3, 4));
+                } catch (Exception e) {
+                    log.warn("[退款] 回写 payment 状态失败（不影响退款主流程）orderId={}", order.getId(), e);
                 }
             }
             // Issue #8（1A）+ #16：退款审核通过时按退款数量扣减销量（整单按未退剩余数量、行级按该行本次数量），
@@ -431,6 +504,7 @@ public class RefundService {
             if (restored == 0) {
                 log.warn("[退款] 拒绝后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
                         refundId, order.getId(), order.getStatus());
+                restoreOrderStatusSelfHeal(order);
             }
             // 安全修复：审核拒绝后释放 Redis 幂等键，允许用户修正后重新申请
             // （此前拒绝后幂等键仍保留 72h，用户被无故锁死无法再次提交）

@@ -54,6 +54,10 @@ public class ReviewService {
     @Resource
     private OrderMapper orderMapper;
 
+    /** #25 S-10/N-08：已退款订单行禁止评价（可选注入兼容单测）。 */
+    @Resource
+    private com.pzhu.mall.modules.order.mapper.RefundMapper refundMapper;
+
     /**
      * 提交评价。
      */
@@ -83,6 +87,20 @@ public class ReviewService {
         Integer orderStatus = order.getStatus();
         if (orderStatus == null || orderStatus != 4) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单未完成，无法评价");
+        }
+
+        // #25 S-10：该订单行存在已通过退款（含整单退款）时禁止评价
+        if (refundMapper != null) {
+            Long refunded = refundMapper.selectCount(
+                    new LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Refund>()
+                            .eq(com.pzhu.mall.modules.order.entity.Refund::getOrderId, order.getId())
+                            .eq(com.pzhu.mall.modules.order.entity.Refund::getStatus, 1)
+                            .and(w -> w.eq(com.pzhu.mall.modules.order.entity.Refund::getOrderItemId, orderItemId)
+                                    .or().isNull(com.pzhu.mall.modules.order.entity.Refund::getOrderItemId))
+            );
+            if (refunded != null && refunded > 0) {
+                throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "该商品已退款，无法评价");
+            }
         }
 
         // 幂等：同一 orderItemId 只能评价一次（数据库 UNIQUE 约束兜底）

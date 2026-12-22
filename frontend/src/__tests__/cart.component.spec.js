@@ -103,6 +103,9 @@ describe('购物车页（F-T04~05）', () => {
     const input = wrapper.find('.stub-input')
     expect(input.exists()).toBe(true)
     await input.trigger('click') // emit change(3)
+    // #25 D8-07：数量更新带 400ms 防抖，等待防抖窗口结束后再断言
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
 
     expect(updateCartItemMock).toHaveBeenCalledWith(1, { quantity: 3 })
     wrapper.unmount()

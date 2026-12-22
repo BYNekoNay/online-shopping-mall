@@ -104,10 +104,12 @@ class BehaviorServiceTest {
 
         assertDoesNotThrow(() -> service.recordPageLeave(1L, 120));
 
-        ArgumentCaptor<PageViewLog> captor = ArgumentCaptor.forClass(PageViewLog.class);
-        verify(pageViewLogMapper).updateById(captor.capture());
-        assertEquals(120, captor.getValue().getStayDuration());
-        assertNotNull(captor.getValue().getLeaveTime());
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PageViewLog>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class);
+        verify(pageViewLogMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(120));
+        assertTrue(captor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(v -> v instanceof java.time.LocalDateTime));
     }
 
     @Test
@@ -176,9 +178,10 @@ class BehaviorServiceTest {
 
         service.recordPageLeave(1L, Integer.MAX_VALUE);
 
-        ArgumentCaptor<PageViewLog> captor = ArgumentCaptor.forClass(PageViewLog.class);
-        verify(pageViewLogMapper).updateById(captor.capture());
-        assertEquals(86400, captor.getValue().getStayDuration());
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PageViewLog>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class);
+        verify(pageViewLogMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(86400));
     }
 
     @Test
@@ -191,9 +194,10 @@ class BehaviorServiceTest {
 
         service.recordPageLeave(1L, -50);
 
-        ArgumentCaptor<PageViewLog> captor = ArgumentCaptor.forClass(PageViewLog.class);
-        verify(pageViewLogMapper).updateById(captor.capture());
-        assertEquals(0, captor.getValue().getStayDuration());
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PageViewLog>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class);
+        verify(pageViewLogMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(0));
     }
 
     @Test

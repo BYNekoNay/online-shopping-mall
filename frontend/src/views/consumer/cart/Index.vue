@@ -92,7 +92,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useCartStore } from '@/store/cart'
@@ -163,13 +163,32 @@ async function toggleSelect(item, val) {
   }
 }
 
-async function updateQuantity(item, oldVal) {
-  try {
-    await request.updateCartItem(item.id, { quantity: item.quantity })
-  } catch {
-    // 第8批 P1：修改数量失败时回滚到旧值，避免界面与后端不一致
-    if (oldVal != null) item.quantity = oldVal
-  }
+// #25 D8-07：数量修改防抖 400ms + 请求序号，只接受最后一次请求结果，失败回滚
+const qtyTimers = new Map()
+const qtySeq = new Map()
+onUnmounted(() => {
+  for (const timer of qtyTimers.values()) clearTimeout(timer)
+  qtyTimers.clear()
+})
+function updateQuantity(item, oldVal) {
+  const id = item.id
+  const seq = (qtySeq.get(id) || 0) + 1
+  qtySeq.set(id, seq)
+  if (qtyTimers.has(id)) clearTimeout(qtyTimers.get(id))
+  qtyTimers.set(
+    id,
+    setTimeout(async () => {
+      qtyTimers.delete(id)
+      try {
+        await request.updateCartItem(id, { quantity: item.quantity })
+      } catch {
+        // 仅当该请求仍是最新序号时回滚，避免旧失败覆盖新成功
+        if (qtySeq.get(id) === seq) {
+          item.quantity = oldVal != null ? oldVal : 1
+        }
+      }
+    }, 400)
+  )
 }
 
 async function removeItem(item) {

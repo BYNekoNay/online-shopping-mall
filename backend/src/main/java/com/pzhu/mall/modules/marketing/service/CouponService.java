@@ -45,6 +45,9 @@ public class CouponService {
     @Resource
     private OrderMapper orderMapper;
 
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     /** 新人券注册时间窗口（天），可由 mall.coupon.newcomer-days 覆盖 */
     @Value("${mall.coupon.newcomer-days:30}")
     private int newcomerDays = 30;
@@ -500,6 +503,18 @@ public class CouponService {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "优惠券库存不能小于已领取数量 " + existing.getReceivedCount());
         }
+        // #25 L-10：已有领取记录后禁止修改规则/类型/店铺/有效期，避免已领取用户权益与展示口径漂移
+        if (existing.getReceivedCount() != null && existing.getReceivedCount() > 0) {
+            boolean ruleChanged = !java.util.Objects.equals(existing.getDiscountRule(), coupon.getDiscountRule())
+                    || !java.util.Objects.equals(existing.getType(), coupon.getType())
+                    || !java.util.Objects.equals(existing.getShopId(), coupon.getShopId())
+                    || !java.util.Objects.equals(existing.getValidFrom(), coupon.getValidFrom())
+                    || !java.util.Objects.equals(existing.getValidTo(), coupon.getValidTo());
+            if (ruleChanged) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "优惠券已被领取，不允许修改规则、类型、适用店铺或有效期");
+            }
+        }
         couponMapper.updateById(coupon);
         log.info("[优惠券] 管理员更新优惠券 id={}", coupon.getId());
     }
@@ -549,10 +564,24 @@ public class CouponService {
         if (!hasDiscount && !hasRate) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则需包含 discount 或 rate");
         }
+        if (hasDiscount && hasRate) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则 discount 与 rate 不能同时配置");
+        }
+        // #25 L-1：threshold 必填（无门槛填 0）
+        if (!ruleNode.has("threshold")) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则必须包含门槛 threshold");
+        }
+        BigDecimal threshold = ruleNumber(ruleNode.get("threshold"));
+        if (threshold == null || threshold.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "门槛 threshold 必须为非负数字");
+        }
         if (hasDiscount) {
             BigDecimal discount = ruleNumber(ruleNode.get("discount"));
             if (discount == null || discount.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "满减面额 discount 必须大于 0");
+            }
+            if (threshold.compareTo(BigDecimal.ZERO) > 0 && discount.compareTo(threshold) >= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "满减面额 discount 必须小于门槛 threshold");
             }
         }
         if (hasRate) {
@@ -564,6 +593,13 @@ public class CouponService {
         }
         if (coupon.getType() == 4 && coupon.getShopId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺券必须指定适用店铺 shopId");
+        }
+        if (coupon.getType() == 4 && shopMapper != null) {
+            var shop = shopMapper.selectById(coupon.getShopId());
+            if (shop == null || Integer.valueOf(1).equals(shop.getIsDeleted())
+                    || !Integer.valueOf(1).equals(shop.getStatus())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券适用店铺不存在或已停业");
+            }
         }
         if (coupon.getType() == 3 && parseCategoryId(coupon.getDiscountRule()) == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "品类券必须指定合法的分类 categoryId");

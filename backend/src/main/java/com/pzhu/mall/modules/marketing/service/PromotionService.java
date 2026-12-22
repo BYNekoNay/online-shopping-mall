@@ -26,6 +26,9 @@ public class PromotionService {
     @Resource
     private PromotionMapper promotionMapper;
 
+    @Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     /**
      * 计算店铺促销折扣金额（取同类型最大优惠）。
      */
@@ -305,6 +308,14 @@ public class PromotionService {
         if (p.getScopeId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "促销范围 scopeId（店铺ID）不能为空");
         }
+        // #25 L-1：校验店铺存在且营业中（单测未注入 mapper 时跳过）
+        if (shopMapper != null) {
+            var shop = shopMapper.selectById(p.getScopeId());
+            if (shop == null || Integer.valueOf(1).equals(shop.getIsDeleted())
+                    || !Integer.valueOf(1).equals(shop.getStatus())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "促销适用店铺不存在或已停业");
+            }
+        }
         if (p.getStartTime() == null || p.getEndTime() == null) {
             // 审计修复（P1-12）：时间窗必填——缺省时间会导致促销"建了不生效"或永久生效
             throw new BusinessException(ErrorCode.PARAM_ERROR, "活动开始/结束时间不能为空");
@@ -356,8 +367,11 @@ public class PromotionService {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "满减规则缺少 threshold 或 reduce");
                 }
                 // 第9批 P1：严格解析数字，禁止非数字字符串经 toDecimal 静默变 0 通过校验
-                requirePositiveDecimal(rule.get("threshold"), "满减门槛 threshold");
-                requirePositiveDecimal(rule.get("reduce"), "满减金额 reduce");
+                BigDecimal threshold = requirePositiveDecimal(rule.get("threshold"), "满减门槛 threshold");
+                BigDecimal reduce = requirePositiveDecimal(rule.get("reduce"), "满减金额 reduce");
+                if (reduce.compareTo(threshold) >= 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "满减金额 reduce 必须小于门槛 threshold");
+                }
             }
             case 3 -> {
                 if (rule.get("threshold") == null || rule.get("giftProductId") == null || rule.get("giftSkuId") == null) {

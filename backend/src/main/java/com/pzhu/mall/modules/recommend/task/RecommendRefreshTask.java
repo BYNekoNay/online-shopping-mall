@@ -83,11 +83,19 @@ public class RecommendRefreshTask {
             return;
         }
         try {
-            // 第10批 P1：与实时单用户刷新共用本机互斥锁，避免并发重算覆盖推荐结果
+            // #25 T-4：全量重算、热门缓存、缓存清理三步独立 try-catch，单步失败不影响后续步骤
             RecommendCalculateService.REFRESH_LOCK.lock();
             try {
-                recommendCalculateService.calculateForAll();
-                recommendService.cacheHotProducts();
+                try {
+                    recommendCalculateService.calculateForAll();
+                } catch (Exception e) {
+                    log.error("[推荐-定时任务] 全量重算失败（继续执行后续步骤）", e);
+                }
+                try {
+                    recommendService.cacheHotProducts();
+                } catch (Exception e) {
+                    log.error("[推荐-定时任务] 热门商品缓存刷新失败（继续执行后续步骤）", e);
+                }
             } finally {
                 RecommendCalculateService.REFRESH_LOCK.unlock();
             }
@@ -144,8 +152,9 @@ public class RecommendRefreshTask {
         try {
             return redissonClient.getLock(TASK_LOCK_KEY).tryLock(0, -1, TimeUnit.SECONDS);
         } catch (Exception e) {
-            log.warn("[推荐-定时任务] 获取分布式锁失败，降级本机继续执行", e);
-            return true;
+            // #25 T-5：分布式锁故障必须跳过本轮并告警，避免多实例无锁并发重算
+            log.error("[推荐-定时任务] 获取分布式锁失败，跳过本轮刷新", e);
+            return false;
         }
     }
 

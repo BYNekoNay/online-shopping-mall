@@ -1,6 +1,11 @@
 <template>
   <div class="order-detail">
-    <div v-if="!order.orderId" class="loading">
+    <div v-if="loadFailed" class="loading">
+      <el-empty description="订单加载失败或订单不存在">
+        <el-button type="primary" @click="loadOrder">重新加载</el-button>
+      </el-empty>
+    </div>
+    <div v-else-if="!order.orderId" class="loading">
       <el-empty description="加载中..." />
     </div>
     <template v-else>
@@ -271,15 +276,21 @@ function handleImgError(event) {
 }
 
 let orderLoadSeq = 0
+const loadFailed = ref(false)
 async function loadOrder() {
   const seq = ++orderLoadSeq
+  loadFailed.value = false
   try {
     const data = await request.getOrderDetail(route.params.id)
     if (seq !== orderLoadSeq) return
     order.value = data || {}
+    loadFailed.value = !order.value.orderId
     loadReviewedState()
   } catch {
-    if (seq === orderLoadSeq) order.value = {}
+    if (seq === orderLoadSeq) {
+      order.value = {}
+      loadFailed.value = true
+    }
   }
 }
 

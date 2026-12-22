@@ -334,7 +334,7 @@ CREATE TABLE IF NOT EXISTS `payment` (
   `pay_no` VARCHAR(32) NOT NULL COMMENT '支付流水号',
   `amount` DECIMAL(10,2) NOT NULL,
   `pay_type` TINYINT NOT NULL COMMENT '1-余额，2-模拟支付宝',
-  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0-支付中，1-成功，2-失败',
+  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0-支付中，1-成功，2-失败，3-已退款，4-部分退款',
   `callback_time` DATETIME DEFAULT NULL,
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),

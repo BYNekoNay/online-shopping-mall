@@ -83,25 +83,54 @@ function handleImgError(event) {
   img.setAttribute('src', fallback)
 }
 
-onMounted(() => {
+// #25 D8-04：进入批量支付页不再盲信 sessionStorage 快照，逐单回查最新状态与金额，
+// 剔除已支付/已取消等不可支付条目，避免对过期订单重复发起支付
+async function refreshPendingOrders() {
+  const results = await Promise.allSettled(orders.value.map((o) => request.getOrderDetail(o.orderId)))
+  const valid = []
+  results.forEach((res, idx) => {
+    if (res.status !== 'fulfilled' || !res.value) return
+    const latest = res.value
+    if (Number(latest.status) !== 0) return
+    valid.push({ ...orders.value[idx], ...latest, orderId: orders.value[idx].orderId })
+  })
+  orders.value = valid
+  try {
+    if (valid.length === 0) sessionStorage.removeItem('pendingOrders')
+    else sessionStorage.setItem('pendingOrders', JSON.stringify(valid))
+  } catch {
+    // ignore storage errors
+  }
+  if (valid.length === 0) {
+    ElMessage.warning('待支付订单已失效或已完成支付，请从订单列表查看')
+    router.replace('/orders')
+  }
+}
+
+onMounted(async () => {
   // 从路由 state 或 sessionStorage 恢复订单列表
   // H-20 修复：本路由无 :id 参数，原兜底 getOrderDetail(route.params.id) 的 id 恒为 undefined；
   // 订单列表仅从 sessionStorage 恢复，缺失时跳回订单列表
+  let initial = []
   try {
     const stored = sessionStorage.getItem('pendingOrders')
     if (stored) {
       const parsed = JSON.parse(stored)
       // 第9批 P1：仅接受非空数组，避免 [] / {} / null 停留在异常空态
       if (Array.isArray(parsed) && parsed.length > 0) {
-        orders.value = parsed
-        return
+        initial = parsed
       }
     }
   } catch {
     // 存储数据损坏，按无数据处理
   }
-  ElMessage.warning('未找到待支付订单，请从订单列表进入')
-  router.replace('/orders')
+  if (initial.length === 0) {
+    ElMessage.warning('未找到待支付订单，请从订单列表进入')
+    router.replace('/orders')
+    return
+  }
+  orders.value = initial
+  await refreshPendingOrders()
 })
 
 async function handlePay(order) {

@@ -7,7 +7,10 @@
       </div>
       <div class="order-info">
         <span class="info-label">订单金额</span>
-        <span class="pay-amount">¥{{ orderDetail.payAmount ?? '0.00' }}</span>
+        <span class="pay-amount">¥{{ formatMoney(orderDetail.payAmount) }}</span>
+        <span v-if="remainingSeconds !== null && remainingSeconds > 0" class="pay-countdown">
+          剩余支付时间 {{ countdownText }}
+        </span>
       </div>
       <!-- 审计修复（P1-10）：订单非"待支付"时给出状态提示，避免已支付/已取消订单重复提交支付 -->
       <el-alert
@@ -54,10 +57,11 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/order'
+import { formatMoney } from '@/utils/formatMoney'
 
 const route = useRoute()
 const router = useRouter()
@@ -68,6 +72,22 @@ const payResult = ref(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 let loadSeq = 0
+// #25 L-4：支付超时倒计时（默认 30 分钟，按订单 createTime 计算）
+const nowMs = ref(Date.now())
+let countdownTimer = null
+let autoRefreshedForTimeout = false
+const remainingSeconds = computed(() => {
+  if (Number(orderDetail.value?.status) !== 0 || !orderDetail.value?.createTime) return null
+  const created = new Date(String(orderDetail.value.createTime).replace(' ', 'T')).getTime()
+  if (!Number.isFinite(created)) return null
+  return Math.max(0, Math.floor((created + 30 * 60 * 1000 - nowMs.value) / 1000))
+})
+const countdownText = computed(() => {
+  const sec = remainingSeconds.value || 0
+  const m = String(Math.floor(sec / 60)).padStart(2, '0')
+  const s = String(sec % 60).padStart(2, '0')
+  return `${m}:${s}`
+})
 
 async function loadOrder(id) {
   // 第8批 P1：路由参数变化时清空旧订单并加请求序号，避免显示旧订单金额却支付新订单
@@ -89,7 +109,19 @@ async function loadOrder(id) {
   }
 }
 
-onMounted(() => loadOrder(route.params.id))
+onMounted(() => {
+  loadOrder(route.params.id)
+  countdownTimer = setInterval(() => {
+    nowMs.value = Date.now()
+    if (remainingSeconds.value === 0 && !autoRefreshedForTimeout) {
+      autoRefreshedForTimeout = true
+      loadOrder(route.params.id)
+    }
+  }, 1000)
+})
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+})
 watch(
   () => route.params.id,
   (id, oldId) => {
@@ -107,8 +139,8 @@ const statusGuardText = computed(() => {
   const map = {
     1: '该订单已支付，无需重复支付',
     2: '该订单已发货，无需支付',
-    3: '该订单已完成，无需支付',
-    4: '该订单已完成，无需支付',
+    3: '该订单已收货，无需支付',
+    4: '该订单已收货，无需支付',
     5: '该订单已取消，无法支付',
     6: '该订单退款中，无法支付',
     7: '该订单已退款，无法支付'
@@ -127,7 +159,12 @@ async function handlePay() {
     ElMessage.success('支付成功')
     router.push('/orders')
   } catch {
-    // 错误提示由拦截器统一弹出
+    // #25 D8-08：支付失败后回查订单状态自愈（可能已支付成功/已取消/余额已扣但响应超时）
+    try {
+      await loadOrder(route.params.id)
+    } catch {
+      // ignore refresh errors
+    }
   } finally {
     paying.value = false
   }
@@ -176,6 +213,12 @@ async function handlePay() {
   font-size: 30px;
   font-weight: 800;
   color: #ef4444;
+}
+.pay-countdown {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #f59e0b;
+  font-weight: 600;
 }
 .pay-methods {
   margin-top: 20px;

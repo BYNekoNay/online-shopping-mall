@@ -106,7 +106,7 @@ class RecommendRefreshTaskTest {
 
         task.refresh(); // 不抛异常即通过
 
-        verify(recommendService, never()).cacheHotProducts();
+        verify(recommendService).cacheHotProducts();
     }
 
     @Test

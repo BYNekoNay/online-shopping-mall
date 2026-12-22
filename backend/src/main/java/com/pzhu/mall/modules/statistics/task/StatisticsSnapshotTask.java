@@ -101,14 +101,45 @@ public class StatisticsSnapshotTask {
         }
     }
 
+    @javax.annotation.Resource
+    private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
+
     /**
      * 每日凌晨 1:30 预计算各商家销售统计（近期30天）。
      */
     @Scheduled(cron = "0 30 1 * * ?")
     public void preComputeMerchantStatistics() {
         log.info("[统计任务] 开始预计算商家销售统计");
-        // 商家级预计算由前端请求时实时聚合（demo 规模数据量小，实时查询可接受）
-        // 生产环境可在此处遍历所有店铺写入 Redis/汇总表
-        log.info("[统计任务] 商家统计预计算完成（跳过，demo模式实时查询）");
+        if (shopMapper == null || merchantStatisticsService == null) {
+            log.info("[统计任务] 商家统计依赖未就绪，跳过");
+            return;
+        }
+        try {
+            var shops = shopMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                            com.pzhu.mall.modules.shop.entity.Shop>()
+                            .eq(com.pzhu.mall.modules.shop.entity.Shop::getStatus, 1));
+            if (shops == null || shops.isEmpty()) {
+                log.info("[统计任务] 无营业店铺，跳过商家统计预计算");
+                return;
+            }
+            java.time.LocalDate end = java.time.LocalDate.now();
+            java.time.LocalDate start = end.minusDays(29);
+            int written = 0;
+            for (var shop : shops) {
+                try {
+                    var stats = merchantStatisticsService.getSalesStatistics(
+                            shop.getId(), start, end, "day");
+                    String key = RedisKeyPrefix.STATISTICS + ":merchant:" + shop.getId();
+                    stringRedisTemplate.opsForValue().set(key, objectMapper.writeValueAsString(stats), SNAPSHOT_TTL);
+                    written++;
+                } catch (Exception e) {
+                    log.warn("[统计任务] 商家 {} 统计快照失败（不影响其他商家）", shop.getId(), e);
+                }
+            }
+            log.info("[统计任务] 商家销售统计预计算完成，店铺数={}", written);
+        } catch (Exception e) {
+            log.error("[统计任务] 商家统计预计算失败", e);
+        }
     }
 }

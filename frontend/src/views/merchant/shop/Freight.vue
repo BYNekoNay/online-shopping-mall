@@ -2,6 +2,15 @@
   <div class="merchant-freight">
     <el-card>
       <h3>运费模板</h3>
+      <el-alert
+        v-if="loadFailed"
+        title="运费模板加载失败，已禁用保存以防覆盖已有配置"
+        type="error"
+        :closable="false"
+        style="margin-bottom: 12px"
+      >
+        <el-button size="small" type="primary" @click="loadTemplate">重试</el-button>
+      </el-alert>
       <el-form :model="form" label-width="120px" style="max-width: 600px; margin-top: 20px">
         <el-form-item label="模板名称" required
           ><el-input v-model="form.name" placeholder="如：默认运费模板"
@@ -10,11 +19,11 @@
           <el-input-number v-model="form.defaultFee" :min="0" :step="0.5" />
         </el-form-item>
         <el-form-item label="包邮门槛">
-          <el-input-number v-model="form.freeShippingThreshold" :min="0" :step="10" />
+          <el-input-number v-model="form.freeShippingThreshold" :min="0" :step="10" :value-on-clear="null" />
         </el-form-item>
         <el-form-item>
           <!-- 审计修复（P1-4）：已有模板时带上 id 走更新，避免每次保存都新建重复记录 -->
-          <el-button type="primary" :loading="saving" @click="saveTemplate">
+          <el-button type="primary" :loading="saving" :disabled="loadFailed" @click="saveTemplate">
             {{ form.id ? '更新模板' : '保存' }}
           </el-button>
           <el-tag v-if="form.id" type="info" style="margin-left: 10px">已加载已有模板（ID: {{ form.id }}）</el-tag>
@@ -49,15 +58,16 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/merchant'
 
 // 审计修复（P1-4）：字段名对齐后端 FreightTemplate（regionRuleJson），并携带 id 支持更新
+const loadFailed = ref(false)
 const form = ref({
   id: null,
   name: '默认运费模板',
   defaultFee: 10,
-  freeShippingThreshold: 99,
+  freeShippingThreshold: null,
   regionRuleJson: '[]'
 })
 const saving = ref(false)
@@ -78,6 +88,7 @@ onMounted(async () => {
 
 // 审计修复（P1-4）：回显商家首条已有模板，保存时带 id 走更新
 async function loadTemplate() {
+  loadFailed.value = false
   try {
     const list = await request.getFreightTemplates()
     const first = Array.isArray(list) ? list[0] : list?.records?.[0]
@@ -85,18 +96,35 @@ async function loadTemplate() {
       form.value.id = first.id ?? null
       form.value.name = first.name || form.value.name
       form.value.defaultFee = Number(first.defaultFee ?? form.value.defaultFee)
-      form.value.freeShippingThreshold = Number(first.freeShippingThreshold ?? form.value.freeShippingThreshold)
+      // #25 L-2：空门槛保持 null，不回填默认 99
+      form.value.freeShippingThreshold =
+        first.freeShippingThreshold === null || first.freeShippingThreshold === undefined
+          ? null
+          : Number(first.freeShippingThreshold)
       form.value.regionRuleJson = first.regionRuleJson || '[]'
     }
   } catch {
-    // 无模板或接口失败：保持默认值，允许商家首次创建
+    // #25 D8-02：加载失败时禁用保存，避免默认表单覆盖已有模板
+    loadFailed.value = true
   }
 }
 
 async function saveTemplate() {
+  if (loadFailed.value) return
   if (!form.value.name || !form.value.name.trim()) {
     ElMessage.warning('请填写模板名称')
     return
+  }
+  const threshold =
+    form.value.freeShippingThreshold === null || form.value.freeShippingThreshold === undefined
+      ? 0
+      : Number(form.value.freeShippingThreshold)
+  if (threshold === 0) {
+    try {
+      await ElMessageBox.confirm('包邮门槛为 0 表示所有订单免运费，确认保存？', '提示', { type: 'warning' })
+    } catch {
+      return
+    }
   }
   saving.value = true
   try {
@@ -104,7 +132,7 @@ async function saveTemplate() {
       id: form.value.id ?? undefined,
       name: form.value.name.trim(),
       defaultFee: form.value.defaultFee,
-      freeShippingThreshold: form.value.freeShippingThreshold,
+      freeShippingThreshold: threshold,
       regionRuleJson: form.value.regionRuleJson
     })
     ElMessage.success(form.value.id ? '更新成功' : '保存成功')
