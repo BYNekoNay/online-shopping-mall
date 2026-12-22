@@ -509,6 +509,13 @@ public class OrderService {
         if (order == null || !order.getShopId().equals(shopId)) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
+        // #25 N-11：同目标重复发货幂等（物流公司/单号一致才视为同一操作）
+        if (order.getStatus() == 2) {
+            if (isSameShipment(orderId, logisticsCompany, trackingNo)) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单已发货，物流信息不一致");
+        }
         if (order.getStatus() != 1) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
@@ -521,6 +528,12 @@ public class OrderService {
                         .eq(Order::getStatus, 1)
         ) > 0;
         if (!updated) {
+            // 并发复查：若已被同参数请求置为已发货，则幂等成功；否则说明状态被其他操作改变
+            Order latest = orderMapper.selectById(orderId);
+            if (latest != null && latest.getStatus() == 2
+                    && isSameShipment(orderId, logisticsCompany, trackingNo)) {
+                return;
+            }
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
 
@@ -560,6 +573,24 @@ public class OrderService {
         logistics.setCreateTime(java.time.LocalDateTime.now());
         logistics.setUpdateTime(java.time.LocalDateTime.now());
         logisticsMapper.insert(logistics);
+    }
+
+    /** #25 N-11：判断订单是否已存在相同物流公司+单号的发货记录。 */
+    private boolean isSameShipment(Long orderId, String logisticsCompany, String trackingNo) {
+        if (logisticsMapper == null) return false;
+        try {
+            com.pzhu.mall.modules.logistics.entity.Logistics existing = logisticsMapper.selectOne(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.logistics.entity.Logistics>()
+                            .eq(com.pzhu.mall.modules.logistics.entity.Logistics::getOrderId, orderId)
+                            .orderByDesc(com.pzhu.mall.modules.logistics.entity.Logistics::getId)
+                            .last("LIMIT 1"));
+            return existing != null
+                    && java.util.Objects.equals(logisticsCompany, existing.getCompany())
+                    && java.util.Objects.equals(trackingNo, existing.getTrackingNo());
+        } catch (Exception e) {
+            log.warn("[订单] 查询发货记录失败 orderId={}", orderId, e);
+            return false;
+        }
     }
 
     /** #18：已审核通过的行级退款订单明细 ID 集合（整单退款无 orderItemId，不在此列）。 */
@@ -604,8 +635,17 @@ public class OrderService {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
 
+        // #25 N-11：已取消订单重复取消幂等成功；其他非待付款状态由 doCancel 失败后复查再抛错
+        if (order.getStatus() != null && order.getStatus() == 5) {
+            return;
+        }
+
         boolean updated = doCancel(order);
         if (!updated) {
+            Order latest = orderMapper.selectById(orderId);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == 5) {
+                return;
+            }
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
     }
@@ -635,12 +675,24 @@ public class OrderService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteOrder(Long userId, Long orderId) {
         Order order = orderMapper.selectById(orderId);
-        if (order == null || Integer.valueOf(1).equals(order.getIsDeleted())) {
+        if (order == null) {
+            // 兼容逻辑删除配置：已软删订单仍用于判断归属与幂等成功
+            try {
+                order = orderMapper.selectByIdIncludeDeleted(orderId);
+            } catch (Exception ignored) {
+                // 单测或旧 mapper 无该能力时按不存在处理
+            }
+        }
+        if (order == null) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在");
         }
         if (!order.getUserId().equals(userId)) {
             // IDOR 防护：非本人订单
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作该订单");
+        }
+        // #25 N-11：本人已删除订单重复删除幂等成功
+        if (Integer.valueOf(1).equals(order.getIsDeleted())) {
+            return;
         }
         if (order.getStatus() != 5 && order.getStatus() != 7) {
             // 审核修正：ErrorCode 无 ORDER_STATUS_ERROR，统一 PARAM_ERROR
@@ -653,6 +705,17 @@ public class OrderService {
                         .eq(Order::getIsDeleted, 0)
         ) > 0;
         if (!updated) {
+            Order latest = orderMapper.selectById(orderId);
+            if (latest == null) {
+                try {
+                    latest = orderMapper.selectByIdIncludeDeleted(orderId);
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+            if (latest != null && Integer.valueOf(1).equals(latest.getIsDeleted())) {
+                return;
+            }
             throw new BusinessException(ErrorCode.PARAM_ERROR, "订单状态已变化，请刷新后重试");
         }
         log.info("[订单] 用户={} 删除订单={}", userId, orderId);
@@ -740,11 +803,15 @@ public class OrderService {
         if (order == null || !order.getUserId().equals(userId)) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
+        // #25 N-11：已收货订单重复确认幂等成功
+        if (order.getStatus() != null && order.getStatus() == 4) {
+            return;
+        }
         if (order.getStatus() != 2) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
 
-        // M6 修复：原子更新，WHERE status=2 防止跳过中间状态
+        // M6 修复：原子更新，WHERE status=2 防止跳过中间状态（红线：2 -> 4）
         boolean updated = orderMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
                         .set(Order::getStatus, 4)
@@ -752,6 +819,10 @@ public class OrderService {
                         .eq(Order::getStatus, 2)
         ) > 0;
         if (!updated) {
+            Order latest = orderMapper.selectById(orderId);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == 4) {
+                return;
+            }
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
         // #18：确认收货同事务回写物流状态=2（已签收）

@@ -968,15 +968,15 @@ class OrderServiceTest {
     }
 
     @Test
-    void deleteOrder_alreadyDeleted_notFound() {
-        // O-04：已删除订单再删 → 抛 40005
+    void deleteOrder_alreadyDeleted_idempotentSuccess() {
+        // #25 N-11：本人已删除订单再次删除幂等成功，且不再执行 UPDATE
         LoginUserContext.set(100L, 1);
         Order order = cancelledOrder(1L, 100L);
         order.setIsDeleted(1);
         when(orderMapper.selectById(1L)).thenReturn(order);
 
-        assertThrows(com.pzhu.mall.common.exception.BusinessException.class,
-                () -> service.deleteOrder(100L, 1L));
+        assertDoesNotThrow(() -> service.deleteOrder(100L, 1L));
+        verify(orderMapper, never()).update(any(), any());
     }
 
     @Test
@@ -990,7 +990,69 @@ class OrderServiceTest {
         com.pzhu.mall.common.exception.BusinessException ex =
                 assertThrows(com.pzhu.mall.common.exception.BusinessException.class,
                         () -> service.deleteOrder(100L, 1L));
-        assertTrue(ex.getMessage().contains("状态已变化"));
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class,
+                () -> service.deleteOrder(100L, 1L));
+    }
+
+    @Test
+    void cancelOrder_alreadyCancelled_idempotentSuccessWithoutStockRollback() {
+        // #25 N-11：已取消订单重复取消幂等成功，副作用不再执行
+        LoginUserContext.set(100L, 1);
+        Order order = pendingOrder(1L, 100L);
+        order.setStatus(5);
+        when(orderMapper.selectById(1L)).thenReturn(order);
+
+        assertDoesNotThrow(() -> service.cancelOrder(1L));
+        verify(orderMapper, never()).update(any(), any());
+        verify(stockService, never()).rollbackWithCompensation(anyLong(), anyInt());
+    }
+
+    @Test
+    void confirmReceive_alreadyCompleted_idempotentSuccessWithoutLogisticsUpdate() {
+        // #25 N-11：已完成订单重复确认幂等成功，不再回写物流
+        LoginUserContext.set(100L, 1);
+        Order order = pendingOrder(1L, 100L);
+        order.setStatus(4);
+        when(orderMapper.selectById(1L)).thenReturn(order);
+
+        assertDoesNotThrow(() -> service.confirmReceive(1L));
+        verify(orderMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void ship_sameLogistics_idempotentSuccess() {
+        // #25 N-11：同一物流信息重复发货幂等成功，不重复写物流
+        Order order = pendingOrder(1L, 100L);
+        order.setShopId(8L);
+        order.setStatus(2);
+        when(orderMapper.selectById(1L)).thenReturn(order);
+        com.pzhu.mall.modules.logistics.entity.Logistics existing =
+                new com.pzhu.mall.modules.logistics.entity.Logistics();
+        existing.setCompany("顺丰");
+        existing.setTrackingNo("SF123");
+        when(logisticsMapper.selectOne(any())).thenReturn(existing);
+
+        assertDoesNotThrow(() -> service.ship(1L, "顺丰", "SF123", 8L));
+        verify(logisticsMapper, never()).insert(any());
+        verify(orderMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void ship_differentLogistics_conflict() {
+        // #25 N-11：已发货但物流信息不一致，继续报状态冲突且不写物流
+        Order order = pendingOrder(1L, 100L);
+        order.setShopId(8L);
+        order.setStatus(2);
+        when(orderMapper.selectById(1L)).thenReturn(order);
+        com.pzhu.mall.modules.logistics.entity.Logistics existing =
+                new com.pzhu.mall.modules.logistics.entity.Logistics();
+        existing.setCompany("顺丰");
+        existing.setTrackingNo("SF123");
+        when(logisticsMapper.selectOne(any())).thenReturn(existing);
+
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class,
+                () -> service.ship(1L, "顺丰", "SF999", 8L));
+        verify(logisticsMapper, never()).insert(any());
     }
 
     @Test

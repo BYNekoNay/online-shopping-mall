@@ -396,10 +396,12 @@ class RefundServiceTest {
 
     @Test
     void audit_repeatAudit_doesNotDoubleDeductSales() {
+        // #25 N-11：同结论重复审核幂等成功，不重复执行副作用
         Refund refund = refund(1L, 5L, 1); // 已通过
         when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
 
-        assertThrows(BusinessException.class, () -> service.audit(1L, true, "重复审核", 8L));
+        assertDoesNotThrow(() -> service.audit(1L, true, "重复审核", 8L));
 
         verify(refundMapper, never()).update(any(), any());
         verify(productMapper, never()).decrementSales(anyLong(), anyInt());
@@ -582,11 +584,32 @@ class RefundServiceTest {
     }
 
     @Test
-    void audit_alreadyAudited_throws() {
+    void audit_alreadyAudited_idempotentSuccess() {
         when(refundMapper.selectById(1L)).thenReturn(refund(1L, 5L, 1)); // 已通过
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        assertDoesNotThrow(() -> service.audit(1L, true, "ok", 8L));
+        verify(refundMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void audit_oppositeDecision_throwsConflict() {
+        // #25 N-11：已通过后改驳回，属于相反目标，必须报错且不执行任何副作用
+        when(refundMapper.selectById(1L)).thenReturn(refund(1L, 5L, 1));
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.audit(1L, false, "ok", 8L));
+        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        verify(refundMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void audit_alreadyAudited_otherShopStillNotFound() {
+        // #25 N-11：幂等成功必须在校验店铺归属之后，越权店铺仍返回 NOT_FOUND
+        when(refundMapper.selectById(1L)).thenReturn(refund(1L, 5L, 1));
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 9L, new BigDecimal("200.00")));
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.audit(1L, true, "ok", 8L));
-        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
     }
 
     @Test

@@ -360,18 +360,23 @@ public class RefundService {
         if (refund == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        if (refund.getStatus() != 0) {
-            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
-        }
 
-        // 校验订单店铺归属
+        // 校验订单店铺归属（必须在幂等返回前完成，防止越权探测退款状态）
         Order order = orderMapper.selectById(refund.getOrderId());
         if (order == null || !order.getShopId().equals(shopId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
 
-        // M7 修复：原子更新，WHERE status=0 防重复审核
+        // #25 N-11：同结论重复审核幂等成功；相反结论仍视为冲突
         int newStatus = Boolean.TRUE.equals(approved) ? 1 : 2;
+        if (refund.getStatus() != null && refund.getStatus() != 0) {
+            if (refund.getStatus() == newStatus) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
+        }
+
+        // M7 修复：原子更新，WHERE status=0 防重复审核
         boolean updated = refundMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Refund>()
                         .set(Refund::getStatus, newStatus)
@@ -380,6 +385,11 @@ public class RefundService {
                         .eq(Refund::getStatus, 0)
         ) > 0;
         if (!updated) {
+            // #25 N-11：并发复查，若已被同结论请求审核完成则幂等成功（不再执行任何资金/库存/积分副作用）
+            Refund latest = refundMapper.selectById(refundId);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == newStatus) {
+                return;
+            }
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
 
