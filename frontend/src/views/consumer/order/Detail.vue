@@ -45,6 +45,7 @@
                 <div>
                   <div class="cell-name">{{ row.productName }}</div>
                   <el-tag v-if="row.isGift" type="warning" size="small">赠品</el-tag>
+                  <el-tag v-if="row.refunded" type="danger" size="small" style="margin-left: 4px">已退款</el-tag>
                 </div>
               </div>
             </template>
@@ -78,7 +79,7 @@
       <el-card class="detail-card" shadow="never">
         <div class="amounts">
           <div class="amount-row">
-            <span>商品金额</span><span>¥{{ order.totalAmount }}</span>
+            <span>商品金额</span><span>¥{{ order.goodsAmount ?? Math.max(0, Number(order.totalAmount || 0) - Number(order.freightAmount || 0)).toFixed(2) }}</span>
           </div>
           <div class="amount-row">
             <span>运费</span><span>¥{{ order.freightAmount }}</span>
@@ -433,8 +434,10 @@ const refundForm = ref({ orderItemId: null, type: 1, reason: '', amount: null })
 const refundMaxAmount = ref(0)
 
 function openRefundDialog() {
-  // 可退款商品：非赠品行
-  refundableItems.value = (order.value.items || []).filter((i) => !i.isGift)
+  // #16：可退款商品：非赠品行且仍有剩余可退金额（已全部退款的行不展示）
+  refundableItems.value = (order.value.items || []).filter(
+    (i) => !i.isGift && !i.refunded && Number(i.refundableAmount ?? 1) > 0
+  )
   const payAmount = Number(order.value.payAmount || 0)
   const remaining = Math.max(
     0,
@@ -442,8 +445,8 @@ function openRefundDialog() {
   )
   const first = refundableItems.value[0]
   if (first) {
-    const itemAmount = Number(first.price) * first.quantity
-    const maxAmount = Math.min(itemAmount, remaining)
+    // 后端 OrderItemVO.refundableAmount：已按订单实付分摊 + 末行尾差计算，与申请校验同口径
+    const maxAmount = Math.max(0, Number(first.refundableAmount ?? 0))
     refundForm.value = { orderItemId: first.id, type: 1, reason: '', amount: maxAmount }
     refundMaxAmount.value = maxAmount
   } else {
@@ -475,12 +478,8 @@ watch(
     }
     const item = refundableItems.value.find((i) => i.id === id)
     if (item) {
-      const payAmount = Number(order.value.payAmount || 0)
-      const remaining = Math.max(
-        0,
-        Number(order.value.remainingRefundableAmount ?? payAmount - Number(order.value.refundedAmount || 0))
-      )
-      const maxAmount = Math.min(Number(item.price) * item.quantity, remaining)
+      // #16：直接使用后端按分摊公式（含最后一行尾差）计算的剩余可退上限
+      const maxAmount = Math.max(0, Number(item.refundableAmount ?? 0))
       refundMaxAmount.value = maxAmount
       refundForm.value.amount = maxAmount
     }

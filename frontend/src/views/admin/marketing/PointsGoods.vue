@@ -9,6 +9,9 @@
         <template #status="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
         </template>
+        <template #goodsType="{ row }">
+          <el-tag :type="row.goodsType === 2 ? 'warning' : 'info'">{{ row.goodsType === 2 ? '优惠券' : '实物' }}</el-tag>
+        </template>
         <template #action="{ row }">
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
           <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
@@ -24,6 +27,22 @@
       @confirm="save"
     >
       <el-form :model="form" label-width="90px">
+        <el-form-item label="商品类型" required>
+          <el-radio-group v-model="form.goodsType">
+            <el-radio :label="1">实物</el-radio>
+            <el-radio :label="2">优惠券</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="form.goodsType === 2" label="绑定优惠券" required>
+          <el-select v-model="form.couponId" placeholder="请选择兑换后发放的优惠券" style="width: 100%">
+            <el-option
+              v-for="c in couponOptions"
+              :key="c.id"
+              :label="`${c.name}（ID: ${c.id}）`"
+              :value="c.id"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="商品名称" required>
           <el-input v-model="form.name" maxlength="100" />
         </el-form-item>
@@ -59,7 +78,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
 import { getPointsGoodsList, createPointsGoods, updatePointsGoods, deletePointsGoods } from '@/api/admin'
+import adminRequest from '@/api/admin'
 
+const couponOptions = ref([])
 const goodsList = ref([])
 const pageNum = ref(1)
 const pageSize = ref(10)
@@ -67,10 +88,11 @@ const total = ref(0)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
 const saving = ref(false)
-const form = ref({ id: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 })
+const form = ref({ id: null, goodsType: 1, couponId: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 })
 
 const goodsColumns = [
   { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
+  { label: '类型', slot: 'goodsType', width: 90 },
   { prop: 'name', label: '商品名称' },
   { prop: 'pointsCost', label: '所需积分', width: 100 },
   { prop: 'stock', label: '库存', width: 80 },
@@ -100,14 +122,22 @@ function handlePageChange(page) {
 
 function openCreate() {
   isEdit.value = false
-  form.value = { id: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 }
+  form.value = { id: null, goodsType: 1, couponId: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 }
   dialogVisible.value = true
 }
 
 function openEdit(row) {
   isEdit.value = true
-  form.value = { ...row }
+  form.value = { goodsType: 1, couponId: null, ...row }
   dialogVisible.value = true
+}
+
+async function loadCouponOptions() {
+  try {
+    couponOptions.value = (await adminRequest.getCoupons()) || []
+  } catch {
+    couponOptions.value = []
+  }
 }
 
 async function save() {
@@ -133,10 +163,17 @@ async function save() {
     ElMessage.warning('图片地址最长 500 字符')
     return
   }
+  const goodsType = form.value.goodsType === 2 ? 2 : 1
+  if (goodsType === 2 && !form.value.couponId) {
+    ElMessage.warning('请选择优惠券类商品绑定的优惠券')
+    return
+  }
   saving.value = true
   try {
     // 仅提交白名单字段
     const payload = {
+      goodsType,
+      couponId: goodsType === 2 ? form.value.couponId : null,
       name,
       image,
       pointsCost: Math.round(pointsCost),
@@ -168,7 +205,10 @@ async function remove(row) {
   } catch {}
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadCouponOptions()
+})
 </script>
 
 <style scoped>

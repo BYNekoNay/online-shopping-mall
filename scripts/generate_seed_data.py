@@ -804,6 +804,9 @@ def build():
         (3, '满500减50元', 2, None, '{"threshold":500,"discount":50}', 300, 60),
         (4, '电脑品类9折券', 3, 1, '{"threshold":100,"rate":0.9,"categoryId":7}', 200, 45),
         (5, '服饰店铺满300减40', 4, 2, '{"threshold":300,"discount":40}', 200, 50),
+        # #24：积分商城兑换专用券（非新人券，绕开新人资格限制；使用门槛 0 实现无门槛）
+        (6, '积分商城10元无门槛券', 2, None, '{"threshold":0,"discount":10}', 500, 60),
+        (7, '积分商城店铺20元无门槛券', 4, 2, '{"threshold":0,"discount":20}', 500, 60),
     ]
     user_coupons = []
     uc_id = 0
@@ -855,12 +858,13 @@ def build():
 
     # ---------------- 积分商城 ----------------
     points_goods = [
-        (1, '10 元无门槛优惠券', '/images/p103.jpg', 500, 200, '兑换后可在领券中心查看'),
-        (2, '定制帆布购物袋', '/images/p107.jpg', 800, 120, '加厚帆布，可重复使用'),
-        (3, '精品挂耳咖啡 10 片装', '/images/p128.jpg', 1200, 80, '阿拉比卡豆烘焙'),
-        (4, '不锈钢保温杯 500ml', '/images/p141.jpg', 1500, 60, '304 不锈钢，12 小时保温'),
-        (5, '玻尿酸补水面膜 5 片', '/images/p145.jpg', 900, 150, '专柜同款小样装'),
-        (6, '店铺 20 元无门槛券', '/images/p121.jpg', 600, 180, '全店铺通用'),
+        # (id, name, image, points_cost, stock, description, goods_type, coupon_id)
+        (1, '10 元无门槛优惠券', '/images/p103.jpg', 500, 200, '兑换后自动发放至我的优惠券', 2, 6),
+        (2, '定制帆布购物袋', '/images/p107.jpg', 800, 120, '加厚帆布，可重复使用', 1, None),
+        (3, '精品挂耳咖啡 10 片装', '/images/p128.jpg', 1200, 80, '阿拉比卡豆烘焙', 1, None),
+        (4, '不锈钢保温杯 500ml', '/images/p141.jpg', 1500, 60, '304 不锈钢，12 小时保温', 1, None),
+        (5, '玻尿酸补水面膜 5 片', '/images/p145.jpg', 900, 150, '专柜同款小样装', 1, None),
+        (6, '店铺 20 元无门槛券', '/images/p121.jpg', 600, 180, '兑换后自动发放至我的优惠券', 2, 7),
     ]
 
     # ---------------- 曝光 / 点击日志 ----------------
@@ -1246,9 +1250,10 @@ def build():
 
     # 积分商城
     w('-- 19. 积分商城商品')
-    w('INSERT INTO `points_goods` (`id`, `name`, `image`, `points_cost`, `stock`, `description`, `status`) VALUES')
-    w(',\n'.join('  (%d, %s, %s, %d, %d, %s, 1)'
-                 % (g[0], q(g[1]), q(g[2]), g[3], g[4], q(g[5])) for g in points_goods) + ';')
+    w('INSERT INTO `points_goods` (`id`, `name`, `image`, `points_cost`, `stock`, `description`, `goods_type`, `coupon_id`, `status`) VALUES')
+    w(',\n'.join('  (%d, %s, %s, %d, %d, %s, %d, %s, 1)'
+                 % (g[0], q(g[1]), q(g[2]), g[3], g[4], q(g[5]), g[6],
+                    str(g[7]) if g[7] is not None else 'NULL') for g in points_goods) + ';')
     w('')
 
     # 行为

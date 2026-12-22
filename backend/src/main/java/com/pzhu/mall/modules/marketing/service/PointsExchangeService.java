@@ -6,12 +6,16 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.mall.common.enums.ErrorCode;
 import com.pzhu.mall.common.exception.BusinessException;
 import com.pzhu.mall.common.result.PageResult;
+import com.pzhu.mall.modules.marketing.entity.Coupon;
 import com.pzhu.mall.modules.marketing.entity.PointsExchangeLog;
 import com.pzhu.mall.modules.marketing.entity.PointsGoods;
 import com.pzhu.mall.modules.marketing.entity.PointsRecord;
+import com.pzhu.mall.modules.marketing.entity.UserCoupon;
+import com.pzhu.mall.modules.marketing.mapper.CouponMapper;
 import com.pzhu.mall.modules.marketing.mapper.PointsExchangeLogMapper;
 import com.pzhu.mall.modules.marketing.mapper.PointsGoodsMapper;
 import com.pzhu.mall.modules.marketing.mapper.PointsRecordMapper;
+import com.pzhu.mall.modules.marketing.mapper.UserCouponMapper;
 import com.pzhu.mall.modules.user.entity.User;
 import com.pzhu.mall.modules.user.mapper.UserMapper;
 import org.slf4j.Logger;
@@ -46,6 +50,12 @@ public class PointsExchangeService {
 
     @Resource
     private UserMapper userMapper;
+
+    @Resource
+    private CouponMapper couponMapper;
+
+    @Resource
+    private UserCouponMapper userCouponMapper;
 
     // ==================== 消费者 ====================
 
@@ -112,6 +122,16 @@ public class PointsExchangeService {
         if (goods.getPointsCost() == null || goods.getPointsCost() <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "兑换商品积分配置异常");
         }
+        // #24：优惠券类商品单次限兑 1 张（同一用户同一券模板仅持有一张，符合 user_coupon 唯一键）
+        boolean couponGoods = Integer.valueOf(2).equals(goods.getGoodsType());
+        if (couponGoods) {
+            if (quantity != 1) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券类商品单次仅可兑换 1 张");
+            }
+            if (goods.getCouponId() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券商品未绑定优惠券模板");
+            }
+        }
         // 安全修复：用 long 计算总积分并做上界校验，禁止 int 溢出为负（此前溢出后 points - 负数 = 加分）
         long costLong = (long) goods.getPointsCost() * quantity;
         if (costLong > Integer.MAX_VALUE) {
@@ -161,7 +181,48 @@ public class PointsExchangeService {
             // 并发重复提交：另一事务已写入同 (userId, requestId) 记录；抛出以回滚本次库存/积分扣减
             throw new BusinessException(ErrorCode.PARAM_ERROR, "已提交过兑换申请，请勿重复操作");
         }
+        // #24：优惠券类商品同事务发放 UserCoupon（任一步失败整体回滚库存/积分/流水）
+        if (couponGoods) {
+            issueCoupon(userId, goods.getCouponId());
+        }
         log.info("[积分商城] 用户={} 兑换商品={} x{} 消耗{}积分", userId, goods.getName(), quantity, cost);
+    }
+
+    /** #24：兑换优惠券类商品时发放一张用户优惠券（原子扣模板库存 + 唯一键防重）。 */
+    private void issueCoupon(Long userId, Long couponId) {
+        Coupon coupon = couponMapper.selectById(couponId);
+        if (coupon == null || Integer.valueOf(1).equals(coupon.getIsDeleted())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "绑定的优惠券不存在或已删除");
+        }
+        if (coupon.getValidTo() == null || LocalDateTime.now().isAfter(coupon.getValidTo())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "绑定的优惠券已过期");
+        }
+        Long owned = userCouponMapper.selectCount(
+                new LambdaQueryWrapper<UserCoupon>()
+                        .eq(UserCoupon::getUserId, userId)
+                        .eq(UserCoupon::getCouponId, couponId));
+        if (owned != null && owned > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "您已持有该优惠券，请勿重复兑换");
+        }
+        int updated = couponMapper.update(null,
+                new LambdaUpdateWrapper<Coupon>()
+                        .setSql("received_count = received_count + 1")
+                        .eq(Coupon::getId, couponId)
+                        .eq(Coupon::getIsDeleted, 0)
+                        .apply("received_count < stock"));
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券库存不足");
+        }
+        UserCoupon uc = new UserCoupon();
+        uc.setUserId(userId);
+        uc.setCouponId(couponId);
+        uc.setStatus(0);
+        uc.setCreateTime(LocalDateTime.now());
+        try {
+            userCouponMapper.insert(uc);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "您已持有该优惠券，请勿重复兑换");
+        }
     }
 
     /** 我的兑换记录。 */
@@ -206,6 +267,24 @@ public class PointsExchangeService {
         if (existing == null || Integer.valueOf(1).equals(existing.getIsDeleted())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "兑换商品不存在");
         }
+        int goodsType = goods.getGoodsType() != null
+                ? goods.getGoodsType()
+                : (existing.getGoodsType() != null ? existing.getGoodsType() : 1);
+        if (goodsType != 1 && goodsType != 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品类型仅支持 1=实物 / 2=优惠券");
+        }
+        Long couponId = goods.getCouponId() != null ? goods.getCouponId() : existing.getCouponId();
+        if (goodsType == 2) {
+            if (couponId == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券类商品必须绑定优惠券");
+            }
+            Coupon coupon = couponMapper.selectById(couponId);
+            if (coupon == null || Integer.valueOf(1).equals(coupon.getIsDeleted())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "绑定的优惠券不存在或已删除");
+            }
+        } else {
+            couponId = null;
+        }
         int deltaStock = goods.getStock() - (existing.getStock() != null ? existing.getStock() : 0);
         // #19：只更新非库存列；库存按本次提交意图的差值原子增减，
         // 避免整行 updateById 用旧快照覆盖并发兑换已扣减的库存
@@ -215,6 +294,8 @@ public class PointsExchangeService {
                 .set(PointsGoods::getImage, goods.getImage())
                 .set(PointsGoods::getDescription, goods.getDescription())
                 .set(PointsGoods::getStatus, goods.getStatus() != null ? goods.getStatus() : existing.getStatus())
+                .set(PointsGoods::getGoodsType, goodsType)
+                .set(PointsGoods::getCouponId, couponId)
                 .eq(PointsGoods::getId, goods.getId())
                 .eq(PointsGoods::getIsDeleted, 0);
         if (deltaStock != 0) {
@@ -259,6 +340,22 @@ public class PointsExchangeService {
         com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(g.getImage(), "商品图片");
         if (g.getDescription() != null && g.getDescription().length() > 500) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "商品描述最长500字符");
+        }
+        int goodsType = g.getGoodsType() == null ? 1 : g.getGoodsType();
+        if (goodsType != 1 && goodsType != 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品类型仅支持 1=实物 / 2=优惠券");
+        }
+        g.setGoodsType(goodsType);
+        if (goodsType == 2) {
+            if (g.getCouponId() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠券类商品必须绑定优惠券");
+            }
+            Coupon coupon = couponMapper.selectById(g.getCouponId());
+            if (coupon == null || Integer.valueOf(1).equals(coupon.getIsDeleted())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "绑定的优惠券不存在或已删除");
+            }
+        } else {
+            g.setCouponId(null);
         }
     }
 }

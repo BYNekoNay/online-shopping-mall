@@ -240,12 +240,15 @@ public class PlatformStatisticsService {
                         .isNotNull(Order::getPayTime)
         );
 
-        // 购物车人数：从购物车表真实统计
-        long cartCount = cartMapper.selectCount(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Cart>()
-                        .ge(Cart::getCreateTime, start)
-                        .lt(Cart::getCreateTime, end)
+        // #17：购物车层改为统计加购行为(type=5)次数，而非购物车表创建时间（避免历史/未浏览加购行造成倒挂）
+        long cartCount = userBehaviorMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserBehavior>()
+                        .eq(UserBehavior::getBehaviorType, 5)
+                        .ge(UserBehavior::getCreateTime, start)
+                        .lt(UserBehavior::getCreateTime, end)
         );
+        // 漏斗单调性兜底：加购次数不得超过浏览次数
+        cartCount = Math.min(cartCount, viewCount);
 
         Map<String, Object> result = new HashMap<>();
         result.put("pv", pv);

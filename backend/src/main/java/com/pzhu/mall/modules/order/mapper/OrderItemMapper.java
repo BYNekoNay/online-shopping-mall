@@ -33,6 +33,9 @@ public interface OrderItemMapper extends BaseMapper<OrderItem> {
             "WHERE o.shop_id = #{shopId} AND o.is_deleted = 0 " +
             "AND o.status IN (1, 2, 4, 6) " +
             "AND (oi.is_gift IS NULL OR oi.is_gift = 0) " +
+            // #17：排除已通过行级退款的明细行（整单退款 status=7 已在上方排除）
+            "AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.order_id = o.id " +
+            "AND r.order_item_id = oi.id AND r.status = 1) " +
             "GROUP BY oi.product_id " +
             "ORDER BY amount DESC " +
             "LIMIT #{limit}")

@@ -64,13 +64,26 @@ public interface OrderMapper extends BaseMapper<Order> {
      * @param since 统计起始时间（含），一般为 N 天前的 00:00:00
      * @return [{statDate: 'yyyy-MM-dd', gmv: BigDecimal, orderCount: Long}]
      */
-    @Select("SELECT DATE_FORMAT(create_time, '%Y-%m-%d') AS statDate, " +
-            "COALESCE(SUM(pay_amount), 0) AS gmv, COUNT(*) AS orderCount " +
-            "FROM orders WHERE is_deleted = 0 AND pay_amount IS NOT NULL " +
-            "AND status IN (1, 2, 4, 6) AND create_time >= #{since} " +
-            "GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d') " +
+    // #17：GMV 趋势冲减已通过退款金额，并排除整单全退(status=7)与软删订单
+    @Select("SELECT DATE_FORMAT(o.create_time, '%Y-%m-%d') AS statDate, " +
+            "COALESCE(SUM(o.pay_amount - COALESCE(r.refunded, 0)), 0) AS gmv, COUNT(*) AS orderCount " +
+            "FROM orders o LEFT JOIN (SELECT order_id, SUM(amount) AS refunded FROM refund WHERE status = 1 GROUP BY order_id) r " +
+            "ON r.order_id = o.id " +
+            "WHERE o.is_deleted = 0 AND o.pay_amount IS NOT NULL " +
+            "AND o.status IN (1, 2, 4, 6) AND o.create_time >= #{since} " +
+            "GROUP BY DATE_FORMAT(o.create_time, '%Y-%m-%d') " +
             "ORDER BY statDate")
     List<Map<String, Object>> selectDailySalesTrend(@Param("since") LocalDateTime since);
+
+    /** #18：查询已发货且物流创建时间早于阈值（待自动确认收货）的订单 ID（游标分页）。 */
+    @Select("SELECT o.id FROM orders o LEFT JOIN logistics l ON l.order_id = o.id " +
+            "WHERE o.status = 2 AND o.is_deleted = 0 " +
+            "AND COALESCE(l.create_time, o.update_time) IS NOT NULL " +
+            "AND COALESCE(l.create_time, o.update_time) <= #{threshold} " +
+            "AND o.id > #{lastId} ORDER BY o.id ASC LIMIT #{limit}")
+    List<Long> selectShippedForAutoConfirmAfterId(@Param("threshold") LocalDateTime threshold,
+                                                  @Param("lastId") Long lastId,
+                                                  @Param("limit") int limit);
 
     /** 第8批 P1：商家销售趋势下推 SQL 分组聚合（按日/周/月桶）。 */
     List<Map<String, Object>> selectSalesBucketsByShop(@Param("shopId") Long shopId,
@@ -79,7 +92,10 @@ public interface OrderMapper extends BaseMapper<Order> {
                                                        @Param("granularity") String granularity);
 
     /** 第8批 P1：管理员用户详情总消费金额下推到 SQL SUM，避免拉取用户全部订单进内存。 */
-    @Select("SELECT COALESCE(SUM(pay_amount), 0) FROM orders " +
-            "WHERE user_id = #{userId} AND is_deleted = 0 AND status IN (1, 2, 4, 6)")
+    // #17：用户累计消费同样冲减已通过退款金额
+    @Select("SELECT COALESCE(SUM(o.pay_amount - COALESCE(r.refunded, 0)), 0) FROM orders o " +
+            "LEFT JOIN (SELECT order_id, SUM(amount) AS refunded FROM refund WHERE status = 1 GROUP BY order_id) r " +
+            "ON r.order_id = o.id " +
+            "WHERE o.user_id = #{userId} AND o.is_deleted = 0 AND o.status IN (1, 2, 4, 6)")
     BigDecimal sumPayAmountByUserId(@Param("userId") Long userId);
 }

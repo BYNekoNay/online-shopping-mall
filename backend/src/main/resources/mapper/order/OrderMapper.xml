@@ -53,36 +53,44 @@
         SELECT
         <choose>
             <when test="granularity == 'week'">
-                DATE_FORMAT(DATE_SUB(create_time, INTERVAL WEEKDAY(create_time) DAY), '%Y-%m-%d')
+                DATE_FORMAT(DATE_SUB(o.create_time, INTERVAL WEEKDAY(o.create_time) DAY), '%Y-%m-%d')
             </when>
             <when test="granularity == 'month'">
-                DATE_FORMAT(create_time, '%Y-%m')
+                DATE_FORMAT(o.create_time, '%Y-%m')
             </when>
             <otherwise>
-                DATE_FORMAT(create_time, '%Y-%m-%d')
+                DATE_FORMAT(o.create_time, '%Y-%m-%d')
             </otherwise>
         </choose>
         AS bucket,
-        COALESCE(SUM(pay_amount), 0) AS amount,
+        <!-- #17：销售统计冲减已通过退款金额（待审核/已拒绝不冲减） -->
+        COALESCE(SUM(o.pay_amount - COALESCE(r.refunded, 0)), 0) AS amount,
         COUNT(*) AS orders
-        FROM orders
-        WHERE shop_id = #{shopId}
-          AND is_deleted = 0
-          AND status IN (1, 2, 4, 6)
-          AND create_time &gt;= #{start}
-          AND create_time &lt; #{end}
+        FROM orders o
+        LEFT JOIN (
+            SELECT order_id, SUM(amount) AS refunded
+            FROM refund WHERE status = 1 GROUP BY order_id
+        ) r ON r.order_id = o.id
+        WHERE o.shop_id = #{shopId}
+          AND o.is_deleted = 0
+          AND o.status IN (1, 2, 4, 6)
+          AND o.create_time &gt;= #{start}
+          AND o.create_time &lt; #{end}
         GROUP BY bucket
         ORDER BY bucket ASC
     </select>
 
+    <!-- #17：GMV 冲减已通过退款金额（退款中为待审核，不冲减；已退款订单 status=7 已被 IN 排除） -->
     <select id="selectAllTotalPayAmount" resultType="java.math.BigDecimal">
-        SELECT COALESCE(SUM(pay_amount), 0)
-        FROM orders
-        WHERE is_deleted = 0
-          AND pay_amount IS NOT NULL
-          <!-- H-15 修复：GMV 仅统计已支付订单（1待发货/2已发货/4已完成/6退款中），
-               排除待付款(0)、已取消(5)、已退款(7)，避免数据虚高 -->
-          AND status IN (1, 2, 4, 6)
+        SELECT COALESCE(SUM(o.pay_amount - COALESCE(r.refunded, 0)), 0)
+        FROM orders o
+        LEFT JOIN (
+            SELECT order_id, SUM(amount) AS refunded
+            FROM refund WHERE status = 1 GROUP BY order_id
+        ) r ON r.order_id = o.id
+        WHERE o.is_deleted = 0
+          AND o.pay_amount IS NOT NULL
+          AND o.status IN (1, 2, 4, 6)
     </select>
 
 </mapper>

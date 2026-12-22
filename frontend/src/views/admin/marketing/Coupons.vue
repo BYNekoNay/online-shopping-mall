@@ -54,8 +54,18 @@
         <el-form-item label="满减门槛" required>
           <el-input-number v-model="form.threshold" :min="0.01" :step="10" :precision="2" />
         </el-form-item>
-        <el-form-item label="减免金额" required>
+        <el-form-item label="优惠方式">
+          <el-radio-group v-model="form.ruleMode">
+            <el-radio label="reduce">满减金额</el-radio>
+            <el-radio label="rate">折扣率</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="form.ruleMode === 'reduce'" label="减免金额" required>
           <el-input-number v-model="form.discount" :min="0.01" :step="1" :precision="2" />
+        </el-form-item>
+        <el-form-item v-else label="折扣率" required>
+          <el-input-number v-model="form.rate" :min="0.01" :max="0.99" :step="0.05" :precision="2" />
+          <span class="rate-hint">如 0.9 表示 9 折</span>
         </el-form-item>
         <el-form-item label="库存">
           <el-input-number v-model="form.stock" :min="0" :step="10" />
@@ -106,6 +116,8 @@ function emptyForm() {
     stock: 100,
     threshold: 100,
     discount: 10,
+    rate: 0.9,
+    ruleMode: 'reduce',
     validFrom: '',
     validTo: ''
   }
@@ -174,7 +186,14 @@ function editRow(row) {
   try {
     const rule = parseApiJsonSafe(row.discountRule || '{}')
     if (rule.threshold != null) form.value.threshold = rule.threshold
-    if (rule.discount != null) form.value.discount = rule.discount
+    // #24：正确回填折扣率券，避免编辑保存后被静默改写成满减规则
+    if (rule.rate != null) {
+      form.value.ruleMode = 'rate'
+      form.value.rate = Number(rule.rate)
+    } else if (rule.discount != null) {
+      form.value.ruleMode = 'reduce'
+      form.value.discount = rule.discount
+    }
     // 第7批 P2-21：保留原始值（字符串雪花 ID），禁止 Number() 强转导致 19 位分类 ID 丢精度
     if (rule.categoryId != null) form.value.categoryId = rule.categoryId
   } catch {
@@ -201,9 +220,16 @@ async function submit() {
     ElMessage.warning('使用门槛必须大于 0')
     return
   }
-  if (!(Number(form.value.discount) > 0)) {
+  if (form.value.ruleMode === 'reduce' && !(Number(form.value.discount) > 0)) {
     ElMessage.warning('减免金额必须大于 0')
     return
+  }
+  if (form.value.ruleMode === 'rate') {
+    const rate = Number(form.value.rate)
+    if (!(rate > 0 && rate < 1)) {
+      ElMessage.warning('折扣率必须在 0 到 1 之间（不含端点）')
+      return
+    }
   }
   if (form.value.type === 3 && !form.value.categoryId) {
     ElMessage.warning('品类券请选择适用分类')
@@ -213,7 +239,13 @@ async function submit() {
     ElMessage.warning('店铺券请选择适用店铺')
     return
   }
-  const rule = { threshold: form.value.threshold, discount: form.value.discount }
+  const rule = { threshold: form.value.threshold }
+  // #24：按模式组装 discount 或 rate，二者互斥
+  if (form.value.ruleMode === 'rate') {
+    rule.rate = Number(form.value.rate)
+  } else {
+    rule.discount = Number(form.value.discount)
+  }
   if (form.value.type === 3) {
     // 品类券：categoryId 写入 discountRule，shopId 不在品类券语义内
     rule.categoryId = form.value.categoryId
@@ -225,6 +257,8 @@ async function submit() {
   }
   delete payload.threshold
   delete payload.discount
+  delete payload.rate
+  delete payload.ruleMode
   delete payload.categoryId
   if (form.value.type !== 4) {
     payload.shopId = null
@@ -276,5 +310,10 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+.rate-hint {
+  margin-left: 8px;
+  color: #909399;
+  font-size: 12px;
 }
 </style>

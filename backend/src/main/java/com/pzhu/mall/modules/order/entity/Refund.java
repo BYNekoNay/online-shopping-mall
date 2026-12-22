@@ -14,6 +14,8 @@ public class Refund {
     private Integer type;
     private String reason;
     private BigDecimal amount;
+    /** #16：行级退款数量（为空/整单表示整单） */
+    private Integer quantity;
     private Integer status;
     private String handleRemark;
     /**
@@ -37,6 +39,8 @@ public class Refund {
     public void setReason(String reason) { this.reason = reason; }
     public BigDecimal getAmount() { return amount; }
     public void setAmount(BigDecimal amount) { this.amount = amount; }
+    public Integer getQuantity() { return quantity; }
+    public void setQuantity(Integer quantity) { this.quantity = quantity; }
     public Integer getStatus() { return status; }
     public void setStatus(Integer status) { this.status = status; }
     public String getHandleRemark() { return handleRemark; }

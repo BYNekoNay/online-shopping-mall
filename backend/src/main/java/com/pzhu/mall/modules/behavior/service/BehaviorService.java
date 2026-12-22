@@ -97,7 +97,7 @@ public class BehaviorService {
      *
      * @param userId       用户ID，未登录传 null
      * @param productId    商品ID
-     * @param behaviorType 1=浏览, 2=收藏, 3=购买, 4=评价
+     * @param behaviorType 1=浏览, 2=收藏, 3=购买, 4=评价, 5=加购
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean record(Long userId, Long productId, Integer behaviorType) {

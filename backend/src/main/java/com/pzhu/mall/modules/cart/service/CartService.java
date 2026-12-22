@@ -42,6 +42,10 @@ public class CartService {
     @Resource
     private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
 
+    /** #17：加购成功记录行为 type=5，供转化漏斗统计（测试环境可为 null） */
+    @Resource
+    private com.pzhu.mall.modules.behavior.service.BehaviorService behaviorService;
+
     /** M-02：单条购物车项的最大购买数量上限 */
     private static final int MAX_CART_QUANTITY = 99;
 
@@ -193,6 +197,7 @@ public class CartService {
         List<Cart> existingRows = cartMapper.selectList(existingRowQuery(userId, cart.getProductId(), cart.getSkuId()));
         if (existingRows != null && !existingRows.isEmpty()) {
             mergeIntoExistingRows(existingRows, cart.getQuantity(), stock, maxAllowed);
+            recordCartAddBehavior(userId, cart.getProductId());
             return;
         }
 
@@ -209,6 +214,17 @@ public class CartService {
                 throw incrementConflictException(stock);
             }
             mergeIntoExistingRows(rows, cart.getQuantity(), stock, maxAllowed);
+        }
+        recordCartAddBehavior(userId, cart.getProductId());
+    }
+
+    /** #17：加购行为埋点 best-effort，失败不影响加购主流程。 */
+    private void recordCartAddBehavior(Long userId, Long productId) {
+        if (behaviorService == null || userId == null || productId == null) return;
+        try {
+            behaviorService.record(userId, productId, 5);
+        } catch (Exception e) {
+            log.warn("[购物车] 加购行为埋点失败 userId={} productId={}", userId, productId, e);
         }
     }
 

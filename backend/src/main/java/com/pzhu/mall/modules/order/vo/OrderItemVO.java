@@ -23,6 +23,10 @@ public class OrderItemVO {
     private String specText;
     /** 该订单项是否已评价（订单详情由 OrderService 批量查 review 表回填，消除前端 N+1 探测） */
     private Boolean reviewed;
+    /** #16：该行剩余可退金额上限（按订单实付分摊并含尾差逻辑），前端退款弹窗直接使用 */
+    private java.math.BigDecimal refundableAmount;
+    /** #18：该行是否已有审核通过的退款（发货清单不包含该行） */
+    private Boolean refunded;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -44,4 +48,8 @@ public class OrderItemVO {
     public void setSpecText(String specText) { this.specText = specText; }
     public Boolean getReviewed() { return reviewed; }
     public void setReviewed(Boolean reviewed) { this.reviewed = reviewed; }
+    public Boolean getRefunded() { return refunded; }
+    public void setRefunded(Boolean refunded) { this.refunded = refunded; }
+    public java.math.BigDecimal getRefundableAmount() { return refundableAmount; }
+    public void setRefundableAmount(java.math.BigDecimal refundableAmount) { this.refundableAmount = refundableAmount; }
 }

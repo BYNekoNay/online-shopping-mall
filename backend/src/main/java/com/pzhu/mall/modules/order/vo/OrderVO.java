@@ -13,6 +13,8 @@ public class OrderVO {
     private String orderNo;
     private Long shopId;
     private String shopName;
+    /** #17：商品金额（不含运费），= totalAmount - freightAmount */
+    private BigDecimal goodsAmount;
     private BigDecimal totalAmount;
     private BigDecimal freightAmount;
     private BigDecimal discountAmount;
@@ -21,6 +23,8 @@ public class OrderVO {
     private BigDecimal pointsDeductAmount;
     private BigDecimal payAmount;
     /** 第10批 P0：已审核通过退款总额 / 剩余可退金额，供前端限制最大可退金额 */
+    /** #18：已通过行级退款（不发货）的商品数量 */
+    private Integer refundedQuantity;
     private BigDecimal refundedAmount;
     private BigDecimal remainingRefundableAmount;
     private Integer status;
@@ -40,6 +44,8 @@ public class OrderVO {
     public void setShopId(Long shopId) { this.shopId = shopId; }
     public String getShopName() { return shopName; }
     public void setShopName(String shopName) { this.shopName = shopName; }
+    public BigDecimal getGoodsAmount() { return goodsAmount; }
+    public void setGoodsAmount(BigDecimal goodsAmount) { this.goodsAmount = goodsAmount; }
     public BigDecimal getTotalAmount() { return totalAmount; }
     public void setTotalAmount(BigDecimal totalAmount) { this.totalAmount = totalAmount; }
     public BigDecimal getFreightAmount() { return freightAmount; }
@@ -54,6 +60,8 @@ public class OrderVO {
     public void setPointsDeductAmount(BigDecimal pointsDeductAmount) { this.pointsDeductAmount = pointsDeductAmount; }
     public BigDecimal getPayAmount() { return payAmount; }
     public void setPayAmount(BigDecimal payAmount) { this.payAmount = payAmount; }
+    public Integer getRefundedQuantity() { return refundedQuantity; }
+    public void setRefundedQuantity(Integer refundedQuantity) { this.refundedQuantity = refundedQuantity; }
     public BigDecimal getRefundedAmount() { return refundedAmount; }
     public void setRefundedAmount(BigDecimal refundedAmount) { this.refundedAmount = refundedAmount; }
     public BigDecimal getRemainingRefundableAmount() { return remainingRefundableAmount; }

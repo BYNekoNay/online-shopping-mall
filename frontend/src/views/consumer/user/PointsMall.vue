@@ -37,6 +37,9 @@
                 </div>
                 <div style="margin-top: 10px; font-weight: 500; font-size: 14px">{{ g.name }}</div>
                 <div style="color: #999; font-size: 12px; margin-top: 4px">{{ g.description || '暂无描述' }}</div>
+                <div style="margin-top: 6px" v-if="g.goodsType === 2">
+                  <el-tag size="small" type="warning">优惠券 · 兑换后自动发券</el-tag>
+                </div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px">
                   <span style="color: #e6a23c; font-weight: bold">{{ g.pointsCost }} 积分</span>
                   <el-tag size="small" :type="g.stock > 0 ? 'success' : 'danger'">库存 {{ g.stock }}</el-tag>

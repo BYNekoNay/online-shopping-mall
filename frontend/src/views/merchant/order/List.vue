@@ -34,6 +34,13 @@
 
       <!-- 发货对话框 -->
       <el-dialog v-model="shipDialogVisible" title="发货" width="500px">
+        <el-alert
+          v-if="shipRefundedQty > 0"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 12px"
+          :title="`已退 ${shipRefundedQty} 件不发，本次仅发出剩余商品`"
+        />
         <el-form :model="shipForm" label-width="100px">
           <el-form-item label="物流公司" required>
             <!-- C-4：物流公司下拉（替代自由输入） -->
@@ -70,6 +77,12 @@
               <template #default="{ row }">{{ row.specText || '-' }}</template>
             </el-table-column>
             <el-table-column prop="quantity" label="数量" width="80" />
+            <el-table-column label="发货" width="110">
+              <template #default="{ row }">
+                <el-tag v-if="row.refunded" type="danger" size="small">已退款不发</el-tag>
+                <span v-else>正常发货</span>
+              </template>
+            </el-table-column>
             <el-table-column label="单价" width="100">
               <template #default="{ row }">¥{{ row.price ?? '0.00' }}</template>
             </el-table-column>
@@ -80,8 +93,8 @@
 
           <!-- 审计修复（P1-6）：金额字段对齐 OrderVO（totalAmount / freightAmount / discountAmount / payAmount） -->
           <el-descriptions :column="2" border style="margin-top: 20px">
-            <el-descriptions-item label="商品总额"
-              >¥{{ selectedOrderDetail.totalAmount ?? '0.00' }}</el-descriptions-item
+            <el-descriptions-item label="商品金额"
+              >¥{{ selectedOrderDetail.goodsAmount ?? Math.max(0, Number(selectedOrderDetail.totalAmount || 0) - Number(selectedOrderDetail.freightAmount || 0)).toFixed(2) }}</el-descriptions-item
             >
             <el-descriptions-item label="运费">¥{{ selectedOrderDetail.freightAmount ?? '0.00' }}</el-descriptions-item>
             <el-descriptions-item label="优惠抵扣"
@@ -125,6 +138,7 @@ const shipDialogVisible = ref(false)
 const shipSubmitting = ref(false)
 const currentOrderId = ref(null)
 const shipForm = ref({ logisticsCompany: '', trackingNo: '' })
+const shipRefundedQty = ref(0)
 const orderDetailDialogVisible = ref(false)
 const selectedOrderDetail = ref(null)
 const currentDetailOrderId = ref(null)
@@ -161,10 +175,18 @@ onMounted(async () => {
   } catch {}
 })
 
-function openShipDialog(order) {
+async function openShipDialog(order) {
   currentOrderId.value = order.orderId
   shipForm.value = { logisticsCompany: '', trackingNo: '' }
+  shipRefundedQty.value = 0
   shipDialogVisible.value = true
+  // #18：加载详情，发货弹窗明示已退款不发货数量
+  try {
+    const detail = await request.getMerchantOrderDetail(order.orderId)
+    shipRefundedQty.value = Number(detail?.refundedQuantity || 0)
+  } catch {
+    shipRefundedQty.value = 0
+  }
 }
 
 async function confirmShip() {

@@ -42,6 +42,14 @@ public class PointsGoodsSaveDTO {
     @Max(value = 1, message = "状态仅支持 0/1")
     private Integer status;
 
+    /** 1=实物 2=优惠券（缺省 1） */
+    @Min(value = 1, message = "商品类型仅支持 1/2")
+    @Max(value = 2, message = "商品类型仅支持 1/2")
+    private Integer goodsType;
+
+    /** 优惠券类商品绑定的优惠券 ID */
+    private Long couponId;
+
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public String getImage() { return image; }
@@ -54,6 +62,10 @@ public class PointsGoodsSaveDTO {
     public void setDescription(String description) { this.description = description; }
     public Integer getStatus() { return status; }
     public void setStatus(Integer status) { this.status = status; }
+    public Integer getGoodsType() { return goodsType; }
+    public void setGoodsType(Integer goodsType) { this.goodsType = goodsType; }
+    public Long getCouponId() { return couponId; }
+    public void setCouponId(Long couponId) { this.couponId = couponId; }
 
     /**
      * 转实体：仅拷贝白名单字段，id / isDeleted / createTime 一律不接收。
@@ -66,6 +78,8 @@ public class PointsGoodsSaveDTO {
         g.setStock(stock);
         g.setDescription(description);
         g.setStatus(status);
+        g.setGoodsType(goodsType);
+        g.setCouponId(couponId);
         return g;
     }
 }

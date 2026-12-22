@@ -31,6 +31,12 @@ public class RefundApplyDTO {
     // 服务层另有等价校验兜底非 Controller 调用方
     @Digits(integer = 8, fraction = 2, message = "退款金额最多保留2位小数")
     private BigDecimal amount;
+    /** #16：行级退款数量（不传默认退该行剩余全部数量；整单退款忽略） */
+    @Min(value = 1, message = "退款数量必须大于0")
+    private Integer quantity;
+
+    public Integer getQuantity() { return quantity; }
+    public void setQuantity(Integer quantity) { this.quantity = quantity; }
 
     public Long getOrderId() { return orderId; }
     public void setOrderId(Long orderId) { this.orderId = orderId; }

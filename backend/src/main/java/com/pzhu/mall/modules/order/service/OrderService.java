@@ -524,16 +524,58 @@ public class OrderService {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
 
+        // #18：部分退款后发货清单排除已退行；全部非赠品行已退则无货可发
+        java.util.Set<Long> refundedItemIds = loadApprovedRefundedItemIds(orderId);
+        java.util.List<com.pzhu.mall.modules.order.entity.OrderItem> shipItems = orderItemMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.OrderItem>()
+                        .eq(com.pzhu.mall.modules.order.entity.OrderItem::getOrderId, orderId));
+        int refundedQty = 0;
+        int remainingQty = 0;
+        if (shipItems != null) {
+            for (com.pzhu.mall.modules.order.entity.OrderItem item : shipItems) {
+                if (Integer.valueOf(1).equals(item.getIsGift())) {
+                    remainingQty += item.getQuantity() != null ? item.getQuantity() : 0;
+                    continue;
+                }
+                if (item.getId() != null && refundedItemIds.contains(item.getId())) {
+                    refundedQty += item.getQuantity() != null ? item.getQuantity() : 0;
+                } else {
+                    remainingQty += item.getQuantity() != null ? item.getQuantity() : 0;
+                }
+            }
+        }
+        if (remainingQty <= 0 && refundedQty > 0) {
+            throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单商品已全部退款，无可发货商品");
+        }
+
         // 写入物流记录
         com.pzhu.mall.modules.logistics.entity.Logistics logistics = new com.pzhu.mall.modules.logistics.entity.Logistics();
         logistics.setOrderId(orderId);
         logistics.setCompany(logisticsCompany);
         logistics.setTrackingNo(trackingNo);
         logistics.setStatus(0); // 0-已发货（与 logistics.status 列注释及 LogisticsQueryService 轨迹口径对齐）
-        logistics.setLastTrackInfo("商家已发货，等待快递揽收");
+        logistics.setLastTrackInfo(refundedQty > 0
+                ? "商家已发货，等待快递揽收（已退款 " + refundedQty + " 件不发货）"
+                : "商家已发货，等待快递揽收");
         logistics.setCreateTime(java.time.LocalDateTime.now());
         logistics.setUpdateTime(java.time.LocalDateTime.now());
         logisticsMapper.insert(logistics);
+    }
+
+    /** #18：已审核通过的行级退款订单明细 ID 集合（整单退款无 orderItemId，不在此列）。 */
+    private java.util.Set<Long> loadApprovedRefundedItemIds(Long orderId) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        if (refundMapper == null || orderId == null) return ids;
+        List<com.pzhu.mall.modules.order.entity.Refund> refunds = refundMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Refund>()
+                        .eq(com.pzhu.mall.modules.order.entity.Refund::getOrderId, orderId)
+                        .eq(com.pzhu.mall.modules.order.entity.Refund::getStatus, 1));
+        if (refunds != null) {
+            for (com.pzhu.mall.modules.order.entity.Refund r : refunds) {
+                if (r.getOrderItemId() != null) ids.add(r.getOrderItemId());
+            }
+        }
+        return ids;
     }
 
     /**
@@ -712,6 +754,38 @@ public class OrderService {
         if (!updated) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
+        // #18：确认收货同事务回写物流状态=2（已签收）
+        markLogisticsSigned(orderId);
+    }
+
+    /** #18：系统自动确认收货（物流签收超时，状态 2 -> 4），幂等静默。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void autoConfirmReceiveBySystem(Long orderId) {
+        Order order = orderMapper.selectById(orderId);
+        if (order == null || order.getStatus() == null || order.getStatus() != 2) {
+            return;
+        }
+        boolean updated = orderMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
+                        .set(Order::getStatus, 4)
+                        .eq(Order::getId, orderId)
+                        .eq(Order::getStatus, 2)
+        ) > 0;
+        if (updated) {
+            markLogisticsSigned(orderId);
+        }
+    }
+
+    /** #18：物流状态机 0已发货 -> 2已签收（并更新轨迹文案）。 */
+    private void markLogisticsSigned(Long orderId) {
+        if (logisticsMapper == null || orderId == null) return;
+        // 使用字符串列 UpdateWrapper，避免非 MyBatis 运行环境（单元测试 mock）缺少 Lambda 缓存
+        logisticsMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.pzhu.mall.modules.logistics.entity.Logistics>()
+                        .set("status", 2)
+                        .set("last_track_info", "已签收")
+                        .set("update_time", LocalDateTime.now())
+                        .eq("order_id", orderId));
     }
 
     /**
@@ -828,8 +902,26 @@ public class OrderService {
         payment.setCallbackTime(LocalDateTime.now());
         payment.setCreateTime(LocalDateTime.now());
         paymentMapper.insert(payment);
-        // 说明：购买行为（behaviorType=3）已在 OrderGroupProcessor.processGroup 下单时记录一次，
-        // 此处不再重复记录（避免同一订单双倍购买行为污染推荐矩阵；赠品行也已在 processGroup 排除）。
+        // #18：购买行为(type=3)移到支付成功后记录（排除赠品，事务提交后 best-effort 执行）
+        if (behaviorService != null && items != null) {
+            final Long payUserId = order.getUserId();
+            final List<Long> purchasedProductIds = new java.util.ArrayList<>();
+            for (com.pzhu.mall.modules.order.entity.OrderItem item : items) {
+                if (Integer.valueOf(1).equals(item.getIsGift())) continue;
+                if (item.getProductId() != null) purchasedProductIds.add(item.getProductId());
+            }
+            if (!purchasedProductIds.isEmpty()) {
+                com.pzhu.mall.common.util.AfterCommitExecutor.run(() -> {
+                    for (Long pid : purchasedProductIds) {
+                        try {
+                            behaviorService.record(payUserId, pid, 3);
+                        } catch (Exception e) {
+                            log.warn("[订单] 支付购买行为埋点失败（不影响支付）orderId={} productId={}", orderId, pid, e);
+                        }
+                    }
+                }, "支付购买行为埋点 orderId=" + orderId);
+            }
+        }
         // 审计修复（P2）：返回真实落库的支付流水号（payment.pay_no = 订单号），
         // 替代 Controller 原先伪造的 "PAY"+currentTimeMillis（对账时查不到该流水号）
         return payment.getPayNo();
@@ -892,12 +984,20 @@ public class OrderService {
         return sums;
     }
 
+    /** #17：商品金额 = 订单总额(商品+运费) - 运费，缺失按 0 处理且不为负 */
+    private static BigDecimal calcGoodsAmount(Order order) {
+        BigDecimal total = order.getTotalAmount() != null ? order.getTotalAmount() : BigDecimal.ZERO;
+        BigDecimal freight = order.getFreightAmount() != null ? order.getFreightAmount() : BigDecimal.ZERO;
+        return total.subtract(freight).max(BigDecimal.ZERO);
+    }
+
     private OrderVO toVO(Order order) {
         OrderVO vo = new OrderVO();
         vo.setOrderId(order.getId());
         vo.setOrderNo(order.getOrderNo());
         vo.setShopId(order.getShopId());
         vo.setTotalAmount(order.getTotalAmount());
+        vo.setGoodsAmount(calcGoodsAmount(order));
         vo.setFreightAmount(order.getFreightAmount());
         vo.setPromotionDiscountAmount(order.getPromotionDiscountAmount());
         vo.setCouponDiscountAmount(order.getCouponDiscountAmount());
@@ -952,6 +1052,86 @@ public class OrderService {
                                     .collect(java.util.stream.Collectors.toList()));
             final java.util.Set<Long> reviewedItemIds = rawReviewedItemIds != null
                     ? rawReviewedItemIds : java.util.Collections.emptySet();
+            // #16/#18：回填已通过行级退款数量、refunded 标识与剩余可退金额上限（与 RefundService 分摊口径一致）
+            java.util.List<com.pzhu.mall.modules.order.entity.Refund> approvedRefunds = refundMapper == null
+                    ? java.util.Collections.emptyList()
+                    : refundMapper.selectList(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Refund>()
+                                    .eq(com.pzhu.mall.modules.order.entity.Refund::getOrderId, order.getId())
+                                    .eq(com.pzhu.mall.modules.order.entity.Refund::getStatus, 1));
+            if (approvedRefunds == null) approvedRefunds = java.util.Collections.emptyList();
+            java.util.Map<Long, Integer> refundedQtyByItem = new java.util.HashMap<>();
+            java.math.BigDecimal approvedTotal = java.math.BigDecimal.ZERO;
+            for (com.pzhu.mall.modules.order.entity.Refund r : approvedRefunds) {
+                if (r.getAmount() != null) approvedTotal = approvedTotal.add(r.getAmount());
+                if (r.getOrderItemId() != null) {
+                    int legacyQty = 0;
+                    for (com.pzhu.mall.modules.order.entity.OrderItem it : items) {
+                        if (r.getOrderItemId().equals(it.getId()) && it.getQuantity() != null) legacyQty = it.getQuantity();
+                    }
+                    int q = (r.getQuantity() != null && r.getQuantity() > 0) ? r.getQuantity() : legacyQty;
+                    refundedQtyByItem.merge(r.getOrderItemId(), q, Integer::sum);
+                }
+            }
+            java.math.BigDecimal payForRefund = order.getPayAmount() != null ? order.getPayAmount() : java.math.BigDecimal.ZERO;
+            final java.math.BigDecimal remainingOverall = payForRefund.subtract(approvedTotal).max(java.math.BigDecimal.ZERO);
+            // 订单分摊分母：totalAmount（商品+运费），缺失时用非赠品行原价 + 运费
+            java.math.BigDecimal denominator = order.getTotalAmount();
+            if (denominator == null || denominator.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                java.math.BigDecimal goods = java.math.BigDecimal.ZERO;
+                for (com.pzhu.mall.modules.order.entity.OrderItem it : items) {
+                    if (Integer.valueOf(1).equals(it.getIsGift())) continue;
+                    if (it.getPrice() != null && it.getQuantity() != null) {
+                        goods = goods.add(it.getPrice().multiply(new java.math.BigDecimal(it.getQuantity())));
+                    }
+                }
+                java.math.BigDecimal freight = order.getFreightAmount() != null ? order.getFreightAmount() : java.math.BigDecimal.ZERO;
+                denominator = goods.add(freight);
+            }
+            int refundedQtyTotal = 0;
+            java.util.Map<Long, Boolean> itemFullyRefunded = new java.util.HashMap<>();
+            java.util.Map<Long, java.math.BigDecimal> itemRefundable = new java.util.HashMap<>();
+            for (com.pzhu.mall.modules.order.entity.OrderItem it : items) {
+                if (it.getId() == null) continue;
+                int totalQty = it.getQuantity() != null ? it.getQuantity() : 0;
+                int refundedQty = refundedQtyByItem.getOrDefault(it.getId(), 0);
+                boolean gift = Integer.valueOf(1).equals(it.getIsGift());
+                if (!gift) refundedQtyTotal += Math.min(refundedQty, totalQty);
+                int remainingQty = Math.max(0, totalQty - refundedQty);
+                itemFullyRefunded.put(it.getId(), totalQty > 0 && remainingQty <= 0);
+                if (gift || remainingQty <= 0 || totalQty <= 0) {
+                    itemRefundable.put(it.getId(), java.math.BigDecimal.ZERO);
+                    continue;
+                }
+                boolean otherRemaining = false;
+                for (com.pzhu.mall.modules.order.entity.OrderItem other : items) {
+                    if (other.getId() == null || other.getId().equals(it.getId())) continue;
+                    if (Integer.valueOf(1).equals(other.getIsGift())) continue;
+                    int otQty = other.getQuantity() != null ? other.getQuantity() : 0;
+                    int oRem = otQty - refundedQtyByItem.getOrDefault(other.getId(), 0);
+                    if (oRem > 0) { otherRemaining = true; break; }
+                }
+                java.math.BigDecimal lineAmount = it.getPrice() != null
+                        ? it.getPrice().multiply(new java.math.BigDecimal(totalQty)) : java.math.BigDecimal.ZERO;
+                java.math.BigDecimal cap;
+                if (denominator.compareTo(java.math.BigDecimal.ZERO) <= 0 || payForRefund.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                    cap = lineAmount.min(remainingOverall);
+                } else {
+                    java.math.BigDecimal fullAllocated = lineAmount.multiply(payForRefund)
+                            .divide(denominator, 2, java.math.RoundingMode.DOWN);
+                    if (!otherRemaining) {
+                        cap = remainingOverall;
+                    } else if (remainingQty < totalQty) {
+                        cap = fullAllocated.multiply(new java.math.BigDecimal(remainingQty))
+                                .divide(new java.math.BigDecimal(totalQty), 2, java.math.RoundingMode.DOWN);
+                    } else {
+                        cap = fullAllocated;
+                    }
+                    cap = cap.min(remainingOverall);
+                }
+                itemRefundable.put(it.getId(), cap.max(java.math.BigDecimal.ZERO));
+            }
+            vo.setRefundedQuantity(refundedQtyTotal);
             vo.setItems(items.stream().map(item -> {
                 OrderItemVO iv = new OrderItemVO();
                 iv.setId(item.getId());
@@ -962,6 +1142,8 @@ public class OrderService {
                 iv.setPrice(item.getPrice());
                 iv.setQuantity(item.getQuantity());
                 iv.setIsGift(item.getIsGift());
+                iv.setRefunded(item.getId() != null && Boolean.TRUE.equals(itemFullyRefunded.get(item.getId())));
+                iv.setRefundableAmount(item.getId() != null ? itemRefundable.get(item.getId()) : java.math.BigDecimal.ZERO);
                 iv.setSpecText(item.getSkuId() != null ? specMap.get(item.getSkuId()) : null);
                 iv.setReviewed(item.getId() != null && reviewedItemIds.contains(item.getId()));
                 return iv;
@@ -1028,6 +1210,7 @@ public class OrderService {
             vo.setOrderNo(order.getOrderNo());
             vo.setShopId(order.getShopId());
             vo.setTotalAmount(order.getTotalAmount());
+            vo.setGoodsAmount(calcGoodsAmount(order));
             vo.setFreightAmount(order.getFreightAmount());
             vo.setPromotionDiscountAmount(order.getPromotionDiscountAmount());
             vo.setCouponDiscountAmount(order.getCouponDiscountAmount());

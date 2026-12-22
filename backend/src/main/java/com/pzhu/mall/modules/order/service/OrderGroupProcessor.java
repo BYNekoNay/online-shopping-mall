@@ -302,37 +302,8 @@ public class OrderGroupProcessor {
             couponService.markUsed(dto.getUserCouponId(), order.getId(), userId);
         }
 
-        // 记录购买行为
-        // M-06 修复：行为埋点为 best-effort，失败不应回滚订单事务
-        // M-01 修复：排除赠品行（is_gift=1），避免赠品商品被记为"购买"污染推荐矩阵
-        // 审计修复（P0-5）：behaviorService.record 自身标注 @Transactional，会加入外层订单事务；
-        //   其内部异常把外层事务标记 rollbackOnly，此处 catch 吞掉后提交时仍抛 UnexpectedRollbackException。
-        //   改为注册 afterCommit 回调：埋点在订单事务提交后执行，异常绝不污染订单事务。
-        List<Long> purchaseProductIds = new ArrayList<>();
-        for (OrderItem oi : orderItems) {
-            if (oi.getIsGift() != null && oi.getIsGift() == 1) {
-                continue;
-            }
-            if (oi.getProductId() != null) {
-                purchaseProductIds.add(oi.getProductId());
-            }
-        }
-        if (!purchaseProductIds.isEmpty()) {
-            final Long trackUserId = userId;
-            final Long trackOrderId = order.getId();
-            Runnable trackPurchase = () -> {
-                for (Long pid : purchaseProductIds) {
-                    try {
-                        behaviorService.record(trackUserId, pid, 3);
-                    } catch (Exception e) {
-                        log.warn("[订单] 购买行为埋点失败（不影响订单）orderId={} productId={}", trackOrderId, pid, e);
-                    }
-                }
-            };
-            // 事务提交后埋点（无活动事务时 AfterCommitExecutor 直接执行）
-            com.pzhu.mall.common.util.AfterCommitExecutor.run(trackPurchase,
-                    "购买行为埋点 orderId=" + trackOrderId);
-        }
+        // #18：购买行为(type=3)改在 OrderService.pay 支付成功后记录，下单阶段不再埋点
+        // （避免未支付/已取消订单进入推荐购买矩阵）
 
         // 在事务内删除已提交的购物车项
         // M-07 修复：购物车清理为 best-effort，失败不应回滚订单事务
@@ -361,6 +332,9 @@ public class OrderGroupProcessor {
         vo.setOrderNo(order.getOrderNo());
         vo.setShopId(order.getShopId());
         vo.setTotalAmount(order.getTotalAmount());
+        java.math.BigDecimal gaTotal = order.getTotalAmount() != null ? order.getTotalAmount() : java.math.BigDecimal.ZERO;
+        java.math.BigDecimal gaFreight = order.getFreightAmount() != null ? order.getFreightAmount() : java.math.BigDecimal.ZERO;
+        vo.setGoodsAmount(gaTotal.subtract(gaFreight).max(java.math.BigDecimal.ZERO));
         vo.setFreightAmount(order.getFreightAmount());
         vo.setPromotionDiscountAmount(order.getPromotionDiscountAmount());
         vo.setCouponDiscountAmount(order.getCouponDiscountAmount());

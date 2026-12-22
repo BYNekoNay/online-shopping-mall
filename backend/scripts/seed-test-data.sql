@@ -731,7 +731,9 @@ INSERT INTO `coupon` (`id`, `name`, `type`, `shop_id`, `discount_rule`, `valid_f
   (2, '满200减20元', 2, NULL, '{"threshold":200,"discount":20}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 500, 6),
   (3, '满500减50元', 2, NULL, '{"threshold":500,"discount":50}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 300, 5),
   (4, '电脑品类9折券', 3, 1, '{"threshold":100,"rate":0.9,"categoryId":7}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 200, 4),
-  (5, '服饰店铺满300减40', 4, 2, '{"threshold":300,"discount":40}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 200, 3);
+  (5, '服饰店铺满300减40', 4, 2, '{"threshold":300,"discount":40}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 200, 3),
+  (6, '积分商城10元无门槛券', 2, NULL, '{"threshold":0,"discount":10}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 500, 0),
+  (7, '积分商城店铺20元无门槛券', 4, 2, '{"threshold":0,"discount":20}', DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 500, 0);
 
 -- 17. 用户优惠券
 INSERT INTO `user_coupon` (`id`, `user_id`, `coupon_id`, `status`, `use_time`, `related_order_id`, `create_time`) VALUES
@@ -774,13 +776,13 @@ INSERT INTO `promotion` (`name`, `type`, `rule_json`, `scope`, `scope_id`, `star
   ('已结束 数码8折活动', 1, '{"discountPercent":0.8}', 'SHOP', 1, DATE_SUB(NOW(), INTERVAL 40 DAY), DATE_SUB(NOW(), INTERVAL 10 DAY), 0);
 
 -- 19. 积分商城商品
-INSERT INTO `points_goods` (`id`, `name`, `image`, `points_cost`, `stock`, `description`, `status`) VALUES
-  (1, '10 元无门槛优惠券', '/images/p103.jpg', 500, 200, '兑换后可在领券中心查看', 1),
-  (2, '定制帆布购物袋', '/images/p107.jpg', 800, 120, '加厚帆布，可重复使用', 1),
-  (3, '精品挂耳咖啡 10 片装', '/images/p128.jpg', 1200, 80, '阿拉比卡豆烘焙', 1),
-  (4, '不锈钢保温杯 500ml', '/images/p141.jpg', 1500, 60, '304 不锈钢，12 小时保温', 1),
-  (5, '玻尿酸补水面膜 5 片', '/images/p145.jpg', 900, 150, '专柜同款小样装', 1),
-  (6, '店铺 20 元无门槛券', '/images/p121.jpg', 600, 180, '全店铺通用', 1);
+INSERT INTO `points_goods` (`id`, `name`, `image`, `points_cost`, `stock`, `description`, `goods_type`, `coupon_id`, `status`) VALUES
+  (1, '10 元无门槛优惠券', '/images/p103.jpg', 500, 200, '兑换后自动发放至我的优惠券', 2, 6, 1),
+  (2, '定制帆布购物袋', '/images/p107.jpg', 800, 120, '加厚帆布，可重复使用', 1, NULL, 1),
+  (3, '精品挂耳咖啡 10 片装', '/images/p128.jpg', 1200, 80, '阿拉比卡豆烘焙', 1, NULL, 1),
+  (4, '不锈钢保温杯 500ml', '/images/p141.jpg', 1500, 60, '304 不锈钢，12 小时保温', 1, NULL, 1),
+  (5, '玻尿酸补水面膜 5 片', '/images/p145.jpg', 900, 150, '专柜同款小样装', 1, NULL, 1),
+  (6, '店铺 20 元无门槛券', '/images/p121.jpg', 600, 180, '兑换后自动发放至我的优惠券', 2, 7, 1);
 
 -- 20. 用户行为（1 浏览 / 2 收藏 / 3 购买 / 4 评价）
 INSERT INTO `user_behavior` (`user_id`, `product_id`, `behavior_type`, `behavior_weight`, `create_time`) VALUES

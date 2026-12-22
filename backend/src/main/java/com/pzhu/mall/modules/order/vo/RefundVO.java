@@ -13,6 +13,7 @@ public class RefundVO {
     private Integer type;
     private String reason;
     private BigDecimal amount;
+    private Integer quantity;
     private Integer status;
     private String handleRemark;
     private java.time.LocalDateTime createTime;
@@ -29,6 +30,8 @@ public class RefundVO {
     public void setReason(String reason) { this.reason = reason; }
     public BigDecimal getAmount() { return amount; }
     public void setAmount(BigDecimal amount) { this.amount = amount; }
+    public Integer getQuantity() { return quantity; }
+    public void setQuantity(Integer quantity) { this.quantity = quantity; }
     public Integer getStatus() { return status; }
     public void setStatus(Integer status) { this.status = status; }
     public String getHandleRemark() { return handleRemark; }
