@@ -28,6 +28,9 @@ public class AdminCategoryController {
     @Resource
     private CategoryMapper categoryMapper;
 
+    @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
     @Operation(summary = "分类列表")
     @GetMapping
     public Result<List<Category>> list() {
@@ -39,6 +42,7 @@ public class AdminCategoryController {
     @Operation(summary = "新增分类")
     @PostMapping
     public Result<Long> create(@Validated @RequestBody CategoryDTO dto) {
+        if (idempotencyService != null) idempotencyService.check("category", com.pzhu.mall.security.LoginUserContext.getCurrentUserId());
         // H-04 修复：使用 DTO 接收，禁止注入 id/isDeleted/createTime 等服务端字段（Mass Assignment）
         if (dto.getIcon() != null) {
             com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getIcon(), "分类图标");

@@ -30,6 +30,9 @@ public class AdminPointsGoodsController {
     @Resource
     private OperationLogService operationLogService;
 
+    @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
     @Operation(summary = "兑换商品列表（管理端）")
     @GetMapping
     public Result<PageResult<PointsGoods>> list(@RequestParam(defaultValue = "1") Integer pageNum,
@@ -40,6 +43,7 @@ public class AdminPointsGoodsController {
     @Operation(summary = "创建兑换商品")
     @PostMapping
     public Result<Void> create(@Validated @RequestBody PointsGoodsSaveDTO dto) {
+        if (idempotencyService != null) idempotencyService.check("points-goods", LoginUserContext.getCurrentUserId());
         // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
         pointsExchangeService.create(dto.toEntity());
         operationLogService.record(LoginUserContext.getCurrentUserId(), "创建积分商品", dto.getName());

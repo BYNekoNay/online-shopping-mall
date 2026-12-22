@@ -52,6 +52,9 @@ public class UserController {
     private com.pzhu.mall.security.RefreshTokenService refreshTokenService;
 
     @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
+    @Resource
     private com.pzhu.mall.security.JwtUtil jwtUtil;
 
     @Operation(summary = "刷新令牌（refresh 单次轮换，旧 refresh 立即失效）")
@@ -187,6 +190,7 @@ public class UserController {
     @PostMapping("/user/addresses")
     public Result<Long> addAddress(@Validated @RequestBody com.pzhu.mall.modules.user.dto.AddressDTO dto) {
         Long userId = LoginUserContext.getCurrentUserId();
+        if (idempotencyService != null) idempotencyService.check("address", userId);
         Long id = addressService.add(userId, dto);
         return Result.success(id);
     }

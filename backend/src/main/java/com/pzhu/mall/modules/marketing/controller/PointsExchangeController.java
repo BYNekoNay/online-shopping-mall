@@ -59,7 +59,8 @@ public class PointsExchangeController {
         @NotNull(message = "商品ID不能为空")
         private Long goodsId;
         private Integer quantity;
-        // F-13 修复：客户端幂等请求 ID（同一兑换意图重试时复用同一值）
+        // #25 N-06：requestId 必填，服务端强制幂等
+        @javax.validation.constraints.NotBlank(message = "requestId 不能为空")
         @javax.validation.constraints.Size(max = 64, message = "requestId 最长64字符")
         private String requestId;
         public Long getGoodsId() { return goodsId; }

@@ -18,10 +18,15 @@ public class RecommendExposureDTO {
     @NotNull(message = "productIds 不能为空")
     private java.util.List<Long> productIds;
 
+    /** #25 N-09：整批曝光请求幂等 ID（重发时复用同一值，服务端 Redis SET NX 去重） */
+    private String requestId;
+
     public Long getUserId() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
     public java.util.List<Long> getProductIds() { return productIds; }
     public void setProductIds(java.util.List<Long> productIds) { this.productIds = productIds; }
+    public String getRequestId() { return requestId; }
+    public void setRequestId(String requestId) { this.requestId = requestId; }
 }

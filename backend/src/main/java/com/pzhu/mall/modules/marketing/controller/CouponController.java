@@ -33,6 +33,9 @@ public class CouponController {
     private CouponService couponService;
 
     @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
+    @Resource
     private UserCouponMapper userCouponMapper;
 
     @Resource
@@ -121,6 +124,7 @@ public class CouponController {
     @RequireRole(3)
     @PostMapping("/admin/coupons")
     public Result<Void> create(@org.springframework.validation.annotation.Validated @RequestBody CouponSaveDTO dto) {
+        if (idempotencyService != null) idempotencyService.check("coupon", LoginUserContext.getCurrentUserId());
         // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted / receivedCount
         couponService.create(dto.toEntity());
         return Result.success();

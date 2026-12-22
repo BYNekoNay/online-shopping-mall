@@ -23,14 +23,18 @@
         </div>
       </header>
       <main class="content-body">
-        <router-view />
+        <!-- #25 D8-06：状态查询失败独立错误态 + 重试，不回退渲染空表 -->
+        <el-alert v-if="merchantStore.statusError" title="店铺状态加载失败，请重试" type="error" :closable="false" style="margin-bottom: 16px">
+          <el-button size="small" type="primary" :loading="statusLoading" @click="refreshStatus">重试</el-button>
+        </el-alert>
+        <router-view v-else />
       </main>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useMerchantStore } from '@/store/merchant'
@@ -91,11 +95,19 @@ const redirectMap = {
   3: '/merchant/apply-pending'
 }
 
-onMounted(async () => {
-  if (shopStatus.value === -1) {
+const statusLoading = ref(false)
+async function refreshStatus() {
+  statusLoading.value = true
+  try {
     await merchantStore.fetchApplyStatus()
+  } finally {
+    statusLoading.value = false
   }
-  // 第8批 P2：状态跳转统一由下方 watch(shopStatus) 处理，避免首次挂载时重复 router.replace
+}
+
+onMounted(async () => {
+  // #25 D8-06：直达任意商家子路由均先校验店铺状态（包括已冻结/禁用商家）
+  await refreshStatus()
 })
 
 watch(shopStatus, (newStatus) => {

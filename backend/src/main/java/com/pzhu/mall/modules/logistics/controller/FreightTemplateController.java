@@ -37,6 +37,9 @@ public class FreightTemplateController {
     @Resource
     private com.pzhu.mall.modules.order.mapper.OrderMapper orderMapper;
 
+    @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
     // ==================== 商家端 ====================
 
     @Operation(summary = "运费模板列表（商家）")
@@ -51,6 +54,7 @@ public class FreightTemplateController {
     @RequireRole(2)
     @PostMapping("/merchant/freight-templates")
     public Result<Void> merchantSave(@org.springframework.validation.annotation.Validated @RequestBody FreightTemplateDTO dto) {
+        if (idempotencyService != null) idempotencyService.check("freight-template", com.pzhu.mall.security.LoginUserContext.getCurrentUserId());
         // #25 L-9：金额最多两位小数，拒绝超精度入参
         requireMoneyScale(dto.getDefaultFee(), "默认运费");
         requireMoneyScale(dto.getFreeShippingThreshold(), "包邮门槛");

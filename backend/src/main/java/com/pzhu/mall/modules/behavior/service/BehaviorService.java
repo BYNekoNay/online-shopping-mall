@@ -285,6 +285,26 @@ public class BehaviorService {
         List<Long> productIds = dto.getProductIds();
         log.info("[推荐-曝光] 用户={} 来源={} 商品数={}",
                 userId, source, productIds != null ? productIds.size() : 0);
+        // #25 N-09：整批曝光请求幂等（同一用户同一 requestId 短窗口内只落库一次）
+        String exposureRequestId = dto.getRequestId();
+        if (exposureRequestId != null && !exposureRequestId.isBlank() && stringRedisTemplate != null) {
+            String rid = exposureRequestId.trim();
+            if (rid.length() > 64) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "requestId 最长64字符");
+            }
+            try {
+                String dedupeKey = RedisKeyPrefix.RECOMMEND + ":exposure:req:"
+                        + (userId == null ? "anon" : userId) + ":" + rid;
+                Boolean first = stringRedisTemplate.opsForValue()
+                        .setIfAbsent(dedupeKey, "1", Duration.ofMinutes(10));
+                if (Boolean.FALSE.equals(first)) {
+                    log.info("[推荐-曝光] 重复请求已忽略 用户={} requestId={}", userId, rid);
+                    return;
+                }
+            } catch (Exception e) {
+                log.warn("[推荐-曝光] 幂等键写入失败，降级放行 用户={} requestId={}", userId, rid, e);
+            }
+        }
         if (productIds == null || productIds.isEmpty()) {
             return;
         }

@@ -43,6 +43,9 @@ import java.util.Objects;
 @RequireRole(2)
 public class MerchantProductController {
 
+    @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MerchantProductController.class);
 
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON_MAPPER =
@@ -240,6 +243,7 @@ public class MerchantProductController {
     @Operation(summary = "发布商品")
     @PostMapping
     public Result<ProductVO> create(@Validated @RequestBody CreateProductDTO dto) {
+        if (idempotencyService != null) idempotencyService.check("product", com.pzhu.mall.security.LoginUserContext.getCurrentUserId());
         validatePriceScale(dto);
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);

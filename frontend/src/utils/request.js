@@ -37,6 +37,14 @@ service.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  // #25 N-05：创建类 POST 自动附带幂等请求 ID（重试复用同一 config，不会重复生成）
+  if (String(config.method || '').toLowerCase() === 'post' && !config.headers['X-Request-Id']) {
+    const rid =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    config.headers['X-Request-Id'] = rid
+  }
   return config
 })
 

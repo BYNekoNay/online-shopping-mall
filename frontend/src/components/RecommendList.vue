@@ -201,11 +201,16 @@ function hasToken() {
 }
 
 /** 上报推荐位曝光（每批仅一次，仅登录用户）。 */
+// #25 N-09：整批曝光请求携带稳定 requestId，失败重发复用同一 ID 由服务端去重
+let exposureRequestId = ''
 function reportExposure() {
   if (exposed.value || !hasToken() || !list.value || list.value.length === 0) return
   exposed.value = true
   const productIds = list.value.map((i) => i.productId)
-  recommendExposure({ source: source(), productIds }).catch(() => {})
+  if (!exposureRequestId) {
+    exposureRequestId = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  }
+  recommendExposure({ source: source(), productIds, requestId: exposureRequestId }).catch(() => {})
 }
 
 /** IntersectionObserver：推荐区域进入视口比例 ≥30% 才上报曝光（真实可见才算曝光）。

@@ -30,6 +30,9 @@ public class AdminPromotionController {
     @Resource
     private OperationLogService operationLogService;
 
+    @Resource
+    private com.pzhu.mall.common.idempotency.IdempotencyService idempotencyService;
+
     @Operation(summary = "促销活动列表（管理端）")
     @GetMapping
     public Result<List<Promotion>> list() {
@@ -40,6 +43,7 @@ public class AdminPromotionController {
     @Operation(summary = "创建促销活动")
     @PostMapping
     public Result<Void> create(@Validated @RequestBody PromotionSaveDTO dto) {
+        if (idempotencyService != null) idempotencyService.check("promotion", LoginUserContext.getCurrentUserId());
         // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
         promotionService.create(dto.toEntity());
         operationLogService.record(LoginUserContext.getCurrentUserId(), "创建促销活动", dto.getName());

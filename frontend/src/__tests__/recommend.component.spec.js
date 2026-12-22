@@ -94,10 +94,13 @@ describe('RecommendList 埋点（F-T11~12）', () => {
     await flushPromises()
 
     expect(recommendExposureMock).toHaveBeenCalledTimes(1)
-    expect(recommendExposureMock).toHaveBeenCalledWith({
-      source: 'home-guess',
-      productIds: [10, 20]
-    })
+    expect(recommendExposureMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'home-guess',
+        productIds: [10, 20],
+        requestId: expect.any(String)
+      })
+    )
     wrapper.unmount()
   })
 
@@ -106,10 +109,13 @@ describe('RecommendList 埋点（F-T11~12）', () => {
     const wrapper = mountList({ mode: 'similar', productId: 10 })
     await flushPromises()
 
-    expect(recommendExposureMock).toHaveBeenCalledWith({
-      source: 'product-similar',
-      productIds: [30]
-    })
+    expect(recommendExposureMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'product-similar',
+        productIds: [30],
+        requestId: expect.any(String)
+      })
+    )
     wrapper.unmount()
   })
 
@@ -145,10 +151,13 @@ describe('RecommendList 埋点（F-T11~12）', () => {
     await flushPromises()
 
     expect(getHistoryRecommendationsMock).toHaveBeenCalledTimes(1)
-    expect(recommendExposureMock).toHaveBeenCalledWith({
-      source: 'home-history',
-      productIds: [40]
-    })
+    expect(recommendExposureMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'home-history',
+        productIds: [40],
+        requestId: expect.any(String)
+      })
+    )
     wrapper.unmount()
   })
 
@@ -160,10 +169,13 @@ describe('RecommendList 埋点（F-T11~12）', () => {
     await flushPromises()
 
     expect(getPurchaseRecommendationsMock).toHaveBeenCalledTimes(1)
-    expect(recommendExposureMock).toHaveBeenCalledWith({
-      source: 'home-purchase',
-      productIds: [50]
-    })
+    expect(recommendExposureMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'home-purchase',
+        productIds: [50],
+        requestId: expect.any(String)
+      })
+    )
     wrapper.unmount()
   })
 })
