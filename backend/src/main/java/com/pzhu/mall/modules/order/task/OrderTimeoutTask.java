@@ -45,11 +45,24 @@ public class OrderTimeoutTask {
     @Value("${mall.order.timeout-minutes:30}")
     private int timeoutMinutes;
 
+    /** #22：管理端系统配置优先，未配置时回退 application.yml 的 @Value 默认值。 */
+    @Resource
+    private com.pzhu.mall.modules.admin.service.SystemConfigService systemConfigService;
+
     @Scheduled(cron = "0 * * * * ?")
     public void cancelTimeoutOrders() {
+        int effectiveTimeoutMinutes = timeoutMinutes > 0 ? timeoutMinutes : 30;
+        if (systemConfigService != null) {
+            try {
+                effectiveTimeoutMinutes = systemConfigService.getPositiveInt(
+                        "order.timeout.minutes", effectiveTimeoutMinutes);
+            } catch (Exception e) {
+                log.warn("[订单超时] 读取系统配置失败，回退默认值 {} 分钟", effectiveTimeoutMinutes, e);
+            }
+        }
         // H-9 修复：阈值仅在此处计算一次（原实现 Java 与 SQL 各减一次 timeoutMinutes，
         // 订单在配置超时时间的一半即被取消）
-        LocalDateTime threshold = LocalDateTime.now().minusMinutes(timeoutMinutes);
+        LocalDateTime threshold = LocalDateTime.now().minusMinutes(effectiveTimeoutMinutes);
         // 审计修复（P0-1）：主键游标分页（id > lastId ORDER BY id ASC），
         // 原实现用同一条"前 100 条"SQL 循环取批：整批订单被 Redis 取消锁跳过（其他实例处理中）
         // 或取消异常时批次不推进、查询结果不变 → 死循环。

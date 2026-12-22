@@ -95,17 +95,17 @@ onMounted(async () => {
     const data = await request.listConfig()
     if (data && typeof data === 'object') {
       // 第9批 P2：空串/非法值不覆盖默认配置
-      const mallName = data['mall.name']
+      const mallName = data['site.name']
       form.value = {
         name: typeof mallName === 'string' && mallName.trim() ? mallName : form.value.name,
-        orderTimeout: parseConfigInt(data['order.timeout'], form.value.orderTimeout, 10, 1440),
+        orderTimeout: parseConfigInt(data['order.timeout.minutes'], form.value.orderTimeout, 10, 1440),
         recommendRefreshHours: parseConfigInt(
           data['recommend.refresh.hours'],
           form.value.recommendRefreshHours,
           1,
           168
         ),
-        logisticsTimeout: parseConfigInt(data['logistics.timeout'], form.value.logisticsTimeout, 1, 30)
+        logisticsTimeout: parseConfigInt(data['logistics.timeout.seconds'], form.value.logisticsTimeout, 1, 30)
       }
     }
   } catch {
@@ -125,8 +125,8 @@ async function saveConfig() {
   saving.value = true
   try {
     const payload = form.value
-    await request.updateConfig('mall.name', { value: String(payload.name).trim(), description: '平台名称' })
-    await request.updateConfig('order.timeout', {
+    await request.updateConfig('site.name', { value: String(payload.name).trim(), description: '平台名称' })
+    await request.updateConfig('order.timeout.minutes', {
       value: String(Math.round(payload.orderTimeout)),
       description: '订单超时时间（分钟）'
     })
@@ -134,7 +134,7 @@ async function saveConfig() {
       value: String(Math.round(payload.recommendRefreshHours)),
       description: '推荐结果刷新周期（小时）'
     })
-    await request.updateConfig('logistics.timeout', {
+    await request.updateConfig('logistics.timeout.seconds', {
       value: String(Math.round(payload.logisticsTimeout)),
       description: '物流查询超时（秒）'
     })

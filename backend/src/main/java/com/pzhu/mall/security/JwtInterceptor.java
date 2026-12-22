@@ -21,6 +21,8 @@ public class JwtInterceptor implements HandlerInterceptor {
     private static final String[] WHITE_LIST = {
             "/api/auth/register",
             "/api/auth/login",
+            "/api/auth/refresh",
+            "/api/auth/logout",
             "/api/recommend/guess-you-like",
             "/api/recommend/similar/",
             "/api/promotions/active",

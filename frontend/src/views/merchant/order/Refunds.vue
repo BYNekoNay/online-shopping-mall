@@ -40,7 +40,7 @@
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
             <el-tag
-              :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : row.status === 3 ? 'info' : 'danger'"
+              :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : 'danger'"
             >
               {{ statusMap[row.status] }}
             </el-tag>
@@ -132,7 +132,7 @@ const auditSubmitting = ref(false)
 const currentRefundId = ref(null)
 const currentRefund = ref(null)
 const auditForm = ref({ approved: true, handleRemark: '' })
-const statusMap = { 0: '待审核', 1: '已通过', 2: '已拒绝', 3: '已退款' }
+const statusMap = { 0: '待审核', 1: '已通过', 2: '已拒绝' }
 
 // 审计修复（P0-13）：分页状态（后端返回 PageResult）
 const pageNum = ref(1)

@@ -36,9 +36,7 @@
         <el-menu-item index="/admin/logs">
           <el-icon><Document /></el-icon><span>操作日志</span>
         </el-menu-item>
-        <el-menu-item index="/admin/dicts">
-          <el-icon><List /></el-icon><span>数据字典</span>
-        </el-menu-item>
+        <!-- #22：数据字典入口已下线，订单状态等文案由前后端枚举硬编码维护，物流公司统一走 logistics_company -->
         <el-menu-item index="/admin/config">
           <el-icon><Setting /></el-icon><span>系统配置</span>
         </el-menu-item>
@@ -80,7 +78,6 @@ import {
   Star,
   Van,
   Document,
-  List,
   Setting
 } from '@element-plus/icons-vue'
 
@@ -99,7 +96,6 @@ const BREADCRUMB_MAP = {
   'points-goods': '积分商城',
   'logistics-companies': '物流公司',
   logs: '操作日志',
-  dicts: '数据字典',
   config: '系统配置'
 }
 const breadcrumbLabel = computed(() => {

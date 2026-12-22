@@ -249,7 +249,7 @@ CREATE TABLE IF NOT EXISTS `refund` (
   `reason` VARCHAR(255) NOT NULL,
   `amount` DECIMAL(10,2) NOT NULL COMMENT '申请退款金额',
   `quantity` INT DEFAULT NULL COMMENT '行级退款数量（为空/整单表示整单；#16）',
-  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0-待审核，1-审核通过，2-审核拒绝，3-已退款',
+  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0-待审核，1-审核通过（含已退款），2-审核拒绝',
   `prev_order_status` TINYINT DEFAULT NULL COMMENT '申请退款前的订单状态（审核拒绝时还原）',
   `handle_remark` VARCHAR(255) DEFAULT NULL,
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -485,16 +485,9 @@ INSERT IGNORE INTO `category` (`id`, `parent_id`, `name`, `sort`) VALUES
 (10, 2, '女装', 2),
 (11, 2, '运动鞋', 3);
 
--- 物流公司字典
-INSERT IGNORE INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
-('LOGISTICS_COMPANY', 'SF', '顺丰速运', 1),
-('LOGISTICS_COMPANY', 'YTO', '圆通速递', 2),
-('LOGISTICS_COMPANY', 'ZTO', '中通快递', 3),
-('LOGISTICS_COMPANY', 'STO', '申通快递', 4),
-('LOGISTICS_COMPANY', 'YD', '韵达快递', 5),
-('LOGISTICS_COMPANY', 'HTKY', '百世快递', 6);
-
--- 订单状态字典
+-- #22：物流公司以 logistics_company 表为唯一数据源（商家发货下拉/管理端物流公司页），
+-- 不再向 dict 写入 LOGISTICS_COMPANY，避免同一份数据两处维护产生口径不一致。
+-- 订单状态字典仅作后台历史展示；业务文案由前后端枚举硬编码维护（数据字典管理入口已下线）。
 INSERT IGNORE INTO `dict` (`dict_type`, `dict_key`, `dict_value`, `sort`) VALUES
 ('ORDER_STATUS', '0', '待付款', 1),
 ('ORDER_STATUS', '1', '待发货', 2),

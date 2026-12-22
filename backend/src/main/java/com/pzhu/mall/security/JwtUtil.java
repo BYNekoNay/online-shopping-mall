@@ -18,6 +18,14 @@ public class JwtUtil {
     @Value("${jwt.expire-seconds}")
     private long expireSeconds;
 
+    /*
+     * #9：access token 有效期硬上限（默认 30 分钟），无需修改 application.yml 红线文件即可缩短故障窗口。
+     * 最终有效期为 min(expire-seconds, accessExpireSeconds)；生产 expire-seconds=7天 → 实际 30 分钟。
+     * 存量 7 天旧令牌过渡策略：自然过期（最长 7 天），新登录/刷新签发的均为 30 分钟短令牌。
+     */
+    @Value("${jwt.access-expire-seconds:1800}")
+    private long accessExpireSeconds = 1800L;
+
     private Key key;
 
     @PostConstruct
@@ -33,11 +41,14 @@ public class JwtUtil {
 
     public String generateToken(Long userId, int role) {
         long now = System.currentTimeMillis();
+        long ttl = (expireSeconds > 0 && accessExpireSeconds > 0)
+                ? Math.min(expireSeconds, accessExpireSeconds)
+                : expireSeconds;
         return Jwts.builder()
                 .setSubject(String.valueOf(userId))
                 .claim("role", role)
                 .setIssuedAt(new Date(now))
-                .setExpiration(new Date(now + expireSeconds * 1000))
+                .setExpiration(new Date(now + ttl * 1000))
                 .signWith(key, SignatureAlgorithm.HS256)
                 .compact();
     }

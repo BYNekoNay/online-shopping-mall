@@ -48,12 +48,46 @@ public class UserController {
     @Resource
     private com.pzhu.mall.security.TokenBlacklistService tokenBlacklistService;
 
-    @Operation(summary = "退出登录（吊销当前 JWT）")
-    @RequireRole({1, 2, 3})
+    @Resource
+    private com.pzhu.mall.security.RefreshTokenService refreshTokenService;
+
+    @Resource
+    private com.pzhu.mall.security.JwtUtil jwtUtil;
+
+    @Operation(summary = "刷新令牌（refresh 单次轮换，旧 refresh 立即失效）")
+    @PostMapping("/auth/refresh")
+    public Result<LoginVO> refresh(@RequestBody(required = false) java.util.Map<String, String> body) {
+        String refreshToken = body == null ? null : body.get("refreshToken");
+        Long userId = refreshTokenService == null ? null : refreshTokenService.consume(refreshToken);
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        User user = userMapper.selectOne(
+                new LambdaQueryWrapper<User>().eq(User::getId, userId).eq(User::getIsDeleted, 0));
+        if (user == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
+        }
+        LoginVO vo = new LoginVO();
+        vo.setToken(jwtUtil.generateToken(user.getId(), user.getRole()));
+        vo.setRefreshToken(refreshTokenService != null ? refreshTokenService.issue(user.getId()) : null);
+        vo.setUserId(user.getId());
+        vo.setRole(user.getRole());
+        vo.setNickname(user.getNickname());
+        return Result.success(vo);
+    }
+
+    @Operation(summary = "退出登录（吊销当前 JWT 与 refresh token）")
     @PostMapping("/auth/logout")
-    public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+    public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader,
+                               @RequestHeader(value = "X-Refresh-Token", required = false) String refreshToken) {
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             tokenBlacklistService.revoke(authHeader.substring(7));
+        }
+        if (refreshToken != null && !refreshToken.isBlank() && refreshTokenService != null) {
+            refreshTokenService.revoke(refreshToken);
         }
         return Result.success();
     }
@@ -67,6 +101,10 @@ public class UserController {
         userService.changePassword(userId, dto.getOldPassword(), dto.getNewPassword());
         // 第11批 P1：记录改密时间，使该用户其他设备/泄露的旧 JWT 同时失效
         tokenBlacklistService.markPasswordChanged(userId);
+        // #9：改密后吊销该用户全部 refresh token 链
+        if (refreshTokenService != null) {
+            refreshTokenService.revokeAllForUser(userId);
+        }
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             tokenBlacklistService.revoke(authHeader.substring(7));
         }
@@ -104,6 +142,7 @@ public class UserController {
         }
         LoginVO vo = new LoginVO();
         vo.setToken(token);
+        vo.setRefreshToken(refreshTokenService != null ? refreshTokenService.issue(user.getId()) : null);
         vo.setUserId(user.getId());
         vo.setRole(user.getRole());
         vo.setNickname(user.getNickname());

@@ -93,7 +93,7 @@ describe('request response interceptor (real)', () => {
     expect(err.code).toBe(20002)
     expect(messageErrorMock).toHaveBeenCalledWith('账号已被禁用，请联系客服')
     expect(logoutMock).toHaveBeenCalled()
-    expect(pushMock).toHaveBeenCalledWith('/login')
+    expect(pushMock).toHaveBeenCalledWith(expect.objectContaining({ path: '/login' }))
   })
 
   it('业务错误把错误码挂到 Error 上供页面按码处理', async () => {

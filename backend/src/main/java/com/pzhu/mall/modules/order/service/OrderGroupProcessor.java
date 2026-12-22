@@ -57,6 +57,10 @@ public class OrderGroupProcessor {
     @Resource
     private SkuMapper skuMapper;
 
+    /** #22：下单校验分类启用状态（测试手工装配可为 null，做空保护）。 */
+    @Resource
+    private com.pzhu.mall.modules.product.mapper.CategoryMapper categoryMapper;
+
     @Resource
     private FreightService freightService;
 
@@ -107,6 +111,15 @@ public class OrderGroupProcessor {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "商品数量必须大于0");
             }
             Product product = productMapper.selectById(item.getProductId());
+            // #22：禁用/已删除分类下商品禁止下单
+            if (product != null && product.getCategoryId() != null && categoryMapper != null) {
+                com.pzhu.mall.modules.product.entity.Category category =
+                        categoryMapper.selectById(product.getCategoryId());
+                if (category != null && (Integer.valueOf(1).equals(category.getIsDeleted())
+                        || !Integer.valueOf(1).equals(category.getStatus()))) {
+                    throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER, "该商品所属分类已停用");
+                }
+            }
             Sku sku = item.getSkuId() != null ? skuMapper.selectById(item.getSkuId()) : null;
             // C-1 修复：计价前校验 SKU 与商品的绑定关系（纵深防御，此处是单价最终决定点）。
             // skuId 非空但 SKU 不存在或归属其他商品时显式抛错，禁止静默回退商品价
@@ -159,6 +172,8 @@ public class OrderGroupProcessor {
                 Sku giftSku = skuMapper.selectById(gift.giftSkuId());
                 Product giftProduct = productMapper.selectById(gift.giftProductId());
                 boolean valid = giftSku != null && giftProduct != null
+                        && (categoryMapper == null || giftProduct.getCategoryId() == null
+                            || isCategoryEnabled(giftProduct.getCategoryId()))
                         && giftProduct.getIsDeleted() != null && giftProduct.getIsDeleted() == 0
                         && gift.giftProductId().equals(giftSku.getProductId())
                         // 第7批 P2-10：赠品必须归属当前下单店铺且处于上架状态
@@ -326,6 +341,15 @@ public class OrderGroupProcessor {
 
         result.add(buildOrderVO(order));
         return result;
+    }
+
+    private boolean isCategoryEnabled(Long categoryId) {
+        if (categoryMapper == null || categoryId == null) {
+            return true;
+        }
+        com.pzhu.mall.modules.product.entity.Category category = categoryMapper.selectById(categoryId);
+        return category == null || (!Integer.valueOf(1).equals(category.getIsDeleted())
+                && Integer.valueOf(1).equals(category.getStatus()));
     }
 
     /**

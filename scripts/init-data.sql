@@ -14,16 +14,16 @@ VALUES (
     '测试用户',
     1,
     1,
-    100
+    0
 );
 
 -- 系统配置初始数据
 INSERT IGNORE INTO `system_config` (`config_key`, `config_value`, `description`)
 VALUES
-    ('site_name', '智慧商城', '网站名称'),
-    ('order_timeout_minutes', '30', '订单超时取消时间（分钟）'),
-    ('recommend_refresh_interval', '86400', '推荐结果刷新间隔（秒），默认1天'),
-    ('upload_max_size', '10485760', '上传文件大小限制（字节），默认10MB')
+    ('site.name', '智慧商城', '网站名称'),
+    ('order.timeout.minutes', '30', '订单超时取消时间（分钟）'),
+    ('recommend.refresh.hours', '24', '推荐结果刷新周期（小时）'),
+    ('logistics.timeout.seconds', '3', '物流查询超时（秒）')
 ON DUPLICATE KEY UPDATE `config_value` = VALUES(`config_value`);
 
 -- 优惠券示例（discount_rule 格式与 CouponService 解析逻辑一致：{threshold, discount}）
@@ -43,8 +43,9 @@ INSERT IGNORE INTO `logistics_company` (`name`, `code`, `sort`, `status`) VALUES
     ('顺丰速运', 'SF', 1, 1),
     ('圆通速递', 'YTO', 2, 1),
     ('中通快递', 'ZTO', 3, 1),
-    ('韵达快递', 'YD', 4, 1),
-    ('邮政EMS', 'EMS', 5, 1);
+    ('申通快递', 'STO', 4, 1),
+    ('韵达快递', 'YD', 5, 1),
+    ('百世快递', 'HTKY', 6, 1);
 
 -- C-1 积分商城商品种子数据
 INSERT IGNORE INTO `points_goods` (`name`, `image`, `points_cost`, `stock`, `description`, `status`) VALUES

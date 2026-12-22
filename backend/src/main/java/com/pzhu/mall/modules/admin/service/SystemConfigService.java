@@ -42,6 +42,21 @@ public class SystemConfigService {
         return systemConfigMapper.selectValueByKey(key);
     }
 
+    /** #22：读取正整数配置，缺失/非法时返回默认值。 */
+    public int getPositiveInt(String key, int defaultValue) {
+        try {
+            String value = get(key);
+            if (value == null || value.trim().isEmpty()) {
+                return defaultValue;
+            }
+            int parsed = Integer.parseInt(value.trim());
+            return parsed > 0 ? parsed : defaultValue;
+        } catch (Exception e) {
+            log.warn("[系统配置] 读取整数配置失败 key={}，使用默认值 {}", key, defaultValue);
+            return defaultValue;
+        }
+    }
+
     /**
      * 第10批 P0：管理端单 key 查询，敏感配置非空时返回脱敏占位符。
      * 内部业务读取统一调用 {@link #get(String)} 获取明文。

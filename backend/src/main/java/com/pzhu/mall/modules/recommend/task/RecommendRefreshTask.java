@@ -49,6 +49,12 @@ public class RecommendRefreshTask {
 
     private final RedissonClient redissonClient;
 
+    /** #22：推荐刷新周期优先读取系统配置 recommend.refresh.hours（默认 24 小时）。 */
+    @javax.annotation.Resource
+    private com.pzhu.mall.modules.admin.service.SystemConfigService systemConfigService;
+
+    private static final String LAST_REFRESH_KEY = RedisKeyPrefix.RECOMMEND + ":task:last-refresh";
+
     public RecommendRefreshTask(RecommendCalculateService recommendCalculateService,
                                 RecommendService recommendService,
                                 StringRedisTemplate stringRedisTemplate,
@@ -62,10 +68,14 @@ public class RecommendRefreshTask {
     }
 
     /**
-     * 每天凌晨 2 点刷新推荐结果。
+     * #22：每小时检查一次是否达到配置的刷新周期（recommend.refresh.hours，默认 24 小时），
+     * 达到周期才执行全量刷新，避免原 cron 写死凌晨 2 点导致管理端配置不生效。
      */
-    @Scheduled(cron = "0 0 2 * * ?")
+    @Scheduled(cron = "0 0 * * * ?")
     public void refresh() {
+        if (shouldSkipByConfiguredInterval()) {
+            return;
+        }
         log.info("[推荐-定时任务] 开始执行推荐结果刷新");
         // 审计修复（P1-6）：改用 Redisson 分布式锁（带持有者标识 + watchdog 续期）
         if (!tryLock()) {
@@ -84,11 +94,42 @@ public class RecommendRefreshTask {
             // R-05 修复：全量重算后清理用户推荐 ZSet 缓存（mall:recommend:{userId}），
             // 否则旧缓存最长 24h 陈旧（"准实时"名不副实）。similar/hot 键不在此范围。
             evictUserRecommendCaches();
+            markRefreshedNow();
             log.info("[推荐-定时任务] 推荐结果刷新完成");
         } catch (Exception e) {
             log.error("[推荐-定时任务] 推荐结果刷新失败", e);
         } finally {
             unlock();
+        }
+    }
+
+    /**
+     * #22：系统配置刷新周期判定。仅当注入 SystemConfigService 时生效；
+     * Redis 不可用时保守返回 false（本次照常刷新），避免故障导致长期不刷新。
+     */
+    private boolean shouldSkipByConfiguredInterval() {
+        if (systemConfigService == null) {
+            return false;
+        }
+        try {
+            int hours = systemConfigService.getPositiveInt("recommend.refresh.hours", 24);
+            String last = stringRedisTemplate.opsForValue().get(LAST_REFRESH_KEY);
+            if (last == null || last.isBlank()) {
+                return false;
+            }
+            long lastMs = Long.parseLong(last.trim());
+            return System.currentTimeMillis() - lastMs < hours * 3600_000L;
+        } catch (Exception e) {
+            log.warn("[推荐-定时任务] 刷新周期配置/上次刷新时间读取失败，本次按默认周期执行", e);
+            return false;
+        }
+    }
+
+    private void markRefreshedNow() {
+        try {
+            stringRedisTemplate.opsForValue().set(LAST_REFRESH_KEY, String.valueOf(System.currentTimeMillis()));
+        } catch (Exception e) {
+            log.warn("[推荐-定时任务] 写入上次刷新时间失败（不影响本次刷新结果）", e);
         }
     }
 

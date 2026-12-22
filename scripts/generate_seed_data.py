@@ -26,6 +26,7 @@ import os
 import random
 import re
 import sys
+from decimal import Decimal, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_SQL = os.path.join(ROOT, 'backend', 'scripts', 'seed-test-data.sql')
@@ -582,6 +583,49 @@ def build():
     for a in address_rows:
         addr_of_user.setdefault(a[1], a)
 
+    # ---------------- 促销（全部 SHOP 级：后端 validatePromotion 仅支持 SHOP） ----------------
+    # 审计修复（P1-16②）：原 2 条 GLOBAL 促销违反后端约束（scope 仅 SHOP + scopeId 必填），
+    # 管理端编辑/新建会被 400 拒绝，促销计价也永远匹配不到；现全部绑定有效营业店铺（1~5）。
+    # #21：提前定义供订单种子按在售活动取最大优惠，与计价代码保持一致。
+    gift_product = 145
+    gift_sku = skus_of_product[gift_product][0]
+    promotions = [
+        ('数码店新人专享 满99减10', 2, '{"threshold":99,"reduce":10}', 'SHOP', 1,
+         ago(days=10), ahead(days=20), 1),
+        ('美妆店限时 满299减30', 2, '{"threshold":299,"reduce":30}', 'SHOP', 5,
+         ago(days=5), ahead(days=15), 1),
+        ('数码店满1000减100', 2, '{"threshold":1000,"reduce":100}', 'SHOP', 1,
+         ago(days=7), ahead(days=23), 1),
+        ('服饰店满200减30', 2, '{"threshold":200,"reduce":30}', 'SHOP', 2,
+         ago(days=7), ahead(days=23), 1),
+        ('美妆店满199送面膜', 3,
+         '{"threshold":199,"giftProductId":%d,"giftSkuId":%d,"giftQuantity":1}' % (gift_product, gift_sku),
+         'SHOP', 5, ago(days=3), ahead(days=27), 1),
+        ('已结束 数码8折活动', 1, '{"discountPercent":0.8}', 'SHOP', 1,
+         ago(days=40), ago(days=10), 0),
+    ]
+
+    # #21：运费模板参数（与下方 freight_template 输出保持同一份数据）
+    freight_threshold = {1: 4999.00, 2: 199.00, 3: 99.00, 4: 199.00, 5: 199.00, 6: 199.00}
+    freight_default = {1: 12.00, 2: 10.00, 3: 8.00, 4: 10.00, 5: 10.00, 6: 10.00}
+    freight_region_fee = {'华东': 8.0, '华南': 10.0, '华北': 10.0, '华中': 10.0,
+                          '西南': 12.0, '西北': 15.0, '东北': 15.0, '港澳台': 30.0}
+    province_region = {
+        '北京': '华北', '天津': '华北', '河北': '华北', '山西': '华北', '内蒙古': '华北',
+        '上海': '华东', '江苏': '华东', '浙江': '华东', '安徽': '华东', '福建': '华东',
+        '江西': '华东', '山东': '华东', '广东': '华南', '广西': '华南', '海南': '华南',
+        '河南': '华中', '湖北': '华中', '湖南': '华中', '重庆': '西南', '四川': '西南',
+        '贵州': '西南', '云南': '西南', '西藏': '西南', '陕西': '西北', '甘肃': '西北',
+        '青海': '西北', '宁夏': '西北', '新疆': '西北', '辽宁': '东北', '吉林': '东北',
+        '黑龙江': '东北',
+    }
+    active_price_promos = []
+    for p in promotions:
+        if p[7] != 1 or p[1] != 2:
+            continue
+        rule = json.loads(p[2])
+        active_price_promos.append((p[4], float(rule.get('threshold', 0)), float(rule.get('reduce', 0))))
+
     # ---------------- 订单 ----------------
     status_plan = ([0] * 4 + [1] * 6 + [2] * 8 + [3] * 8 + [4] * 16 + [5] * 5 + [6] * 3 + [7] * 2)
     random.shuffle(status_plan)
@@ -603,8 +647,14 @@ def build():
     refund_id = 0
     review_id = 0
     pr_id = 0
-    # 第6批 P1-17：记录真实产生优惠券抵扣的订单，供 user_coupon(status=1) 绑定 related_order_id
-    coupon_orders_by_user = {}
+    # #21：记录每个用券订单实际核销的券模板，稍后反向生成 user_coupon(status=1) 并绑定订单
+    used_coupon_rows = []
+    used_coupon_owner_keys = set()
+    coupon_templates = {
+        2: (200.0, 20.0, None),
+        3: (500.0, 50.0, None),
+        5: (300.0, 40.0, 2),
+    }
 
     for idx, status in enumerate(status_plan):
         uid = random.choice(order_users)
@@ -643,21 +693,53 @@ def build():
                 'price': float(sku_price), 'quantity': qty, 'is_gift': 0,
                 'create': create_expr,
             })
-        freight = 0.0 if goods >= 199 else 10.0
+        addr = addr_of_user[uid]
+        # #21：运费按店铺运费模板（满额门槛 + 收货省份大区价）计算
+        prov_name = addr[4]
+        prov_short = prov_name
+        for suffix in ('壮族自治区', '回族自治区', '维吾尔自治区', '自治区', '特别行政区', '省', '市'):
+            if prov_short.endswith(suffix) and len(prov_short) > len(suffix):
+                prov_short = prov_short[:-len(suffix)]
+                break
+        threshold = freight_threshold[shop_id]
+        if goods >= threshold:
+            freight = 0.0
+        else:
+            region = province_region.get(prov_short)
+            freight = freight_region_fee[region] if region else freight_default[shop_id]
+
+        # #21：促销按在售有效活动取最大满减
         promo_discount = 0.0
-        if shop_id == 1 and goods >= 1000:
-            promo_discount = 100.0
-        elif shop_id == 2 and goods >= 200:
-            promo_discount = 30.0
-        coupon_discount = 20.0 if (random.random() < 0.25 and goods >= 200) else 0.0
-        if coupon_discount > 0:
-            coupon_orders_by_user.setdefault(uid, []).append(order_id)
+        for p_shop, p_threshold, p_reduce in active_price_promos:
+            if p_shop == shop_id and goods >= p_threshold:
+                promo_discount = max(promo_discount, p_reduce)
+
+        # #21：用券订单从真实券模板中选择满足门槛的一张，后续写入已核销 user_coupon
+        coupon_discount = 0.0
+        coupon_cid = None
+        if status not in (0, 5) and random.random() < 0.25:
+            candidates = []
+            for cid, (c_threshold, c_discount, c_shop) in coupon_templates.items():
+                if (uid, cid) in used_coupon_owner_keys:
+                    continue
+                if goods >= c_threshold and (c_shop is None or c_shop == shop_id):
+                    candidates.append((c_discount, cid))
+            if candidates:
+                coupon_discount, coupon_cid = max(candidates)
+                used_coupon_owner_keys.add((uid, coupon_cid))
         points_deduct = 0.0
         total = goods + freight
         discount = promo_discount + coupon_discount + points_deduct
         pay_amount = max(total - discount, 0.0)
-
-        addr = addr_of_user[uid]
+        # 订单金额统一保留两位小数，避免浮点尾差
+        goods = round(goods, 2)
+        freight = round(freight, 2)
+        promo_discount = round(promo_discount, 2)
+        coupon_discount = round(coupon_discount, 2)
+        points_deduct = round(points_deduct, 2)
+        total = round(goods + freight, 2)
+        discount = round(promo_discount + coupon_discount + points_deduct, 2)
+        pay_amount = round(max(total - discount, 0.0), 2)
         snapshot = ('{"receiver":"%s","phone":"%s","province":"%s","city":"%s","district":"%s","detail":"%s"}'
                     % (addr[2], addr[3], addr[4], addr[5], addr[6], addr[7]))
 
@@ -665,6 +747,9 @@ def build():
         paid = status not in (0, 5)
         pay_type = random.choice([1, 2]) if paid else None
         pay_expr = ago(days=max(day_ago, 0), hours=0, minutes=random.randint(5, 50)) if paid else None
+        if coupon_cid is not None and pay_expr is not None:
+            used_coupon_rows.append((uid, order_id, coupon_cid, coupon_discount,
+                                     pay_expr, ago(days=day_ago + 7)))
 
         orders.append({
             'id': order_id, 'order_no': order_no, 'user_id': uid, 'shop_id': shop_id,
@@ -683,18 +768,20 @@ def build():
                 'amount': pay_amount, 'pay_type': pay_type, 'status': 1,
                 'callback': pay_expr, 'create': pay_expr,
             })
-            # 下单获取积分
-            pr_id += 1
-            points_records.append({
-                'id': pr_id, 'user_id': uid, 'change': int(pay_amount // 10),
-                'type': 1, 'order_id': order_id, 'create': pay_expr,
-            })
+            # #21：下单获取积分 1:1（HALF_UP），与 PointsService.settleEarn 一致
+            earn_points = int(Decimal(str(pay_amount)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            if earn_points > 0:
+                pr_id += 1
+                points_records.append({
+                    'id': pr_id, 'user_id': uid, 'change': earn_points,
+                    'type': 1, 'order_id': order_id, 'create': pay_expr,
+                })
 
-        if status in (2, 3, 4):
+        if status in (2, 3, 4, 6, 7):
             lg_id += 1
             company, code = random.choice([('顺丰速运', 'SF'), ('圆通速递', 'YTO'),
                                            ('中通快递', 'ZTO'), ('韵达快递', 'YD')])
-            lg_status = {2: 0, 3: 2, 4: 2}[status]
+            lg_status = 0 if status == 2 else 2
             track = {0: '【%s】快件已发出，正在揽收' % addr[5],
                      2: '【%s】已签收，签收人：本人' % addr[5]}[lg_status]
             logistics.append({
@@ -708,7 +795,8 @@ def build():
             refunds.append({
                 'id': refund_id, 'order_id': order_id, 'order_item_id': None, 'type': 2,
                 'reason': '商品与预期不符，申请退货退款', 'amount': pay_amount,
-                'status': 0 if status == 6 else 3,
+                # #21：废弃 status=3 双口径，已退款订单的退款单统一用 status=1（审核通过）
+                'status': 0 if status == 6 else 1,
                 'handle': None if status == 6 else '审核通过，款项已原路退回',
                 'create': ago(days=day_ago, hours=2),
                 # 第6批 P1-17：对齐 V4 的 refund.prev_order_status（申请退款前的订单状态快照）
@@ -718,11 +806,13 @@ def build():
         # 审计修复（P1-16①）：仅"已退款(status=7)"才产生积分扣回流水，且 type 统一为 3（扣回）。
         # 原实现把 status=6（待审核退款）也提前扣分，并错用 type=4，导致退款未通过就先扣用户积分。
         if status == 7:
-            pr_id += 1
-            points_records.append({
-                'id': pr_id, 'user_id': uid, 'change': -int(pay_amount // 10),
-                'type': 3, 'order_id': order_id, 'create': ago(days=day_ago, hours=3),
-            })
+            earn_points = int(Decimal(str(pay_amount)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            if earn_points > 0:
+                pr_id += 1
+                points_records.append({
+                    'id': pr_id, 'user_id': uid, 'change': -earn_points,
+                    'type': 3, 'order_id': order_id, 'create': ago(days=day_ago, hours=3),
+                })
 
         # 购买行为（已支付订单）
         if paid and status != 7:
@@ -810,51 +900,30 @@ def build():
     ]
     user_coupons = []
     uc_id = 0
+    seen_uc = set()
+    # #21：用券订单一一绑定已核销 user_coupon(status=1, related_order_id=订单)
+    for uid, oid, cid, c_discount, use_expr, create_expr in used_coupon_rows:
+        if (uid, cid) in seen_uc:
+            continue
+        seen_uc.add((uid, cid))
+        uc_id += 1
+        user_coupons.append((uc_id, uid, cid, 1, use_expr, oid, create_expr))
     for uid in consumer_ids[:20]:
         for cid in random.sample([1, 2, 3, 4, 5], random.randint(1, 2)):
+            if (uid, cid) in seen_uc:
+                continue
+            seen_uc.add((uid, cid))
             uc_id += 1
             # 第6批 P1-17：先生成 create_time（相对现在的分钟偏移），use_time 必须严格晚于 create_time
             create_minutes = random.randint(600, 35 * 1440)
             create_expr = ago(minutes=create_minutes)
-            used_orders = coupon_orders_by_user.get(uid, [])
-            status = 1 if (used_orders and random.random() < 0.3) else 0
-            if status == 1:
-                # 差额必须 >= 1 分钟：ago(minutes=较小值) 表示更接近现在 = 严格晚于 create_time
-                use_minutes = random.randint(1, create_minutes - 1)
-                use_expr = ago(minutes=use_minutes)
-                related_order_id = random.choice(used_orders)
-            else:
-                use_expr = None
-                related_order_id = None
-            user_coupons.append((uc_id, uid, cid, status, use_expr,
-                                 related_order_id, create_expr))
+            user_coupons.append((uc_id, uid, cid, 0, None, None, create_expr))
 
     # P2：优惠券模板的 received_count 与 user_coupon 实际领取数保持一致（原为写死的 180/120/...）
     _received = {c[0]: 0 for c in coupons}
     for u in user_coupons:
         _received[u[2]] = _received.get(u[2], 0) + 1
     coupons = [c[:6] + (_received.get(c[0], 0),) for c in coupons]
-
-    # ---------------- 促销（全部 SHOP 级：后端 validatePromotion 仅支持 SHOP） ----------------
-    # 审计修复（P1-16②）：原 2 条 GLOBAL 促销违反后端约束（scope 仅 SHOP + scopeId 必填），
-    # 管理端编辑/新建会被 400 拒绝，促销计价也永远匹配不到；现全部绑定有效营业店铺（1~5）。
-    gift_product = 145
-    gift_sku = skus_of_product[gift_product][0]
-    promotions = [
-        ('数码店新人专享 满99减10', 2, '{"threshold":99,"reduce":10}', 'SHOP', 1,
-         ago(days=10), ahead(days=20), 1),
-        ('美妆店限时 满299减30', 2, '{"threshold":299,"reduce":30}', 'SHOP', 5,
-         ago(days=5), ahead(days=15), 1),
-        ('数码店满1000减100', 2, '{"threshold":1000,"reduce":100}', 'SHOP', 1,
-         ago(days=7), ahead(days=23), 1),
-        ('服饰店满200减30', 2, '{"threshold":200,"reduce":30}', 'SHOP', 2,
-         ago(days=7), ahead(days=23), 1),
-        ('美妆店满199送面膜', 3,
-         '{"threshold":199,"giftProductId":%d,"giftSkuId":%d,"giftQuantity":1}' % (gift_product, gift_sku),
-         'SHOP', 5, ago(days=3), ahead(days=27), 1),
-        ('已结束 数码8折活动', 1, '{"discountPercent":0.8}', 'SHOP', 1,
-         ago(days=40), ago(days=10), 0),
-    ]
 
     # ---------------- 积分商城 ----------------
     points_goods = [
@@ -1068,6 +1137,33 @@ def build():
     user_rows = [(u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
                   max(points_sum.get(u[0], 0), 0)) for u in user_rows]
 
+    # #21：种子对账断言（金额、物流、退款、积分、券核销）
+    reconcile_problems = []
+    order_by_id = {o['id']: o for o in orders}
+    for o in orders:
+        if abs(round(o['total'] - o['discount'] - o['pay_amount'], 2)) > 0.001:
+            reconcile_problems.append('order %d total-discount != pay_amount' % o['id'])
+    logistics_orders = {l['order_id'] for l in logistics}
+    for o in orders:
+        if o['status'] in (2, 3, 4, 6, 7) and o['id'] not in logistics_orders:
+            reconcile_problems.append('order %d 已发货/已签收/退款中/已退款缺少物流记录' % o['id'])
+        if o['status'] == 7:
+            full_refund = [r for r in refunds if r['order_id'] == o['id'] and r['status'] == 1
+                           and abs(r['amount'] - o['pay_amount']) < 0.001]
+            if not full_refund:
+                reconcile_problems.append('order %d 已退款但缺少审核通过的全额退款单' % o['id'])
+    for r in refunds:
+        if r['status'] not in (0, 1, 2):
+            reconcile_problems.append('refund %d 使用废弃 status=%d' % (r['id'], r['status']))
+    used_uc_bindings = {(u[1], u[2], u[5]) for u in user_coupons if u[3] == 1}
+    for uid, oid, cid, c_discount, use_expr, create_expr in used_coupon_rows:
+        if (uid, cid, oid) not in used_uc_bindings:
+            reconcile_problems.append('order %d 用券未绑定已核销 user_coupon' % oid)
+    for u in user_rows:
+        expected = max(points_sum.get(u[0], 0), 0)
+        if u[8] != expected:
+            reconcile_problems.append('user %d 积分余额与流水不一致' % u[0])
+
     # ---------------- 输出 SQL ----------------
     w('-- ============================================================')
     w('-- 完整演示种子数据（由 scripts/generate_seed_data.py 生成，random.seed(2026)）')
@@ -1122,8 +1218,8 @@ def build():
         rule = ('[{"region":"华东","fee":8},{"region":"华南","fee":10},{"region":"华北","fee":10},'
                 '{"region":"华中","fee":10},{"region":"西南","fee":12},{"region":"西北","fee":15},'
                 '{"region":"东北","fee":15},{"region":"港澳台","fee":30}]')
-        threshold = {1: 4999.00, 2: 199.00, 3: 99.00, 4: 199.00, 5: 199.00, 6: 199.00}[s[0]]
-        default_fee = {1: 12.00, 2: 10.00, 3: 8.00, 4: 10.00, 5: 10.00, 6: 10.00}[s[0]]
+        threshold = freight_threshold[s[0]]
+        default_fee = freight_default[s[0]]
         ft.append('  (%d, %s, %s, %s, %s)'
                   % (s[0], q('%s 默认运费模板' % s[2]), q(rule), money(threshold), money(default_fee)))
     w(',\n'.join(ft) + ';')
@@ -1202,7 +1298,7 @@ def build():
     w('')
 
     # 退款
-    w('-- 13. 退款申请（含待审核）')
+    w('-- 13. 退款申请（含待审核；审核通过统一 status=1，已退款订单状态由 orders.status=7 表达）')
     w('INSERT INTO `refund` (`id`, `order_id`, `order_item_id`, `type`, `reason`, `amount`, `status`, `handle_remark`, `prev_order_status`, `create_time`) VALUES')
     w(',\n'.join('  (%d, %d, %s, %d, %s, %s, %d, %s, %d, %s)'
                  % (r['id'], r['order_id'], 'NULL', r['type'], q(r['reason']), money(r['amount']),
@@ -1323,16 +1419,18 @@ def build():
     w('')
     w('-- 28. 系统配置')
     w('INSERT INTO `system_config` (`config_key`, `config_value`, `description`) VALUES')
-    w("  ('site_name', '智慧商城', '网站名称'),")
-    w("  ('order_timeout_minutes', '30', '订单超时取消时间（分钟）'),")
-    w("  ('recommend_refresh_interval', '86400', '推荐结果刷新间隔（秒）'),")
-    w("  ('upload_max_size', '10485760', '上传文件大小限制（字节）');")
+    # #22：统一为前后端/定时任务共同使用的规范键名
+    w("  ('site.name', '智慧商城', '网站名称'),")
+    w("  ('order.timeout.minutes', '30', '订单超时取消时间（分钟）'),")
+    w("  ('recommend.refresh.hours', '24', '推荐结果刷新周期（小时）'),")
+    w("  ('logistics.timeout.seconds', '3', '物流查询超时（秒）');")
     w('')
 
     sql = '\n'.join(lines) + '\n'
 
     # ---------------- 静态完整性校验 ----------------
     problems = []
+    problems.extend(reconcile_problems)
     order_ids = {o['id'] for o in orders}
     for it in order_items:
         if it['order_id'] not in order_ids:

@@ -4,8 +4,10 @@ import router from '@/router'
 import { useUserStore } from '@/store/user'
 import { parseApiJsonSafe } from '@/utils/safeJson'
 
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
+
 const service = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  baseURL: BASE_URL,
   timeout: 10000,
   // 雪花 ID 精度保护：19 位 Long 超 2^53，JSON.parse 丢精度。
   // 覆盖默认 transformResponse，在原始文本中把 *Id / id / data 键的
@@ -45,6 +47,65 @@ let lastAuthRedirectAt = 0
 // 状态、每个请求弹一次错且无法自愈。
 const LOGIN_INVALID_CODES = new Set([10002, 20002])
 
+// #9：refresh token 单次轮换 —— 并发 401/10002 共用同一个刷新 Promise，避免重复消费导致互相踢下线
+let refreshPromise = null
+function getStoredRefreshToken() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('user') || '{}')
+    return saved.refreshToken || localStorage.getItem('refreshToken') || ''
+  } catch {
+    return localStorage.getItem('refreshToken') || ''
+  }
+}
+
+async function tryRefreshAccessToken() {
+  const refreshToken = getStoredRefreshToken()
+  if (!refreshToken) return null
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post(
+        `${BASE_URL}/auth/refresh`,
+        { refreshToken },
+        { timeout: 10000, headers: { 'Content-Type': 'application/json' } }
+      )
+      .then((res) => {
+        const body = res?.data
+        if (!body || body.code !== 0 || !body.data?.token) {
+          throw new Error(body?.message || 'refresh failed')
+        }
+        try {
+          const userStore = useUserStore()
+          userStore.updateTokens(body.data.token, body.data.refreshToken)
+        } catch {
+          localStorage.setItem('token', body.data.token)
+          if (body.data.refreshToken) localStorage.setItem('refreshToken', body.data.refreshToken)
+        }
+        return body.data.token
+      })
+      .finally(() => {
+        refreshPromise = null
+      })
+  }
+  try {
+    return await refreshPromise
+  } catch {
+    return null
+  }
+}
+
+async function retryWithRefresh(config) {
+  if (!config || config._retry || config._skipAuthRefresh) return null
+  const url = String(config.url || '')
+  if (url.includes('/auth/refresh') || url.includes('/auth/login') || url.includes('/auth/logout')) {
+    return null
+  }
+  config._retry = true
+  const newToken = await tryRefreshAccessToken()
+  if (!newToken) return null
+  config.headers = { ...(config.headers || {}), Authorization: `Bearer ${newToken}` }
+  return service(config)
+}
+
 // 业务错误对象：保留后端错误码供页面按码处理（如商品详情页按 30002 渲染下架状态页），
 // 原实现只抛 Error(message) 会把错误码丢掉，页面只能靠文案猜测。
 function businessError(message, code) {
@@ -71,7 +132,12 @@ function handleAuthExpired() {
     localStorage.removeItem('user')
   }
   if (router.currentRoute.value?.path !== '/login') {
-    router.push('/login')
+    const current = router.currentRoute.value
+    const query =
+      current?.fullPath && current.fullPath !== '/login'
+        ? { redirect: current.fullPath }
+        : undefined
+    router.push({ path: '/login', query })
   }
 }
 
@@ -94,8 +160,16 @@ service.interceptors.response.use(
       }
       // 未登录/登录过期/账号禁用 → 跳转登录页（并发去重）
       if (LOGIN_INVALID_CODES.has(code)) {
+        // #9：登录过期（10002）先尝试用 refresh token 静默续期并重试原请求；账号禁用不刷新
+        if (code === 10002) {
+          return retryWithRefresh(response.config).then((retried) => {
+            if (retried !== null) return retried
+            handleAuthExpired()
+            return Promise.reject(businessError(message, code))
+          })
+        }
         // L-28 修复：账号禁用时先明示原因再登出跳转，否则用户只看到被踢回登录页不知缘由
-        if (code === 20002) ElMessage.error(message || '账号已被禁用，请联系客服')
+        ElMessage.error(message || '账号已被禁用，请联系客服')
         handleAuthExpired()
         return Promise.reject(businessError(message, code))
       }
@@ -109,6 +183,14 @@ service.interceptors.response.use(
     // L-35 修复：静默通道的网络/服务异常同样不弹 toast（登录失效跳转仍照常处理）
     const silent = error?.config?.silent === true
     if (error.response?.status === 401) {
+      const config = error.config || {}
+      if (!config._retry) {
+        return retryWithRefresh(config).then((retried) => {
+          if (retried !== null) return retried
+          handleAuthExpired()
+          return Promise.reject(error)
+        })
+      }
       handleAuthExpired()
     } else if (error.response?.status === 403) {
       if (router.currentRoute.value?.path !== '/403') router.push('/403')

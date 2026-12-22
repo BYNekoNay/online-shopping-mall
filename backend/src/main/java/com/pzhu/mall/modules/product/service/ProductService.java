@@ -102,6 +102,8 @@ public class ProductService {
         qw.eq(Product::getIsDeleted, 0);
         if (consumerView) {
             applyActiveShopFilter(qw);
+            // #22：禁用/已删除分类下的商品在消费者搜索列表不可见（后端 Mapper 查询层过滤）
+            qw.apply("category_id NOT IN (SELECT id FROM category WHERE is_deleted = 0 AND status <> 1)");
         }
 
         if (query.getCategoryId() != null) {
@@ -263,6 +265,14 @@ public class ProductService {
             var shop = product.getShopId() != null ? shopMapper.selectById(product.getShopId()) : null;
             if (shop == null || Integer.valueOf(1).equals(shop.getIsDeleted())
                     || !Integer.valueOf(1).equals(shop.getStatus())) {
+                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
+            }
+        }
+        // #22：消费者视角校验分类状态（禁用/已删除分类下商品直链不可见、不可购）
+        if (consumerView && product.getCategoryId() != null) {
+            Category category = categoryMapper.selectById(product.getCategoryId());
+            if (category != null && (Integer.valueOf(1).equals(category.getIsDeleted())
+                    || !Integer.valueOf(1).equals(category.getStatus()))) {
                 throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
             }
         }
