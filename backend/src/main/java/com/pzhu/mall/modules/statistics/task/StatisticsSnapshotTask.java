@@ -28,6 +28,9 @@ public class StatisticsSnapshotTask {
     /** 平台看板快照缓存键 */
     public static final String DASHBOARD_CACHE_KEY = RedisKeyPrefix.STATISTICS + ":platform:dashboard";
 
+    /** #25 T-3：平台看板快照生成时间缓存键（epoch millis），供管理端看板读取展示 */
+    public static final String DASHBOARD_CACHE_TIME_KEY = RedisKeyPrefix.STATISTICS + ":platform:dashboard:computedAt";
+
     /** 快照 TTL：25 小时，覆盖到次日 1:00 的下一次预计算并留 1 小时重叠 */
     private static final Duration SNAPSHOT_TTL = Duration.ofHours(25);
 
@@ -71,6 +74,8 @@ public class StatisticsSnapshotTask {
             var data = platformStatisticsService.getDashboard();
             String json = objectMapper.writeValueAsString(data);
             stringRedisTemplate.opsForValue().set(DASHBOARD_CACHE_KEY, json, SNAPSHOT_TTL);
+            stringRedisTemplate.opsForValue().set(DASHBOARD_CACHE_TIME_KEY,
+                    String.valueOf(System.currentTimeMillis()), SNAPSHOT_TTL);
             log.info("[统计任务] 平台看板预计算完成并写入缓存: key={}, GMV={}, 订单数={}",
                     DASHBOARD_CACHE_KEY, data.get("gmv"), data.get("orderCount"));
         } catch (Exception e) {

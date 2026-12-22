@@ -121,6 +121,7 @@ import {
 } from '@/api/recommend'
 import { recommendExposure, recommendClick } from '@/api/behavior'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 import { useUserStore } from '@/store/user'
 // 审计修复（P2）：ElMessage 改顶部静态导入（原函数内动态 import('element-plus') 会额外拉 chunk 且异步时序不可控）
 import { ElMessage } from 'element-plus'
@@ -362,8 +363,7 @@ function reasonTitle(item) {
 }
 
 function formatPrice(value) {
-  const num = Number(value)
-  return Number.isFinite(num) ? num.toFixed(2) : '0.00'
+  return formatMoney(value)
 }
 
 function formatSales(value) {

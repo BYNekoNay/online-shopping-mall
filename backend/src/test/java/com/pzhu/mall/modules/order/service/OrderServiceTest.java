@@ -256,7 +256,17 @@ class OrderServiceTest {
         when(orderMapper.update(isNull(), any())).thenReturn(1);
 
         assertDoesNotThrow(() -> service.confirmReceive(1L));
-        verify(orderMapper).update(isNull(), any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>> captor =
+                ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(orderMapper).update(isNull(), captor.capture());
+        // #30 #8：确认收货仍为 2 -> 4，同时写入 complete_time
+        String sqlSet = captor.getValue().getSqlSet();
+        assertNotNull(sqlSet);
+        assertTrue(sqlSet.contains("complete_time"), "确认收货必须同步写入 complete_time");
+        assertTrue(captor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(v -> v instanceof java.time.LocalDateTime));
     }
 
     @Test
@@ -341,13 +351,31 @@ class OrderServiceTest {
     }
 
     @Test
-    void pay_statusNotPending_throws() {
+    void pay_statusNotPending_paidStatus_idempotentReturnsPayNo() {
+        // #25 N-11：已支付目标状态重复支付幂等成功，返回原支付流水号，不重复写订单/支付记录
         Order order = pendingOrder(1L, 100L);
         order.setStatus(1);
         when(orderMapper.selectById(1L)).thenReturn(order);
+        com.pzhu.mall.modules.order.entity.Payment payment =
+                new com.pzhu.mall.modules.order.entity.Payment();
+        payment.setPayNo("PAY-IDEMPOTENT-001");
+        when(paymentMapper.selectOne(any())).thenReturn(payment);
+
+        assertEquals("PAY-IDEMPOTENT-001", service.pay(1L, 1));
+        verify(orderMapper, never()).update(any(), any());
+        verify(paymentMapper, never()).insert(any(com.pzhu.mall.modules.order.entity.Payment.class));
+    }
+
+    @Test
+    void pay_cancelledOrRefunded_throwsStatusInvalid() {
+        // #25 N-11：已取消(5)/已退款(7) 属于不可支付状态，不能幂等成功
+        Order cancelled = pendingOrder(1L, 100L);
+        cancelled.setStatus(5);
+        when(orderMapper.selectById(1L)).thenReturn(cancelled);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.pay(1L, 1));
-        assertEquals(ErrorCode.ORDER_ALREADY_PAID.getCode(), ex.getCode());
+        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        verify(orderMapper, never()).update(any(), any());
     }
 
     @Test
@@ -382,6 +410,24 @@ class OrderServiceTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.pay(1L, 1));
         assertEquals(ErrorCode.ORDER_ALREADY_PAID.getCode(), ex.getCode());
+    }
+
+    @Test
+    void pay_concurrentUpdateLost_recheckPaid_idempotentReturnsPayNo() {
+        // #25 N-11：CAS 竞争失败后复查最新订单已被并发支付，幂等返回原支付流水号
+        Order pending = pendingOrder(1L, 100L);
+        Order paid = pendingOrder(1L, 100L);
+        paid.setStatus(1);
+        when(orderMapper.selectById(1L)).thenReturn(pending, paid);
+        when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
+        when(orderMapper.update(isNull(), any())).thenReturn(0);
+        com.pzhu.mall.modules.order.entity.Payment payment =
+                new com.pzhu.mall.modules.order.entity.Payment();
+        payment.setPayNo("PAY-CONCURRENT-002");
+        when(paymentMapper.selectOne(any())).thenReturn(payment);
+
+        assertEquals("PAY-CONCURRENT-002", service.pay(1L, 1));
+        verify(paymentMapper, never()).insert(any(com.pzhu.mall.modules.order.entity.Payment.class));
     }
 
     @Test

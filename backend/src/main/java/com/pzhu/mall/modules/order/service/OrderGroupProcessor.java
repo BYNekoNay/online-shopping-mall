@@ -387,6 +387,7 @@ public class OrderGroupProcessor {
         vo.setAddressSnapshot(order.getAddressSnapshot());
         vo.setPayType(order.getPayType());
         vo.setPayTime(order.getPayTime());
+        vo.setCompleteTime(order.getCompleteTime());
         vo.setRemark(order.getRemark());
         vo.setCreateTime(order.getCreateTime());
 

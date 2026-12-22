@@ -5,7 +5,7 @@
       <el-card class="stat-card" shadow="hover">
         <div class="stat">
           <div class="label">GMV（累计实付）</div>
-          <div class="value money">{{ formatMoney(dashboard.gmv) }}</div>
+          <div class="value money">{{ formatMoney(dashboard.gmv, { symbol: '¥', thousands: true }) }}</div>
         </div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
@@ -76,6 +76,14 @@
       </el-button>
     </el-card>
 
+    <!-- 2.1 预计算快照（#25 T-3）：展示每日定时任务写入的快照时间，便于与实时指标核对 -->
+    <el-card class="snapshot-bar" shadow="never">
+      <span class="snapshot-label">每日预计算快照</span>
+      <span v-if="snapshot.available" class="snapshot-time">最近生成：{{ snapshot.computedAt || '-' }}</span>
+      <span v-else class="snapshot-time">暂无快照（等待每日定时任务生成）</span>
+      <span class="sub">上方指标为实时聚合口径；快照仅用于对账参考</span>
+    </el-card>
+
     <!-- 3. 近 30 天 GMV & 订单趋势 -->
     <el-card class="chart-card" shadow="never">
       <div class="card-head">
@@ -125,7 +133,14 @@
         <el-card class="chart-card" shadow="never">
           <div class="card-head">
             <h4>转化漏斗</h4>
-            <span class="sub">浏览 → 加购 → 下单 → 支付（事件次数）</span>
+            <el-tooltip placement="top">
+              <template #content>
+                <div style="max-width: 320px; line-height: 1.6">
+                  浏览：商品详情页浏览事件次数；有效下单：已生成且已进入支付链路的订单，排除待付款(0)/已取消(5)；有效支付：已支付且未退款的订单，排除已退款(7)。下单与支付口径一致，避免待付款虚增转化。
+                </div>
+              </template>
+              <span class="sub sub-tip">浏览 → 有效下单 → 有效支付（事件/订单次数）ⓘ</span>
+            </el-tooltip>
           </div>
           <!-- F-1 统一图表封装（按需引入） -->
           <BaseChart v-if="funnelOption.series.length" :option="funnelOption" height="300px" />
@@ -167,9 +182,11 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import BaseChart from '@/components/BaseChart.vue'
 import request from '@/api/admin'
+import { formatMoney } from '@/utils/formatMoney'
 
 const dashboard = ref({ gmv: '0', orderCount: 0, newUserCount: 0, conversionRate: 0, recommendCtr: '0%' })
 const detail = ref({ pv: 0, uv: 0, bounceRate: 0, avgStayDuration: 0, funnel: {} })
+const snapshot = ref({ available: false, computedAt: '' })
 const salesTrend = ref([])
 const recommendStats = ref({
   engine: {},
@@ -190,15 +207,6 @@ const algorithmDistribution = computed(() => recommendStats.value.algorithmDistr
 const hasAlgorithmData = computed(() => algorithmDistribution.value.some((item) => Number(item.resultCount) > 0))
 
 // ---------------- 数值格式化 ----------------
-function formatMoney(value) {
-  const num = Number(value)
-  if (!Number.isFinite(num)) return '¥0.00'
-  return `¥${num.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  })}`
-}
-
 function formatCount(value) {
   const num = Number(value)
   if (!Number.isFinite(num)) return '0'
@@ -220,11 +228,14 @@ function toNumber(value) {
 }
 
 // ---------------- 图表 option ----------------
-// F-1：漏斗图 option（computed 响应 detail 变化）
+// F-1：漏斗图 option（#17 三层口径：浏览 → 有效下单 → 有效支付，移除加购层）
 const funnelOption = computed(() => {
   const f = detail.value.funnel || {}
   return {
-    tooltip: { trigger: 'item' },
+    tooltip: {
+      trigger: 'item',
+      formatter: (params) => `${params.name}：${formatCount(params.value)}（占比 ${params.percent ?? '-'}%）`
+    },
     series: [
       {
         type: 'funnel',
@@ -234,9 +245,8 @@ const funnelOption = computed(() => {
         width: '80%',
         data: [
           { value: f.view || 0, name: '浏览' },
-          { value: f.cart || 0, name: '加购' },
-          { value: f.order || 0, name: '下单' },
-          { value: f.pay || 0, name: '支付' }
+          { value: f.order || 0, name: '有效下单' },
+          { value: f.pay || 0, name: '有效支付' }
         ]
       }
     ]
@@ -422,6 +432,18 @@ async function loadSalesTrend() {
   }
 }
 
+async function loadSnapshot() {
+  try {
+    const data = await request.getDashboardSnapshot()
+    snapshot.value = {
+      available: Boolean(data?.available),
+      computedAt: data?.computedAt || ''
+    }
+  } catch {
+    snapshot.value = { available: false, computedAt: '' }
+  }
+}
+
 async function loadRecommendStats() {
   try {
     const data = await request.getRecommendStats()
@@ -468,6 +490,7 @@ async function handleRefresh() {
 onMounted(() => {
   loadDashboard()
   loadDetail()
+  loadSnapshot()
   loadSalesTrend()
   loadRecommendStats()
 })
@@ -523,6 +546,31 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 16px;
   width: 100%;
+}
+.snapshot-bar :deep(.el-card__body) {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+}
+.snapshot-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+.snapshot-time {
+  font-size: 13px;
+  color: #409eff;
+}
+.snapshot-bar .sub {
+  font-size: 12px;
+  color: #909399;
+  margin-left: auto;
+}
+.sub-tip {
+  cursor: help;
+  border-bottom: 1px dashed #c0c4cc;
 }
 .engine-info {
   display: flex;
@@ -602,5 +650,46 @@ onBeforeUnmount(() => {
   font-weight: 700;
   color: #303133;
   font-size: 20px;
+}
+/* #30 M-1：375px 后台看板自适应，卡片/图表/流量指标单列或双列换行，避免横向溢出 */
+@media (max-width: 768px) {
+  .stat-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .stat-card {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0;
+  }
+  .stat .value {
+    font-size: 20px;
+    white-space: normal;
+    word-break: break-all;
+  }
+  .engine-bar,
+  .engine-bar :deep(.el-card__body) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .engine-metrics {
+    gap: 8px 16px;
+  }
+  .card-head {
+    flex-wrap: wrap;
+  }
+  .admin-dashboard :deep(.el-col-12) {
+    max-width: 100%;
+    flex: 0 0 100%;
+  }
+  .metric-grid {
+    flex-wrap: wrap;
+  }
+  .metric-tile {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 0;
+  }
+  .snapshot-bar .sub {
+    margin-left: 0;
+  }
 }
 </style>

@@ -108,6 +108,11 @@ export function getStatisticsDetail(params) {
   return request.get('/admin/dashboard/statistics/detail', { params })
 }
 
+// #25 T-3：读取每日预计算写入 Redis 的平台看板快照及生成时间
+export function getDashboardSnapshot() {
+  return request.get('/admin/dashboard/snapshot')
+}
+
 // 近 N 天平台 GMV & 订单量趋势（管理端看板"运营趋势"数据源）
 export function getSalesTrend(days = 30) {
   return request.get('/admin/dashboard/sales-trend', { params: { days } })
@@ -120,22 +125,6 @@ export function getRecommendStats() {
 
 export function getLogs(params) {
   return request.get('/admin/system/logs', { params })
-}
-
-export function getDicts() {
-  return request.get('/admin/system/dicts')
-}
-
-export function createDict(data) {
-  return request.post('/admin/system/dicts', data)
-}
-
-export function updateDict(id, data) {
-  return request.put(`/admin/system/dicts/${id}`, data)
-}
-
-export function deleteDict(id) {
-  return request.delete(`/admin/system/dicts/${id}`)
 }
 
 export function getConfig(key) {
@@ -219,13 +208,10 @@ export default {
   updateShopLevel,
   getDashboard,
   getStatisticsDetail,
+  getDashboardSnapshot,
   getSalesTrend,
   getRecommendStats,
   getLogs,
-  getDicts,
-  createDict,
-  updateDict,
-  deleteDict,
   getConfig,
   listConfig,
   updateConfig,

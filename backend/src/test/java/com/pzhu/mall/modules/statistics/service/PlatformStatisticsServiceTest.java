@@ -229,6 +229,30 @@ class PlatformStatisticsServiceTest {
     }
 
     @Test
+    void getStatisticsDetail_threeLayerFunnelRemovesCartLayer() {
+        // #17：漏斗改为三层 浏览 → 有效下单 → 有效支付，不再返回加购层
+        java.time.LocalDate start = java.time.LocalDate.of(2026, 8, 1);
+        java.time.LocalDate end = java.time.LocalDate.of(2026, 8, 15);
+        when(pageViewLogMapper.selectCount(any())).thenReturn(0L);
+        when(pageViewLogMapper.selectObjs(any())).thenReturn(Collections.singletonList(0L));
+        when(pageViewLogMapper.selectSessionBounceStats(any(), any()))
+                .thenReturn(java.util.Map.of("totalSessions", 0L, "bounceSessions", 0L));
+        when(userBehaviorMapper.selectCount(any())).thenReturn(100L);
+        when(orderMapper.selectCount(any())).thenReturn(60L).thenReturn(40L);
+
+        Map<String, Object> result = service.getStatisticsDetail(start, end);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> funnel = (Map<String, Object>) result.get("funnel");
+        assertEquals(100L, funnel.get("view"));
+        assertEquals(60L, funnel.get("order"));
+        assertEquals(40L, funnel.get("pay"));
+        assertFalse(funnel.containsKey("cart"), "三层漏斗不应再包含加购层");
+        assertTrue(String.valueOf(result.get("funnelScope")).contains("浏览"));
+        verifyNoInteractions(cartMapper);
+    }
+
+    @Test
     void getStatisticsDetail_emptyData_returnsZeros() {
         java.time.LocalDate start = java.time.LocalDate.of(2026, 8, 1);
         java.time.LocalDate end = java.time.LocalDate.of(2026, 8, 15);

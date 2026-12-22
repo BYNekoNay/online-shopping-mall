@@ -54,7 +54,7 @@ public class FreightTemplateController {
     @RequireRole(2)
     @PostMapping("/merchant/freight-templates")
     public Result<Void> merchantSave(@org.springframework.validation.annotation.Validated @RequestBody FreightTemplateDTO dto) {
-        // #25 L-9：金额最多两位小数，拒绝超精度入参
+        // #25 L-9：默认运费/包邮门槛/区域规则统一两位小数与边界校验（创建与更新共用）
         requireMoneyScale(dto.getDefaultFee(), "默认运费");
         requireMoneyScale(dto.getFreeShippingThreshold(), "包邮门槛");
         if (dto.getDefaultFee() != null && dto.getDefaultFee().compareTo(java.math.BigDecimal.ZERO) < 0) {
@@ -63,6 +63,12 @@ public class FreightTemplateController {
         if (dto.getFreeShippingThreshold() != null && dto.getFreeShippingThreshold().compareTo(java.math.BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "包邮门槛不能为负数");
         }
+        FreightTemplate validated = new FreightTemplate();
+        validated.setDefaultFee(dto.getDefaultFee());
+        validated.setFreeShippingThreshold(dto.getFreeShippingThreshold());
+        validated.setRegionRuleJson(dto.getRegionRuleJson());
+        FreightService.validateTemplateFields(validated);
+        dto.setRegionRuleJson(validated.getRegionRuleJson());
         Long uid = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = getShopId();
         // #25 N-05：校验通过后再占用幂等键，保存失败释放

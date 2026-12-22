@@ -155,49 +155,76 @@ public class FreightService {
 
     /**
      * 保存运费模板。
-     * <p>LG-02 修复：金额非负校验 + region_rule_json 合法性校验。</p>
+     * <p>LG-02 修复：金额非负校验 + region_rule_json 合法性校验；
+     * #25 L-9：默认运费/包邮门槛/区域运费统一最多两位小数，区域条目校验 region 与 fee。</p>
      */
     public void save(FreightTemplate template) {
-        if (template.getDefaultFee() != null && template.getDefaultFee().compareTo(java.math.BigDecimal.ZERO) < 0) {
-            throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "默认运费不能为负数");
-        }
-        if (template.getFreeShippingThreshold() != null
-                && template.getFreeShippingThreshold().compareTo(java.math.BigDecimal.ZERO) < 0) {
-            throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "免邮门槛不能为负数");
-        }
-        // 审计修复（P1-12）：freight_template.region_rule_json 为 JSON NOT NULL，
-        // 前端不传/传空串时原实现直接 INSERT 空值触发 DB 报错，此处兜底为合法空数组
-        if (template.getRegionRuleJson() == null || template.getRegionRuleJson().isBlank()) {
-            template.setRegionRuleJson("[]");
-        }
-        if (template.getRegionRuleJson() != null && !template.getRegionRuleJson().isBlank()) {
-            try {
-                com.fasterxml.jackson.databind.JsonNode root = MAPPER.readTree(template.getRegionRuleJson());
-                // 安全修复：region_rule_json 必须是数组，且每条规则的 fee 必须存在且非负，
-                // 防止负运费规则被用于恶意抬高订单实付或扭曲结算金额
-                if (!root.isArray()) {
-                    throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "运费区域规则必须是数组");
-                }
-                for (com.fasterxml.jackson.databind.JsonNode rule : root) {
-                    com.fasterxml.jackson.databind.JsonNode fee = rule.get("fee");
-                    if (fee == null || !fee.isNumber()) {
-                        throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR,
-                                "运费区域规则每条必须包含数字类型的 fee");
-                    }
-                    if (fee.decimalValue().compareTo(java.math.BigDecimal.ZERO) < 0) {
-                        throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "区域运费不能为负数");
-                    }
-                }
-            } catch (BusinessException e) {
-                throw e;
-            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                throw new BusinessException(com.pzhu.mall.common.enums.ErrorCode.PARAM_ERROR, "运费区域规则 JSON 格式不正确");
-            }
-        }
+        validateTemplateFields(template);
         if (template.getId() == null) {
             freightTemplateMapper.insert(template);
         } else {
             freightTemplateMapper.updateById(template);
+        }
+    }
+
+    /**
+     * 校验运费模板字段（创建与更新共用），并将空白 regionRuleJson 归一化为 "[]"。
+     */
+    public static void validateTemplateFields(FreightTemplate template) {
+        if (template == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "运费模板不能为空");
+        }
+        requireNonNegativeTwoDecimals(template.getDefaultFee(), "默认运费");
+        requireNonNegativeTwoDecimals(template.getFreeShippingThreshold(), "包邮门槛");
+        if (template.getRegionRuleJson() == null || template.getRegionRuleJson().isBlank()) {
+            template.setRegionRuleJson("[]");
+            return;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = MAPPER.readTree(template.getRegionRuleJson());
+            if (!root.isArray()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "运费区域规则必须是数组");
+            }
+            java.util.Set<String> regions = new java.util.HashSet<>();
+            for (com.fasterxml.jackson.databind.JsonNode rule : root) {
+                if (rule == null || !rule.isObject()) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "运费区域规则每条必须为对象");
+                }
+                com.fasterxml.jackson.databind.JsonNode region = rule.get("region");
+                if (region == null || !region.isTextual() || region.asText().trim().isEmpty()) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "运费区域规则每条必须包含非空 region");
+                }
+                if (!regions.add(region.asText().trim())) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "运费区域规则 region 不能重复");
+                }
+                com.fasterxml.jackson.databind.JsonNode fee = rule.get("fee");
+                if (fee == null || !fee.isNumber()) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "运费区域规则每条必须包含数字类型的 fee");
+                }
+                BigDecimal feeValue = fee.decimalValue();
+                if (feeValue.compareTo(BigDecimal.ZERO) < 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "区域运费不能为负数");
+                }
+                if (feeValue.stripTrailingZeros().scale() > 2) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "区域运费最多保留两位小数");
+                }
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "运费区域规则 JSON 格式不正确");
+        }
+    }
+
+    private static void requireNonNegativeTwoDecimals(BigDecimal value, String label) {
+        if (value == null) {
+            return;
+        }
+        if (value.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "不能为负数");
+        }
+        if (value.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "最多保留两位小数");
         }
     }
 }

@@ -590,3 +590,10 @@
 .empty-panel {
   padding: 80px 0;
 }
+
+/* #30 M-1：小屏不出现页面级横向滚动（内部宽表格仍由组件自身横向滚动） */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}

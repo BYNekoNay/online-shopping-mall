@@ -23,6 +23,10 @@
             <span class="info-label">支付时间</span>
             <span>{{ formatTime(order.payTime) }}</span>
           </div>
+          <div v-if="order.completeTime" class="info-row">
+            <span class="info-label">完成时间</span>
+            <span>{{ formatTime(order.completeTime) }}</span>
+          </div>
           <div class="info-row">
             <span class="info-label">收货地址</span>
             <span>{{ parseAddress(order.addressSnapshot) }}</span>
@@ -56,11 +60,11 @@
             </template>
           </el-table-column>
           <el-table-column prop="price" label="单价" width="120">
-            <template #default="{ row }">¥{{ row.price }}</template>
+            <template #default="{ row }">¥{{ formatMoney(row.price) }}</template>
           </el-table-column>
           <el-table-column prop="quantity" label="数量" width="100" />
           <el-table-column label="小计" width="120">
-            <template #default="{ row }">¥{{ (row.price * row.quantity).toFixed(2) }}</template>
+            <template #default="{ row }">¥{{ formatMoney(row.price * row.quantity) }}</template>
           </el-table-column>
           <!-- 评价入口：仅已完成(4) 订单的非赠品行可评价；已评价的展示状态不重复提交 -->
           <el-table-column label="评价" width="140" align="center">
@@ -87,28 +91,29 @@
             <span>商品金额</span
             ><span
               >¥{{
-                order.goodsAmount ??
-                Math.max(0, Number(order.totalAmount || 0) - Number(order.freightAmount || 0)).toFixed(2)
+                formatMoney(
+                  order.goodsAmount ?? Math.max(0, Number(order.totalAmount || 0) - Number(order.freightAmount || 0))
+                )
               }}</span
             >
           </div>
           <div class="amount-row">
-            <span>运费</span><span>¥{{ order.freightAmount }}</span>
+            <span>运费</span><span>¥{{ formatMoney(order.freightAmount) }}</span>
           </div>
           <div class="amount-row" v-if="Number(order.promotionDiscountAmount || 0) > 0">
-            <span>促销优惠</span><span class="discount">-¥{{ Number(order.promotionDiscountAmount).toFixed(2) }}</span>
+            <span>促销优惠</span><span class="discount">-¥{{ formatMoney(order.promotionDiscountAmount) }}</span>
           </div>
           <div class="amount-row" v-if="Number(order.couponDiscountAmount || 0) > 0">
-            <span>优惠券</span><span class="discount">-¥{{ Number(order.couponDiscountAmount).toFixed(2) }}</span>
+            <span>优惠券</span><span class="discount">-¥{{ formatMoney(order.couponDiscountAmount) }}</span>
           </div>
           <div class="amount-row" v-if="Number(order.pointsDeductAmount || 0) > 0">
-            <span>积分抵扣</span><span class="discount">-¥{{ Number(order.pointsDeductAmount).toFixed(2) }}</span>
+            <span>积分抵扣</span><span class="discount">-¥{{ formatMoney(order.pointsDeductAmount) }}</span>
           </div>
           <div class="amount-row" v-if="order.discountAmount">
-            <span>优惠合计</span><span class="discount">-¥{{ order.discountAmount }}</span>
+            <span>优惠合计</span><span class="discount">-¥{{ formatMoney(order.discountAmount) }}</span>
           </div>
           <div class="amount-row pay-amount">
-            <span>实付金额</span><strong>¥{{ order.payAmount }}</strong>
+            <span>实付金额</span><strong>¥{{ formatMoney(order.payAmount) }}</strong>
           </div>
         </div>
         <div class="action-bar">
@@ -269,6 +274,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/order'
 import { queryLogistics } from '@/api/logistics'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 
 const route = useRoute()
 const router = useRouter()
@@ -613,7 +619,7 @@ async function submitRefund() {
   }
   // 审计修复（P0-4）：按可退上限校验，避免提交后被后端拒绝
   if (amount > Number(refundMaxAmount.value || 0) + 0.001) {
-    ElMessage.warning(`退款金额不能超过可退上限 ¥${Number(refundMaxAmount.value || 0).toFixed(2)}`)
+    ElMessage.warning(`退款金额不能超过可退上限 ¥${formatMoney(refundMaxAmount.value || 0)}`)
     return
   }
   const reason = String(refundForm.value.reason || '').trim()
@@ -812,5 +818,31 @@ async function showLogistics() {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+/* #30 M-1：375px 订单详情单列展示，避免横向溢出 */
+@media (max-width: 768px) {
+  .order-detail {
+    margin: 12px auto;
+    padding: 0 12px;
+  }
+  .detail-card {
+    border-radius: 12px;
+  }
+  .detail-card :deep(.el-card__body) {
+    padding: 14px;
+  }
+  .section-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .order-no {
+    word-break: break-all;
+  }
+  .info-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .amounts {
+    max-width: 100%;
+  }
 }
 </style>

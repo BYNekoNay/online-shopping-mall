@@ -136,6 +136,14 @@ public class OrderService {
      * </ul>
      */
     public List<OrderVO> createOrder(CreateOrderDTO dto) {
+        return createOrderWithWarnings(dto).getOrders();
+    }
+
+    /**
+     * #13 F-08：返回成功订单与部分失败店铺明细，供 Controller 在 200 响应 message 中显式提示，
+     * 避免拆单部分失败被静默吞掉（响应 data 仍为订单列表，保持既有契约）。
+     */
+    public CreateOrderResult createOrderWithWarnings(CreateOrderDTO dto) {
         Long userId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
 
         // 0. 校验幂等请求 ID 存在（O-08 修复：SET NX 写入延后至全部入参校验通过后，
@@ -401,13 +409,16 @@ public class OrderService {
                         "下单失败：" + String.join("；", failedShops));
             }
 
-            return allOrders;
+            return new CreateOrderResult(allOrders, failedShops);
         } catch (RuntimeException e) {
             if (!allOrders.isEmpty()) {
                 // 部分分组已成功落库：保留幂等键并返回成功订单（与 C5 部分失败语义一致）
                 log.error("[订单] 部分分组成功后下单异常，返回已成功订单 userId={} 成功数={}",
                         userId, allOrders.size(), e);
-                return allOrders;
+                if (failedShops.isEmpty()) {
+                    failedShops.add("部分店铺下单异常，已保留成功订单");
+                }
+                return new CreateOrderResult(allOrders, failedShops);
             }
             deleteIdempotentKeyQuietly(idempotentKey);
             if (e instanceof BusinessException) {
@@ -815,9 +826,11 @@ public class OrderService {
         }
 
         // M6 修复：原子更新，WHERE status=2 防止跳过中间状态（红线：2 -> 4）
+        // #30 #8：同步写入 complete_time，供售后 15 天时效判定与订单详情展示
         boolean updated = orderMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
                         .set(Order::getStatus, 4)
+                        .set(Order::getCompleteTime, LocalDateTime.now())
                         .eq(Order::getId, orderId)
                         .eq(Order::getStatus, 2)
         ) > 0;
@@ -842,6 +855,7 @@ public class OrderService {
         boolean updated = orderMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
                         .set(Order::getStatus, 4)
+                        .set(Order::getCompleteTime, LocalDateTime.now())
                         .eq(Order::getId, orderId)
                         .eq(Order::getStatus, 2)
         ) > 0;
@@ -878,8 +892,11 @@ public class OrderService {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
         if (order.getStatus() != 0) {
-            // 审计修复（P2）：已取消(5) 订单给明确状态错误，不再误报"已支付"；
-            // 已退款(7) 同样属于状态非法
+            // #25 N-11：已达"已支付"目标状态时重复支付幂等成功，返回原支付流水号；
+            // 已取消(5)/已退款(7) 属于不可支付状态，统一返回状态错误。
+            if (isPaidStatus(order.getStatus())) {
+                return findExistingPayNo(order);
+            }
             if (order.getStatus() == 5 || order.getStatus() == 7) {
                 throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单已取消或已退款，无法支付");
             }
@@ -896,7 +913,12 @@ public class OrderService {
             alreadyPaid = false;
         }
         if (Boolean.TRUE.equals(alreadyPaid)) {
-            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID);
+            // 并发/补单场景：若 DB 已落已支付状态则幂等返回原流水，否则按重复支付拦截
+            Order latest = orderMapper.selectById(orderId);
+            if (latest != null && isPaidStatus(latest.getStatus())) {
+                return findExistingPayNo(latest);
+            }
+            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付，请勿重复支付");
         }
 
         // 原子更新订单状态（C2 修复：WHERE status=0 防 pay/cancel 竞态）
@@ -909,7 +931,15 @@ public class OrderService {
                         .eq(Order::getStatus, 0)
         ) > 0;
         if (!updated) {
-            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID);
+            // #25 N-11：CAS 竞争失败时复查最新状态，若已被并发支付则幂等返回原支付流水
+            Order latest = orderMapper.selectById(orderId);
+            if (latest != null && isPaidStatus(latest.getStatus())) {
+                return findExistingPayNo(latest);
+            }
+            if (latest != null && (latest.getStatus() == 5 || latest.getStatus() == 7)) {
+                throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID, "订单已取消或已退款，无法支付");
+            }
+            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付，请勿重复支付");
         }
 
         // 事务提交后设置 Redis 幂等标记（C1 修复：避免事务回滚后标记残留）
@@ -1001,6 +1031,52 @@ public class OrderService {
         return payment.getPayNo();
     }
 
+    /** #13 F-08：拆单结果（成功订单 + 失败店铺提示）。 */
+    public static class CreateOrderResult {
+        private final List<OrderVO> orders;
+        private final List<String> failedShops;
+
+        public CreateOrderResult(List<OrderVO> orders, List<String> failedShops) {
+            this.orders = orders != null
+                    ? java.util.Collections.unmodifiableList(new java.util.ArrayList<>(orders))
+                    : java.util.Collections.emptyList();
+            this.failedShops = failedShops != null
+                    ? java.util.Collections.unmodifiableList(new java.util.ArrayList<>(failedShops))
+                    : java.util.Collections.emptyList();
+        }
+
+        public List<OrderVO> getOrders() {
+            return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(orders));
+        }
+
+        public List<String> getFailedShops() {
+            return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(failedShops));
+        }
+        public boolean isPartialFailure() { return !failedShops.isEmpty(); }
+    }
+
+    /** #25 N-11：已支付目标状态集合（重复支付幂等成功的判定口径）。 */
+    private static boolean isPaidStatus(Integer status) {
+        return status != null && (status == 1 || status == 2 || status == 3 || status == 4 || status == 6);
+    }
+
+    /** #25 N-11：查询已支付订单的原支付流水号；历史缺失支付记录时回退订单号（与支付流水口径一致）。 */
+    private String findExistingPayNo(Order order) {
+        if (paymentMapper != null && order != null && order.getId() != null) {
+            com.pzhu.mall.modules.order.entity.Payment payment = paymentMapper.selectOne(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                            com.pzhu.mall.modules.order.entity.Payment>()
+                            .eq(com.pzhu.mall.modules.order.entity.Payment::getOrderId, order.getId())
+                            .orderByDesc(com.pzhu.mall.modules.order.entity.Payment::getId)
+                            .last("LIMIT 1")
+            );
+            if (payment != null && payment.getPayNo() != null && !payment.getPayNo().isBlank()) {
+                return payment.getPayNo();
+            }
+        }
+        return order != null ? order.getOrderNo() : null;
+    }
+
     /**
      * 评价订单项。
      */
@@ -1087,6 +1163,7 @@ public class OrderService {
         vo.setAddressSnapshot(order.getAddressSnapshot());
         vo.setPayType(order.getPayType());
         vo.setPayTime(order.getPayTime());
+        vo.setCompleteTime(order.getCompleteTime());
         vo.setRemark(order.getRemark());
         vo.setCreateTime(order.getCreateTime());
 
@@ -1308,6 +1385,7 @@ public class OrderService {
             vo.setAddressSnapshot(order.getAddressSnapshot());
             vo.setPayType(order.getPayType());
             vo.setPayTime(order.getPayTime());
+            vo.setCompleteTime(order.getCompleteTime());
             vo.setRemark(order.getRemark());
             vo.setCreateTime(order.getCreateTime());
 

@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * {@code mvn test} 执行）；本类经 MockMvc 走真实 HTTP 契约与真实数据库，
  * 是答辩演示前在真实环境关闭的最后一项验证。
  *
- * <p>运行方式（需本地 MySQL + Redis，且 mall_test 库已导入 V1..V6 与演示种子）：
+ * <p>运行方式（需本地 MySQL + Redis，且 mall_test 库已导入 V1 与演示种子）：
  * <pre>mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true</pre>
  * 未传 {@code -Dfullchain.enabled=true} 时整类跳过，CI 的 {@code mvn verify}
  * 不依赖外部基础设施。数据库连接见 {@code application-fullchain.yml}

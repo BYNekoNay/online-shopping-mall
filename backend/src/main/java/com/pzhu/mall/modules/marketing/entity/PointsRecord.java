@@ -10,6 +10,8 @@ public class PointsRecord {
     private Long id;
     private Long userId;
     private Integer changeAmount;
+    /** #13 H1：实际作用于用户余额的积分变动（与业务记账 changeAmount 分离） */
+    private Integer actualDeduct;
     private Integer type;
     private Long relatedOrderId;
     // C-2：积分过期时间（NULL=永不过期）
@@ -24,6 +26,8 @@ public class PointsRecord {
     public void setUserId(Long userId) { this.userId = userId; }
     public Integer getChangeAmount() { return changeAmount; }
     public void setChangeAmount(Integer changeAmount) { this.changeAmount = changeAmount; }
+    public Integer getActualDeduct() { return actualDeduct; }
+    public void setActualDeduct(Integer actualDeduct) { this.actualDeduct = actualDeduct; }
     public Integer getType() { return type; }
     public void setType(Integer type) { this.type = type; }
     public Long getRelatedOrderId() { return relatedOrderId; }

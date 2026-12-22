@@ -60,9 +60,6 @@ public class RefundService {
     @Resource
     private com.pzhu.mall.modules.order.mapper.PaymentMapper paymentMapper;
 
-    @Resource
-    private com.pzhu.mall.modules.product.mapper.ReviewMapper reviewMapper;
-
     // F-04 修复：Redis 库存归还走 StockService（带锁 + 失败落补偿记录重试）；
     // 可选注入，未注入时回退到本类原有的直连归还（单测兼容）
     @Resource
@@ -130,11 +127,24 @@ public class RefundService {
         if (status != 1 && status != 2 && status != 4) {
             throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID);
         }
-        // Issue #8（4A）：已完成订单仅可在完成后 15 天内申请售后（以完成时间 updateTime 为准）
-        if (status == 4 && order.getUpdateTime() != null
-                && java.time.LocalDateTime.now().isAfter(order.getUpdateTime().plusDays(afterSaleDays))) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR,
-                    "订单已完成超过 " + afterSaleDays + " 天，已超过售后申请时效");
+        // Issue #8（4A）+ #30：已完成订单仅可在完成后 15 天内申请售后，以 orders.complete_time 为准；
+        // 历史缺失时兼容回退 update_time / create_time，但不再出现"时间为空直接跳过时效校验"。
+        if (status == 4) {
+            java.time.LocalDateTime completedAt = order.getCompleteTime();
+            if (completedAt == null) {
+                completedAt = order.getUpdateTime();
+            }
+            if (completedAt == null) {
+                completedAt = order.getCreateTime();
+            }
+            if (completedAt == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "订单完成时间缺失，无法确认售后申请时效，请联系客服");
+            }
+            if (java.time.LocalDateTime.now().isAfter(completedAt.plusDays(afterSaleDays))) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "订单已完成超过 " + afterSaleDays + " 天，已超过售后申请时效");
+            }
         }
         // 第8批：仅拦截重复/并发退款——
         // 1) 行级退款：同一订单行存在待审核或已通过记录即拒绝，其他行可在上一笔部分退款审核通过后继续申请；
@@ -310,38 +320,6 @@ public class RefundService {
     }
 
     /**
-     * #25 S-7：审核状态回写未命中时自愈——若历史退款单对应订单曾被置 7（已退款）
-     * 但实际存在评价（说明订单已完成且有售后/误置），还原为 4（已完成）。
-     */
-    private void restoreOrderStatusSelfHeal(Order order) {
-        try {
-            if (order == null || order.getId() == null) {
-                return;
-            }
-            Order latest = orderMapper.selectById(order.getId());
-            if (latest == null || latest.getStatus() == null || latest.getStatus() != 7 || reviewMapper == null) {
-                return;
-            }
-            Long reviewCount = reviewMapper.selectCount(
-                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
-                            com.pzhu.mall.modules.product.entity.Review>()
-                            .eq(com.pzhu.mall.modules.product.entity.Review::getUserId, latest.getUserId())
-                            .inSql(com.pzhu.mall.modules.product.entity.Review::getOrderItemId,
-                                    "SELECT id FROM order_item WHERE order_id = " + latest.getId()));
-            if (reviewCount != null && reviewCount > 0) {
-                orderMapper.update(null,
-                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
-                                .set(Order::getStatus, 4)
-                                .eq(Order::getId, latest.getId())
-                                .eq(Order::getStatus, 7));
-                log.warn("[退款] 历史单 status=7 但已有评价，已自愈还原为 4 orderId={}", latest.getId());
-            }
-        } catch (Exception e) {
-            log.warn("[退款] 订单状态自愈失败 orderId={}", order.getId(), e);
-        }
-    }
-
-    /**
      * 商家审核退款（校验店铺归属）。
      * <p>
      * 审核通过时：
@@ -412,13 +390,18 @@ public class RefundService {
 
             if (fullyRefunded) {
                 // 同步更新订单状态为"已退款"（原子更新，WHERE status != 7 防重复）
+                // #25 S-7：影响行数为 0 必须抛异常回滚，禁止只记日志后按成功提交退款状态
                 if (order.getStatus() != 7) {
-                    orderMapper.update(null,
+                    int marked = orderMapper.update(null,
                             new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Order>()
                                     .set(Order::getStatus, 7)
                                     .eq(Order::getId, order.getId())
                                     .ne(Order::getStatus, 7)
                     );
+                    if (marked == 0) {
+                        throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID,
+                                "订单状态已变化，退款审核回滚，请刷新后重试");
+                    }
                 }
             } else {
                 int restoreStatus = resolvePrevOrderStatus(refund, order);
@@ -429,9 +412,11 @@ public class RefundService {
                                 .eq(Order::getStatus, 6)
                 );
                 if (restored == 0) {
-                    log.warn("[退款] 部分退款后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
+                    // #25 S-7：订单状态回写未命中（订单已非退款中）时回滚整笔审核
+                    log.error("[退款] 部分退款后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
                             refundId, order.getId(), order.getStatus());
-                    restoreOrderStatusSelfHeal(order);
+                    throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID,
+                            "订单状态已变化，退款审核回滚，请刷新后重试");
                 }
                 // 行级追加退款不再受"同一订单只允许一笔审核中退款"之外的限制，释放幂等键允许继续申请
                 // 第10批 P1：事务提交后再删 Redis 幂等键，避免事务回滚/并发请求读到未提交状态
@@ -512,9 +497,11 @@ public class RefundService {
                             .eq(Order::getStatus, 6)
             );
             if (restored == 0) {
-                log.warn("[退款] 拒绝后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
+                // #25 S-7：订单状态回写未命中时回滚整笔审核
+                log.error("[退款] 拒绝后还原订单状态未命中（订单已非退款中）refundId={} orderId={} status={}",
                         refundId, order.getId(), order.getStatus());
-                restoreOrderStatusSelfHeal(order);
+                throw new BusinessException(ErrorCode.ORDER_STATUS_INVALID,
+                        "订单状态已变化，退款审核回滚，请刷新后重试");
             }
             // 安全修复：审核拒绝后释放 Redis 幂等键，允许用户修正后重新申请
             // （此前拒绝后幂等键仍保留 72h，用户被无故锁死无法再次提交）

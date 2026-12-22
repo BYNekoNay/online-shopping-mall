@@ -14,6 +14,9 @@
     <div class="content-area">
       <header class="top-bar">
         <div class="top-bar-left">
+          <el-button class="mobile-menu-btn" text aria-label="打开菜单" @click="drawerVisible = true">
+            <el-icon :size="20"><Menu /></el-icon>
+          </el-button>
           <span style="font-size: 15px; font-weight: 600; color: #0f172a">{{ currentTitle }}</span>
         </div>
         <div class="top-bar-right">
@@ -44,6 +47,20 @@
         <router-view v-else />
       </main>
     </div>
+    <!-- #30 M-1：小屏侧边栏抽屉 -->
+    <div v-if="drawerVisible" class="mobile-drawer-mask" @click.self="drawerVisible = false">
+      <aside class="mobile-drawer">
+        <div class="sidebar-header">
+          <div class="sidebar-logo-dot"></div>
+          <span class="sidebar-logo-text">商家后台</span>
+        </div>
+        <el-menu :default-active="currentRoute" router class="sidebar-menu" @select="drawerVisible = false">
+          <el-menu-item v-for="item in menuItems" :key="item.index" :index="item.index">
+            <el-icon><component :is="item.icon" /></el-icon><span>{{ item.title }}</span>
+          </el-menu-item>
+        </el-menu>
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -52,12 +69,13 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useMerchantStore } from '@/store/merchant'
-import { Shop, Goods, Document, RefreshRight, TrendCharts, EditPen } from '@element-plus/icons-vue'
+import { Shop, Goods, Document, RefreshRight, TrendCharts, EditPen, Menu } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const merchantStore = useMerchantStore()
+const drawerVisible = ref(false)
 const currentRoute = computed(() => route.path)
 const nickname = computed(() => userStore.nickname)
 const shopStatus = computed(() => merchantStore.shopStatus)
@@ -247,5 +265,53 @@ function handleLogout() {
   flex: 1;
   padding: 24px;
   overflow-y: auto;
+}
+.mobile-menu-btn {
+  display: none;
+  padding: 6px;
+}
+.mobile-drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.45);
+}
+.mobile-drawer {
+  width: 220px;
+  height: 100%;
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+/* #30 M-1：小屏侧边栏改为抽屉，避免 375px 横向溢出 */
+@media (max-width: 768px) {
+  .sidebar-dark {
+    display: none;
+  }
+  .mobile-menu-btn {
+    display: inline-flex;
+    margin-right: 4px;
+  }
+  .content-area {
+    min-width: 0;
+    width: 100%;
+  }
+  .top-bar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .top-bar-left {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .merchant-name {
+    display: none;
+  }
+  .content-body {
+    padding: 12px;
+    overflow-x: hidden;
+  }
 }
 </style>

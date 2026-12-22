@@ -4,7 +4,7 @@
 --       退款、评价、积分、优惠券、促销、积分商城、行为、评分、推荐结果、
 --       曝光点击日志、搜索历史、页面日志、操作日志、系统配置、物流公司
 -- 所有图片均指向 frontend/public/images 下的本地文件；所有时间均为相对时间表达式
--- 使用方式：mysql -uroot -p mall < seed-test-data.sql
+-- 使用方式：docker compose up -d --build 初始化自动导入；或 mysql -uroot -p mall < seed-test-data.sql
 -- ============================================================
 
 USE mall;

@@ -65,7 +65,7 @@
           <el-descriptions-item label="积分">{{ detail.points }}</el-descriptions-item>
           <el-descriptions-item label="注册时间">{{ detail.createTime }}</el-descriptions-item>
           <el-descriptions-item label="订单数">{{ detail.orderCount }}</el-descriptions-item>
-          <el-descriptions-item label="累计消费">¥{{ detail.totalSpend }}</el-descriptions-item>
+          <el-descriptions-item label="累计消费">¥{{ formatMoney(detail.totalSpend) }}</el-descriptions-item>
         </el-descriptions>
         <div style="margin-top: 16px">
           <p style="font-weight: 500; margin: 0 0 8px">最近行为</p>
@@ -91,6 +91,7 @@ import AppSearchForm from '@/components/common/AppSearchForm.vue'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
 import request from '@/api/admin'
+import { formatMoney } from '@/utils/formatMoney'
 
 const users = ref([])
 const pageNum = ref(1)

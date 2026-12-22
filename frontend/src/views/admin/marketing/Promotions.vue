@@ -12,7 +12,7 @@
         title="计价口径：同一店铺同时命中多个限时折扣/满减活动时互斥，仅取优惠金额最大的一项；满赠为独立赠品权益，可与价格优惠叠加；满减/满赠门槛均按优惠前商品金额判定。"
       />
 
-      <AppTable :columns="promotionColumns" :data="list">
+      <AppTable :columns="promotionColumns" :data="list" :loading="loading" :error="loadError" @retry="load">
         <template #type="{ row }">
           <el-tag :type="typeTag(row.type)">{{ typeName(row.type) }}</el-tag>
         </template>
@@ -129,6 +129,8 @@ const shops = ref([])
 const dialogVisible = ref(false)
 const editing = ref(false)
 const submitting = ref(false)
+const loading = ref(false)
+const loadError = ref(false)
 
 // 审计修复（P1-5）：默认 scope 与后端一致（仅 SHOP 受支持），scopeId 必填
 function emptyForm() {
@@ -174,11 +176,16 @@ function scopeName(s) {
 }
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getPromotions()
     list.value = data || []
   } catch {
     list.value = []
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

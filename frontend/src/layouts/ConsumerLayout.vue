@@ -23,13 +23,17 @@
                 <el-icon :size="20"><ShoppingCart /></el-icon>
               </el-badge>
             </router-link>
-            <router-link v-if="isConsumer" to="/orders" class="action-link">我的订单</router-link>
-            <router-link v-if="role === 3" to="/admin/dashboard" class="action-link action-admin">管理后台</router-link>
-            <router-link v-if="role === 2" to="/merchant/products" class="action-link action-admin"
+            <router-link v-if="isConsumer" to="/orders" class="action-link secondary-link">我的订单</router-link>
+            <router-link v-if="role === 3" to="/admin/dashboard" class="action-link action-admin secondary-link"
+              >管理后台</router-link
+            >
+            <router-link v-if="role === 2" to="/merchant/products" class="action-link action-admin secondary-link"
               >商家中心</router-link
             >
             <!-- 审计修复（P1-14）：消费者可申请入驻 -->
-            <router-link v-if="isConsumer" to="/merchant/apply" class="action-link">商家入驻</router-link>
+            <router-link v-if="isConsumer" to="/merchant/apply" class="action-link secondary-link"
+              >商家入驻</router-link
+            >
             <el-dropdown trigger="click">
               <span class="user-dropdown">
                 <el-avatar :size="32" class="user-avatar">{{ nickname?.charAt(0) || 'U' }}</el-avatar>
@@ -250,6 +254,7 @@ function handleLogout() {
 .main-content {
   min-height: calc(100vh - 180px);
   background: var(--el-bg-color);
+  overflow-x: hidden;
 }
 .consumer-footer {
   background: #1e293b;
@@ -269,5 +274,42 @@ function handleLogout() {
 }
 .footer-links {
   font-size: 13px;
+}
+/* #30 M-1：375px 小屏隐藏次要入口，避免顶栏横向溢出 */
+@media (max-width: 640px) {
+  .header-inner {
+    padding: 0 12px;
+    height: 56px;
+    gap: 8px;
+  }
+  .nav-links {
+    display: none;
+  }
+  .header-actions {
+    gap: 8px;
+  }
+  .secondary-link {
+    display: none;
+  }
+  .logo-text {
+    font-size: 17px;
+  }
+  .user-name {
+    display: none;
+  }
+  .user-dropdown {
+    padding: 4px;
+  }
+  .action-register {
+    padding: 5px 12px;
+  }
+  .consumer-footer {
+    padding: 20px 12px;
+  }
+  .footer-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
 }
 </style>

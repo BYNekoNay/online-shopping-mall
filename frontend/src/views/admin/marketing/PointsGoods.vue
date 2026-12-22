@@ -5,7 +5,15 @@
         <h3>积分商城管理</h3>
         <el-button type="primary" @click="openCreate">新增商品</el-button>
       </div>
-      <AppTable :columns="goodsColumns" :data="goodsList" :pagination="pagination" @page-change="handlePageChange">
+      <AppTable
+        :columns="goodsColumns"
+        :data="goodsList"
+        :pagination="pagination"
+        :loading="loading"
+        :error="loadError"
+        @retry="load"
+        @page-change="handlePageChange"
+      >
         <template #status="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
         </template>
@@ -95,6 +103,8 @@ const total = ref(0)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
 const saving = ref(false)
+const loading = ref(false)
+const loadError = ref(false)
 const form = ref({
   id: null,
   goodsType: 1,
@@ -122,6 +132,8 @@ const goodsColumns = [
 const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageSize.value, total: total.value }))
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await getPointsGoodsList(pageNum.value, pageSize.value)
     // 第9批 P2：空响应/非数组兜底
@@ -130,6 +142,9 @@ async function load() {
   } catch {
     goodsList.value = []
     total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

@@ -183,27 +183,25 @@ export default [
     response: () => ({ code: 0, message: 'success', data: null })
   },
   {
-    url: '/api/admin/system/dicts',
-    method: 'post',
-    response: () => ({ code: 0, message: 'success', data: { id: 3 } })
-  },
-  {
-    url: '/api/admin/system/dicts/:id(\\d+)',
-    method: 'put',
-    response: () => ({ code: 0, message: 'success', data: null })
-  },
-  {
-    url: '/api/admin/system/dicts/:id(\\d+)',
-    method: 'delete',
-    response: () => ({ code: 0, message: 'success', data: null })
-  },
-  {
     url: '/api/admin/dashboard',
     method: 'get',
     response: () => ({
       code: 0,
       message: 'success',
       data: { gmv: 128000, orderCount: 320, newUserCount: 56, conversionRate: 0.12, recommendCtr: '8.00%' }
+    })
+  },
+  {
+    url: '/api/admin/dashboard/snapshot',
+    method: 'get',
+    response: () => ({
+      code: 0,
+      message: 'success',
+      data: {
+        available: true,
+        computedAt: '2026-07-06 02:00:00',
+        data: { gmv: 126800, orderCount: 318, newUserCount: 55, conversionRate: 0.11 }
+      }
     })
   },
   {
@@ -217,7 +215,9 @@ export default [
         uv: 1200,
         bounceRate: 0.35,
         avgStayDuration: 180,
-        funnel: { view: 5000, cart: 800, order: 320, pay: 280 }
+        funnel: { view: 5000, order: 340, pay: 280 },
+        funnelScope:
+          '浏览(商品详情页事件次数)→有效下单(已生成且已支付链路订单，排除待付款/已取消)→有效支付(已支付且未退款订单)'
       }
     })
   },
@@ -243,18 +243,6 @@ export default [
         pageSize: 10,
         pages: 1
       }
-    })
-  },
-  {
-    url: '/api/admin/system/dicts',
-    method: 'get',
-    response: () => ({
-      code: 0,
-      message: 'success',
-      data: [
-        { id: 1, dictType: 'LOGISTICS_COMPANY', dictKey: 'SF', dictValue: '顺丰速运', sort: 1, status: 1 },
-        { id: 2, dictType: 'ORDER_STATUS', dictKey: '0', dictValue: '待付款', sort: 1, status: 1 }
-      ]
     })
   },
   {

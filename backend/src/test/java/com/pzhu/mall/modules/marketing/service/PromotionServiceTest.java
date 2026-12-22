@@ -208,6 +208,20 @@ class PromotionServiceTest {
     }
 
     @Test
+    void create_ruleScaleExceedsTwoDecimals_rejected() {
+        // #25 L-9：促销规则金额/折扣比例最多两位小数
+        PromotionService s = new PromotionService();
+        Promotion p = validShopPromotion();
+        p.setRuleJson("{\"discountPercent\":0.855}");
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> s.create(p));
+
+        Promotion p2 = validShopPromotion();
+        p2.setType(2);
+        p2.setRuleJson("{\"threshold\":100,\"reduce\":20.123}");
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> s.create(p2));
+    }
+
+    @Test
     void create_scopeProduct_rejected() {
         // P-02：scope=PRODUCT → 抛 40001
         PromotionService s = new PromotionService();

@@ -46,7 +46,7 @@
         <div class="points-row">
           <el-checkbox v-model="usePoints" @change="estimateOrder">使用积分抵扣</el-checkbox>
           <span v-if="usePoints" class="points-info">
-            可用积分：{{ userPoints }}，可抵扣 ¥{{ maxPointsDeduct.toFixed(2) }}
+            可用积分：{{ userPoints }}，可抵扣 ¥{{ formatMoney(maxPointsDeduct) }}
           </span>
         </div>
       </div>
@@ -69,39 +69,37 @@
             <div class="item-name">{{ item.productName }}</div>
             <div v-if="item.specText" class="item-spec">{{ item.specText }}</div>
           </div>
-          <div class="item-price">¥{{ item.price }} x {{ item.quantity }}</div>
+          <div class="item-price">¥{{ formatMoney(item.price) }} x {{ item.quantity }}</div>
         </div>
         <div class="group-total">
-          商品小计：¥{{ Number(group.goodsAmount || 0).toFixed(2) }} + 运费：¥{{
-            Number(group.freightAmount || 0).toFixed(2)
-          }}
+          商品小计：¥{{ formatMoney(group.goodsAmount) }} + 运费：¥{{ formatMoney(group.freightAmount) }}
         </div>
       </div>
       <div class="price-breakdown">
         <div class="breakdown-row">
-          <span>商品金额：</span><span>¥{{ totalGoodsAmount.toFixed(2) }}</span>
+          <span>商品金额：</span><span>¥{{ formatMoney(totalGoodsAmount) }}</span>
         </div>
         <div class="breakdown-row">
-          <span>运费：</span><span>¥{{ totalFreightAmount.toFixed(2) }}</span>
+          <span>运费：</span><span>¥{{ formatMoney(totalFreightAmount) }}</span>
         </div>
         <div class="breakdown-row" v-if="totalPromotionDiscount > 0">
-          <span>促销优惠：</span><span class="discount">-¥{{ totalPromotionDiscount.toFixed(2) }}</span>
+          <span>促销优惠：</span><span class="discount">-¥{{ formatMoney(totalPromotionDiscount) }}</span>
         </div>
         <div class="breakdown-row" v-if="totalCouponDiscount > 0">
-          <span>优惠券：</span><span class="discount">-¥{{ totalCouponDiscount.toFixed(2) }}</span>
+          <span>优惠券：</span><span class="discount">-¥{{ formatMoney(totalCouponDiscount) }}</span>
         </div>
         <div class="breakdown-row" v-if="totalPointsDeduct > 0">
-          <span>积分抵扣：</span><span class="discount">-¥{{ totalPointsDeduct.toFixed(2) }}</span>
+          <span>积分抵扣：</span><span class="discount">-¥{{ formatMoney(totalPointsDeduct) }}</span>
         </div>
         <div class="breakdown-row total">
-          <span>实付金额：</span><strong>¥{{ totalPayAmount.toFixed(2) }}</strong>
+          <span>实付金额：</span><strong>¥{{ formatMoney(totalPayAmount) }}</strong>
         </div>
       </div>
     </div>
 
     <div class="submit-bar" v-if="orderGroups.length > 0">
       <span class="submit-total"
-        >实付金额：<strong>¥{{ totalPayAmount.toFixed(2) }}</strong></span
+        >实付金额：<strong>¥{{ formatMoney(totalPayAmount) }}</strong></span
       >
       <span v-if="submitDisabledHint" class="submit-hint">{{ submitDisabledHint }}</span>
       <el-button
@@ -127,6 +125,7 @@ import userRequest from '@/api/user'
 import couponRequest from '@/api/coupon'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
 import { formatCouponRule, parseCouponRule } from '@/utils/coupon'
+import { formatMoney } from '@/utils/formatMoney'
 
 const router = useRouter()
 const cartStore = useCartStore()
@@ -417,7 +416,12 @@ async function submitOrder() {
       usePoints: usePoints.value || null,
       requestId: orderRequestId
     })
-    ElMessage.success('订单创建成功')
+    // #13 F-08：拆单部分失败时仍有成功订单返回，不能再统一提示“订单创建成功”
+    if (orderGroups.value.length > 0 && orders.length < orderGroups.value.length) {
+      ElMessage.warning(`部分店铺下单失败，已成功创建 ${orders.length} 笔订单，其余商品请重新下单`)
+    } else {
+      ElMessage.success('订单创建成功')
+    }
     // 审计修复（P2）：下单成功后刷新购物车（后端已删除已结算项），避免导航栏角标/购物车页仍显示旧数据
     try {
       if (typeof cartStore.fetchList === 'function') {
@@ -614,5 +618,27 @@ function generateRequestId() {
 .submit-hint {
   color: #f59e0b;
   font-size: 13px;
+}
+/* #30 M-1：375px 订单确认页单列适配，避免横向溢出 */
+@media (max-width: 768px) {
+  .order-confirm {
+    padding: 0 12px;
+  }
+  .coupon-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .coupon-row :deep(.el-select) {
+    width: 100% !important;
+  }
+  .group-total {
+    text-align: left;
+  }
+  .submit-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px;
+  }
 }
 </style>

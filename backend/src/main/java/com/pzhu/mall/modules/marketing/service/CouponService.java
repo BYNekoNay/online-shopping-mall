@@ -504,9 +504,9 @@ public class CouponService {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "优惠券库存不能小于已领取数量 " + existing.getReceivedCount());
         }
-        // #25 L-10：已有领取记录后禁止修改规则/类型/店铺/有效期，避免已领取用户权益与展示口径漂移
+        // #25 L-10：已领取券禁止修改权益内容；规则按 JSON 规范化后比较（键顺序/空白/数值尾零不影响）
         if (existing.getReceivedCount() != null && existing.getReceivedCount() > 0) {
-            boolean ruleChanged = !java.util.Objects.equals(existing.getDiscountRule(), coupon.getDiscountRule())
+            boolean ruleChanged = !sameDiscountRule(existing.getDiscountRule(), coupon.getDiscountRule())
                     || !java.util.Objects.equals(existing.getType(), coupon.getType())
                     || !java.util.Objects.equals(existing.getShopId(), coupon.getShopId())
                     || !java.util.Objects.equals(existing.getValidFrom(), coupon.getValidFrom())
@@ -573,14 +573,17 @@ public class CouponService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则必须包含门槛 threshold");
         }
         BigDecimal threshold = ruleNumber(ruleNode.get("threshold"));
-        if (threshold == null || threshold.compareTo(BigDecimal.ZERO) < 0) {
+        // #25 L-9：营销规则金额/折扣率统一最多两位小数
+        if (threshold.compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "门槛 threshold 必须为非负数字");
         }
+        requireMaxTwoDecimals(threshold, "门槛 threshold");
         if (hasDiscount) {
             BigDecimal discount = ruleNumber(ruleNode.get("discount"));
             if (discount == null || discount.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "满减面额 discount 必须大于 0");
             }
+            requireMaxTwoDecimals(discount, "满减面额 discount");
             if (threshold.compareTo(BigDecimal.ZERO) > 0 && discount.compareTo(threshold) >= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "满减面额 discount 必须小于门槛 threshold");
             }
@@ -591,6 +594,7 @@ public class CouponService {
                     || rate.compareTo(BigDecimal.ONE) >= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣率 rate 必须在 0 到 1 之间");
             }
+            requireMaxTwoDecimals(rate, "折扣率 rate");
         }
         if (coupon.getType() == 4 && coupon.getShopId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "店铺券必须指定适用店铺 shopId");
@@ -614,6 +618,63 @@ public class CouponService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static void requireMaxTwoDecimals(BigDecimal value, String label) {
+        if (value != null && value.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "最多保留两位小数");
+        }
+    }
+
+    /** #25 L-10：优惠券规则规范化比较（忽略键顺序、空白、数值等价表示如 100 / 100.00）。 */
+    private static boolean sameDiscountRule(String left, String right) {
+        if (java.util.Objects.equals(left, right)) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        try {
+            return canonicalJson(MAPPER.readTree(left)).equals(canonicalJson(MAPPER.readTree(right)));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return false;
+        }
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode canonicalJson(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull()) {
+            return com.fasterxml.jackson.databind.node.NullNode.getInstance();
+        }
+        if (node.isObject()) {
+            com.fasterxml.jackson.databind.node.ObjectNode out =
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+            java.util.List<String> names = new java.util.ArrayList<>();
+            node.fieldNames().forEachRemaining(names::add);
+            java.util.Collections.sort(names);
+            for (String name : names) {
+                out.set(name, canonicalJson(node.get(name)));
+            }
+            return out;
+        }
+        if (node.isArray()) {
+            com.fasterxml.jackson.databind.node.ArrayNode out =
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+            for (com.fasterxml.jackson.databind.JsonNode child : node) {
+                out.add(canonicalJson(child));
+            }
+            return out;
+        }
+        if (node.isNumber()) {
+            BigDecimal normalized = node.decimalValue().stripTrailingZeros();
+            if (normalized.compareTo(BigDecimal.ZERO) == 0) {
+                normalized = BigDecimal.ZERO;
+            }
+            return com.fasterxml.jackson.databind.node.DecimalNode.valueOf(normalized);
+        }
+        if (node.isTextual()) {
+            return com.fasterxml.jackson.databind.node.TextNode.valueOf(node.asText().trim());
+        }
+        return node;
     }
 
     /**

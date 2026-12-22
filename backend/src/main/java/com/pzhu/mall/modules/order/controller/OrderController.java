@@ -33,7 +33,13 @@ public class OrderController {
     @Operation(summary = "提交订单")
     @PostMapping
     public Result<List<OrderVO>> create(@Validated @RequestBody CreateOrderDTO dto) {
-        return Result.success(orderService.createOrder(dto));
+        OrderService.CreateOrderResult result = orderService.createOrderWithWarnings(dto);
+        if (result.isPartialFailure()) {
+            // #13 F-08：部分店铺下单失败不再静默返回 success，通过 message 明示失败店铺
+            return Result.success(result.getOrders(),
+                    "部分店铺下单失败：" + String.join("；", result.getFailedShops()));
+        }
+        return Result.success(result.getOrders());
     }
 
     @Operation(summary = "订单列表")

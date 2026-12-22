@@ -52,9 +52,9 @@
               <div class="price-panel">
                 <div class="price-row">
                   <!-- 审计修复（P1-8）：切换 SKU 后主价需联动 displayPrice -->
-                  <span class="price">¥{{ displayPrice }}</span>
+                  <span class="price">¥{{ formatMoney(displayPrice) }}</span>
                   <span class="original-price" v-if="product.originalPrice && !selectedSku"
-                    >¥{{ product.originalPrice }}</span
+                    >¥{{ formatMoney(product.originalPrice) }}</span
                   >
                   <span class="price-off" v-if="discountRate">约 {{ discountRate }} 折</span>
                 </div>
@@ -84,7 +84,7 @@
                       border
                     >
                       <!-- 审计修复（P1-8）：specJson 是 JSON（{"颜色":"黑"}），直接展示会露出花括号 -->
-                      {{ formatSpec(sku.specJson) }} ¥{{ sku.price }}
+                      {{ formatSpec(sku.specJson) }} ¥{{ formatMoney(sku.price) }}
                       <span v-if="Number(sku.stock) <= 0" class="sku-sold-out">（缺货）</span>
                     </el-radio>
                   </el-radio-group>
@@ -174,6 +174,7 @@ import RecommendList from '@/components/RecommendList.vue'
 // C-3：富文本详情 XSS 白名单过滤
 import DOMPurify from 'dompurify'
 import { resolveImg } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 
 const route = useRoute()
 const router = useRouter()
@@ -750,6 +751,37 @@ watch(productId, (newId, oldId) => {
   }
   .image-section {
     width: 100%;
+  }
+}
+/* #30 M-1：375px 商品详情单列展示，避免横向溢出 */
+@media (max-width: 600px) {
+  .product-detail {
+    margin: 12px auto;
+    padding: 0 12px;
+  }
+  .detail-content {
+    padding: 14px;
+    gap: 20px;
+  }
+  .info-section h1 {
+    font-size: 19px;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+  .actions .el-button {
+    min-width: 0;
+    flex: 1;
+  }
+  .similar-section,
+  .product-description,
+  .reviews-section {
+    padding: 16px;
+    border-radius: 14px;
+  }
+  .rating-summary {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>

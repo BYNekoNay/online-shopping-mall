@@ -50,6 +50,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { resolveImg } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 import { addToCart as addToCartApi } from '@/api/cart'
 import { useCartStore } from '@/store/cart'
 import { useUserStore } from '@/store/user'
@@ -105,8 +106,7 @@ const tagText = computed(() => {
 })
 
 function formatPrice(value) {
-  const num = Number(value)
-  return Number.isFinite(num) ? num.toFixed(2) : '0.00'
+  return formatMoney(value)
 }
 
 function formatSales(value) {

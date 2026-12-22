@@ -1,6 +1,6 @@
 # FullChainIntegrationTest 专用 profile：真实 MySQL + Redis 环境。
 # 启用方式：mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true
-# 前置：本地 MySQL 建库 mall_test 并导入 V1..V6 + seed-test-data.sql，Redis 在 6379 运行。
+# 前置：本地 MySQL 建库 mall_test 并导入 V1 + seed-test-data.sql（CI 的 integration job 已自动准备），Redis 在 6379 运行。
 # 无此环境时 FullChainIntegrationTest 由 @EnabledIfSystemProperty 跳过，CI 的 mvn verify 不受影响。
 spring:
   datasource:

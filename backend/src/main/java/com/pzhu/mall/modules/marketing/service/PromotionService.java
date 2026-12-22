@@ -352,16 +352,9 @@ public class PromotionService {
                 if (v == null) {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "限时折扣规则缺少 discountPercent");
                 }
-                try {
-                    double percent = v instanceof Number n ? n.doubleValue()
-                            : Double.parseDouble(String.valueOf(v).trim());
-                    if (percent <= 0.0 || percent >= 1.0) {
-                        throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣比例 discountPercent 必须在 (0,1) 之间");
-                    }
-                } catch (BusinessException e) {
-                    throw e;
-                } catch (NumberFormatException e) {
-                    throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣比例 discountPercent 必须为数字");
+                BigDecimal percent = requirePositiveDecimal(v, "折扣比例 discountPercent");
+                if (percent.compareTo(BigDecimal.ONE) >= 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "折扣比例 discountPercent 必须在 (0,1) 之间");
                 }
             }
             case 2 -> {
@@ -407,6 +400,10 @@ public class PromotionService {
             BigDecimal decimal = value instanceof BigDecimal bd ? bd : new BigDecimal(String.valueOf(value).trim());
             if (decimal.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, label + "必须大于 0");
+            }
+            // #25 L-9：促销规则金额/折扣比例统一最多两位小数
+            if (decimal.stripTrailingZeros().scale() > 2) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, label + "最多保留两位小数");
             }
             return decimal;
         } catch (BusinessException e) {

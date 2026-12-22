@@ -62,7 +62,7 @@
               <div v-else-if="!item.stockEnough" class="stock-warning">库存不足</div>
             </div>
           </div>
-          <div class="col-price">¥{{ item.price }}</div>
+          <div class="col-price">¥{{ formatMoney(item.price) }}</div>
           <div class="col-quantity">
             <el-input-number
               v-model="item.quantity"
@@ -73,7 +73,7 @@
               @change="(val, oldVal) => updateQuantity(item, oldVal)"
             />
           </div>
-          <div class="col-subtotal">¥{{ (item.price * item.quantity).toFixed(2) }}</div>
+          <div class="col-subtotal">¥{{ formatMoney(item.price * item.quantity) }}</div>
           <div class="col-action">
             <el-button text @click="removeItem(item)">删除</el-button>
           </div>
@@ -82,7 +82,7 @@
         <div class="cart-footer">
           <div class="cart-total">
             已选 <strong>{{ selectedCount }}</strong> 件，合计：
-            <span class="total-price">¥{{ selectedTotal.toFixed(2) }}</span>
+            <span class="total-price">¥{{ formatMoney(selectedTotal) }}</span>
           </div>
           <el-button type="primary" size="large" :disabled="selectedCount === 0" @click="goCheckout"> 结算 </el-button>
         </div>
@@ -98,6 +98,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useCartStore } from '@/store/cart'
 import request from '@/api/cart'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 
 const router = useRouter()
 const cartStore = useCartStore()
@@ -361,5 +362,80 @@ function goCheckout() {
 }
 .empty-cart {
   padding: 100px 0;
+}
+/* #30 M-1：375px 购物车单列展示，避免横向溢出 */
+@media (max-width: 768px) {
+  .cart-page {
+    margin: 12px auto;
+    padding: 0 12px;
+  }
+  .cart-card {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .cart-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .cart-table-header {
+    display: none;
+  }
+  .cart-item {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 8px;
+    align-items: start;
+  }
+  .cart-item .col-check {
+    grid-column: 1;
+    grid-row: 1 / span 4;
+    width: 28px;
+    padding-top: 26px;
+  }
+  .cart-item .col-product {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+    min-width: 0;
+    gap: 10px;
+  }
+  .cart-item-image {
+    width: 64px;
+    height: 64px;
+  }
+  .cart-item .col-price {
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+    text-align: left;
+    font-size: 13px;
+  }
+  .cart-item .col-quantity {
+    grid-column: 2;
+    grid-row: 3;
+    width: auto;
+    text-align: left;
+  }
+  .cart-item .col-subtotal {
+    grid-column: 2;
+    grid-row: 4;
+    width: auto;
+    text-align: right;
+  }
+  .cart-item .col-action {
+    grid-column: 2;
+    grid-row: 5;
+    width: auto;
+    text-align: right;
+  }
+  .cart-footer {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .total-price {
+    font-size: 22px;
+  }
 }
 </style>

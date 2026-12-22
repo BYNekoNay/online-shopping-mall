@@ -90,6 +90,7 @@ private PointsRecordMapper pointsRecordMapper;
         PointsRecord record = new PointsRecord();
         record.setUserId(userId);
         record.setChangeAmount(-pointsUsed);
+        record.setActualDeduct(-pointsUsed);
         record.setType(2); // 订单抵扣
         record.setRelatedOrderId(orderId);
         record.setCreateTime(LocalDateTime.now());
@@ -116,6 +117,7 @@ private PointsRecordMapper pointsRecordMapper;
         PointsRecord record = new PointsRecord();
         record.setUserId(userId);
         record.setChangeAmount(points);
+        record.setActualDeduct(points);
         record.setType(1); // 下单获取
         record.setRelatedOrderId(orderId);
         // C-2：下单获取积分 365 天有效期（简化 FIFO：过期时按"获取量总和"近似扣减）
@@ -176,6 +178,8 @@ private PointsRecordMapper pointsRecordMapper;
         PointsRecord clawback = new PointsRecord();
         clawback.setUserId(record.getUserId());
         clawback.setChangeAmount(-clawbackAmount);
+        // #13 H1：已由过期清理的积分不再真实扣减余额，实际扣减记 0，仅保留业务对账金额
+        clawback.setActualDeduct(clearedByExpiry ? 0 : -clawbackAmount);
         clawback.setType(3); // 兑换/扣回
         clawback.setRelatedOrderId(orderId);
         clawback.setCreateTime(LocalDateTime.now());
@@ -236,6 +240,7 @@ private PointsRecordMapper pointsRecordMapper;
         PointsRecord refund = new PointsRecord();
         refund.setUserId(record.getUserId());
         refund.setChangeAmount(amount);
+        refund.setActualDeduct(amount);
         refund.setType(4); // 取消/退款返还（H-5 修复新增类型）
         refund.setRelatedOrderId(orderId);
         refund.setCreateTime(LocalDateTime.now());
@@ -291,16 +296,25 @@ private PointsRecordMapper pointsRecordMapper;
         // 第9批 P1：即使获取记录已被过期任务清理（不再重复扣用户积分），
         // 仍需补齐或更新 type=3 扣回流水，保证退款对账余额完整
         if (target > already) {
+            // #13 H1：实际扣减金额独立记账；若已过期清理则保持原实际扣减（新流水为 0）
+            int actualAfter = -target;
+            if (clearedByExpiry) {
+                int priorActual = existing != null && existing.getActualDeduct() != null
+                        ? existing.getActualDeduct() : 0;
+                actualAfter = priorActual;
+            }
             if (existing != null) {
                 pointsRecordMapper.update(null,
                         new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
                                 .set(PointsRecord::getChangeAmount, -target)
+                                .set(PointsRecord::getActualDeduct, actualAfter)
                                 .eq(PointsRecord::getId, existing.getId())
                 );
             } else {
                 PointsRecord clawback = new PointsRecord();
                 clawback.setUserId(record.getUserId());
                 clawback.setChangeAmount(-target);
+                clawback.setActualDeduct(clearedByExpiry ? 0 : -target);
                 clawback.setType(3);
                 clawback.setRelatedOrderId(orderId);
                 clawback.setCreateTime(LocalDateTime.now());
@@ -361,12 +375,14 @@ private PointsRecordMapper pointsRecordMapper;
                 pointsRecordMapper.update(null,
                         new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PointsRecord>()
                                 .set(PointsRecord::getChangeAmount, target)
+                                .set(PointsRecord::getActualDeduct, target)
                                 .eq(PointsRecord::getId, existing.getId())
                 );
             } else {
                 PointsRecord refund = new PointsRecord();
                 refund.setUserId(record.getUserId());
                 refund.setChangeAmount(target);
+                refund.setActualDeduct(target);
                 refund.setType(4);
                 refund.setRelatedOrderId(orderId);
                 refund.setCreateTime(LocalDateTime.now());

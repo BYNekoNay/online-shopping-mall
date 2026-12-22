@@ -44,7 +44,7 @@
         </el-table-column>
         <el-table-column prop="reason" label="原因" min-width="150" show-overflow-tooltip />
         <el-table-column prop="amount" label="退款金额" width="120">
-          <template #default="{ row }">¥{{ row.amount }}</template>
+          <template #default="{ row }">¥{{ formatMoney(row.amount) }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
@@ -88,7 +88,7 @@
               {{ currentRefund.orderNo || `#${currentRefund.orderId}` }}
             </el-descriptions-item>
             <el-descriptions-item label="订单实付">
-              ¥{{ currentRefund.orderPayAmount != null ? currentRefund.orderPayAmount : '-' }}
+              ¥{{ currentRefund.orderPayAmount != null ? formatMoney(currentRefund.orderPayAmount) : '-' }}
             </el-descriptions-item>
             <el-descriptions-item label="申请商品">
               {{
@@ -105,7 +105,7 @@
             <el-descriptions-item label="申请数量">
               {{ currentRefund.quantity || currentRefund.orderItemQuantity || '-' }}
             </el-descriptions-item>
-            <el-descriptions-item label="退款金额"> ¥{{ currentRefund.amount }} </el-descriptions-item>
+            <el-descriptions-item label="退款金额"> ¥{{ formatMoney(currentRefund.amount) }} </el-descriptions-item>
             <el-descriptions-item label="申请原因">
               {{ currentRefund.reason }}
             </el-descriptions-item>
@@ -134,6 +134,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
+import { formatMoney } from '@/utils/formatMoney'
 
 const refunds = ref([])
 const loading = ref(false)

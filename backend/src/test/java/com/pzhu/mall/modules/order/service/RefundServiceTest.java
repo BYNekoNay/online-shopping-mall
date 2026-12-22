@@ -30,6 +30,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -412,7 +413,8 @@ class RefundServiceTest {
         when(valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any())).thenReturn(true);
         Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
         o.setStatus(4);
-        o.setUpdateTime(LocalDateTime.now().minusDays(14).plusHours(23));
+        // #30 #8：售后时效以 complete_time 为准
+        o.setCompleteTime(LocalDateTime.now().minusDays(14).plusHours(23));
         when(orderMapper.selectById(5L)).thenReturn(o);
         when(refundMapper.selectCount(any())).thenReturn(0L);
 
@@ -424,13 +426,30 @@ class RefundServiceTest {
     void apply_completedOver15Days_rejected() {
         Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
         o.setStatus(4);
-        o.setUpdateTime(LocalDateTime.now().minusDays(16));
+        o.setCompleteTime(LocalDateTime.now().minusDays(16));
         when(orderMapper.selectById(5L)).thenReturn(o);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         assertTrue(ex.getMessage().contains("15"));
+        verify(refundMapper, never()).insert(any(Refund.class));
+    }
+
+    @Test
+    void apply_completeTimeMissing_throwsParamError() {
+        // #30 #8：completeTime/updateTime/createTime 全空时不得跳过时效校验
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(4);
+        o.setCompleteTime(null);
+        o.setUpdateTime(null);
+        o.setCreateTime(null);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("完成时间"));
         verify(refundMapper, never()).insert(any(Refund.class));
     }
 
@@ -573,6 +592,64 @@ class RefundServiceTest {
                 () -> service.apply(applyDto(5L, null, new BigDecimal("200.00"))));
         assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
         verify(stringRedisTemplate).delete(anyString()); // 幂等键释放，允许重试
+    }
+
+    @Test
+    void audit_approve_wholeOrderOrderUpdateMissed_throwsAndRollsBack() {
+        // #25 S-7：整单退款写回订单 status=7 未命中时必须抛异常回滚，不能按成功提交
+        Refund refund = refund(1L, 5L, 0);
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        when(orderMapper.selectById(5L)).thenReturn(order(5L, 100L, 8L, new BigDecimal("200.00")));
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.audit(1L, true, "同意退款", 8L));
+        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        verify(pointsService, never()).clawback(anyLong());
+        verify(pointsService, never()).refundDeduct(anyLong());
+    }
+
+    @Test
+    void audit_reject_orderRestoreMissed_throwsAndRollsBack() {
+        // #25 S-7：审核拒绝还原订单状态未命中时抛异常回滚
+        Refund refund = refund(1L, 5L, 0);
+        refund.setPrevOrderStatus(2);
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(6);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.audit(1L, false, "拒绝退款", 8L));
+        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        verify(pointsService, never()).clawback(anyLong());
+    }
+
+    @Test
+    void audit_approve_lineRefundRestoreMissed_throwsAndRollsBack() {
+        // #25 S-7：部分退款还原原状态未命中时抛异常回滚
+        Refund refund = refund(1L, 5L, 0);
+        refund.setOrderItemId(1001L);
+        refund.setPrevOrderStatus(3);
+        refund.setAmount(new BigDecimal("50.00"));
+        when(refundMapper.selectById(1L)).thenReturn(refund);
+        Order o = order(5L, 100L, 8L, new BigDecimal("200.00"));
+        o.setStatus(6);
+        when(orderMapper.selectById(5L)).thenReturn(o);
+        when(refundMapper.update(isNull(), any())).thenReturn(1);
+        when(orderMapper.update(isNull(), any())).thenReturn(0);
+        when(refundMapper.selectList(any())).thenReturn(Collections.singletonList(refund));
+        when(orderItemMapper.selectList(any())).thenReturn(Collections.singletonList(
+                lineItem(1001L, 5L, new BigDecimal("50.00"), 1)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.audit(1L, true, "同意部分退款", 8L));
+        assertEquals(ErrorCode.ORDER_STATUS_INVALID.getCode(), ex.getCode());
+        verify(pointsService, never()).clawbackForRefund(anyLong(), any(), anyBoolean());
+        verify(stockService, never()).rollbackWithCompensation(anyLong(), anyInt());
     }
 
     @Test
@@ -1026,6 +1103,8 @@ class RefundServiceTest {
         o.setShopId(shopId);
         o.setPayAmount(payAmount);
         o.setStatus(4);
+        // #30 #8：已完成订单的售后时效默认按 complete_time 起算，测试基线设为 1 天前
+        o.setCompleteTime(LocalDateTime.now().minusDays(1));
         return o;
     }
 

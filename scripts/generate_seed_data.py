@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-生成完整演示种子数据 -> backend/scripts/seed-test-data.sql
+生成完整演示种子数据 -> backend/scripts/seed-test-data.sql 与 scripts/init-data.sql
 
 设计目标（docker compose up -d --build 后开箱即用）：
   * 5 大类 + 15 个二级分类，无空分类
@@ -19,6 +19,8 @@
   * 固定随机种子 random.seed(2026)，结果可复现
 
 用法：python scripts/generate_seed_data.py
+  * backend/scripts/seed-test-data.sql：手动导入 / reset-demo.sh 兜底
+  * scripts/init-data.sql：docker compose 初始化入口（04-admin.sql 挂载）自动执行 (#26)
 """
 import json
 import math
@@ -30,6 +32,9 @@ from decimal import Decimal, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_SQL = os.path.join(ROOT, 'backend', 'scripts', 'seed-test-data.sql')
+# #26：docker-compose.yml 将 scripts/init-data.sql 挂载为 MySQL 初始化入口 04-admin.sql
+# （不改动 docker-compose.yml 红线），生成器同步写入两份完整演示种子
+INIT_SQL = os.path.join(ROOT, 'scripts', 'init-data.sql')
 IMG_DIR = os.path.join(ROOT, 'frontend', 'public', 'images')
 
 random.seed(2026)
@@ -1194,7 +1199,7 @@ def build():
     w('--       退款、评价、积分、优惠券、促销、积分商城、行为、评分、推荐结果、')
     w('--       曝光点击日志、搜索历史、页面日志、操作日志、系统配置、物流公司')
     w('-- 所有图片均指向 frontend/public/images 下的本地文件；所有时间均为相对时间表达式')
-    w('-- 使用方式：mysql -uroot -p mall < seed-test-data.sql')
+    w('-- 使用方式：docker compose up -d --build 初始化自动导入；或 mysql -uroot -p mall < seed-test-data.sql')
     w('-- ============================================================')
     w('')
     w('USE mall;')
@@ -1503,16 +1508,19 @@ def build():
     print('表结构静态校验：%d 张表 / %d 条 INSERT，字段全部来自 V1__init_schema.sql'
           % (len(schema), insert_checked))
     if missing or problems:
-        print('!! 校验失败，未写入输出文件: %s' % OUT_SQL)
+        print('!! 校验失败，未写入输出文件: %s / %s' % (OUT_SQL, INIT_SQL))
         sys.exit(1)
 
-    tmp_sql = OUT_SQL + '.tmp'
-    with open(tmp_sql, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(sql)
-    os.replace(tmp_sql, OUT_SQL)
+    # 双文件原子写入：先写临时文件再替换，避免半截 SQL
+    for target in (OUT_SQL, INIT_SQL):
+        tmp_sql = target + '.tmp'
+        with open(tmp_sql, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(sql)
+        os.replace(tmp_sql, target)
 
     print('== 生成完成 ==')
-    print('输出文件: %s (%.1f KB)' % (OUT_SQL, os.path.getsize(OUT_SQL) / 1024.0))
+    for target in (OUT_SQL, INIT_SQL):
+        print('输出文件: %s (%.1f KB)' % (target, os.path.getsize(target) / 1024.0))
     print('分类(新增): %d' % len(NEW_CATEGORIES))
     print('店铺: %d' % len(SHOPS))
     print('商品: %d (上架 %d / 待审核 %d / 下架 %d)'

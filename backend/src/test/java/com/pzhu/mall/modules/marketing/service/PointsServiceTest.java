@@ -98,6 +98,8 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(-300, captor.getValue().getChangeAmount());
+        // #13 H1：流水同时记录实际作用于余额的变动
+        assertEquals(-300, captor.getValue().getActualDeduct());
         assertEquals(2, captor.getValue().getType());
         assertEquals(55L, captor.getValue().getRelatedOrderId());
     }
@@ -142,6 +144,7 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(200, captor.getValue().getChangeAmount());
+        assertEquals(200, captor.getValue().getActualDeduct());
         assertEquals(1, captor.getValue().getType());
     }
 
@@ -171,6 +174,7 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(-100, captor.getValue().getChangeAmount());
+        assertEquals(-100, captor.getValue().getActualDeduct());
         assertEquals(3, captor.getValue().getType());
         assertEquals(1L, captor.getValue().getUserId());
     }
@@ -203,6 +207,7 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(-100, captor.getValue().getChangeAmount());
+        assertEquals(-100, captor.getValue().getActualDeduct());
         assertEquals(3, captor.getValue().getType());
     }
 
@@ -309,6 +314,7 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(500, captor.getValue().getChangeAmount());
+        assertEquals(500, captor.getValue().getActualDeduct());
         assertEquals(4, captor.getValue().getType());
         assertEquals(1L, captor.getValue().getUserId());
     }
@@ -405,6 +411,8 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(-100, captor.getValue().getChangeAmount());
+        // #13 H1：过期已清零时实际余额变动为 0，但记账流水仍写 -100 对账
+        assertEquals(0, captor.getValue().getActualDeduct());
         assertEquals(3, captor.getValue().getType());
     }
 
@@ -428,6 +436,7 @@ class PointsServiceTest {
         ArgumentCaptor<PointsRecord> captor = ArgumentCaptor.forClass(PointsRecord.class);
         verify(pointsRecordMapper).insert(captor.capture());
         assertEquals(-50, captor.getValue().getChangeAmount());
+        assertEquals(0, captor.getValue().getActualDeduct());
         assertEquals(3, captor.getValue().getType());
     }
 

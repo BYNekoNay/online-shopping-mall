@@ -553,6 +553,69 @@ class CouponServiceTest {
         verify(couponMapper).insert(c);
     }
 
+    @Test
+    void create_amountScaleExceedsTwoDecimals_throws() {
+        // #25 L-9：营销金额/折扣率最多两位小数
+        Coupon c = coupon("{\"threshold\":100,\"discount\":20.123}");
+        c.setName("精度测试券");
+        c.setType(2);
+        c.setValidFrom(LocalDateTime.now().minusDays(1));
+        c.setValidTo(LocalDateTime.now().plusDays(7));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(c));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).insert(any());
+    }
+
+    @Test
+    void update_receivedCoupon_ruleFormatEquivalent_allowed() {
+        // #25 L-10：已领取券规则按键顺序/空白/数值尾零规范化比较，语义一致应允许更新
+        LocalDateTime from = LocalDateTime.now().minusDays(1);
+        LocalDateTime to = LocalDateTime.now().plusDays(7);
+        Coupon existing = coupon("{\"discount\":20,\"threshold\":100}");
+        existing.setName("已领券");
+        existing.setType(2);
+        existing.setReceivedCount(5);
+        existing.setValidFrom(from);
+        existing.setValidTo(to);
+        Coupon incoming = coupon("{ \"threshold\" : 100.00, \"discount\" : 20.0 }");
+        incoming.setId(1L);
+        incoming.setName("已领券");
+        incoming.setType(2);
+        incoming.setReceivedCount(5);
+        incoming.setValidFrom(from);
+        incoming.setValidTo(to);
+        when(couponMapper.selectById(1L)).thenReturn(existing);
+
+        assertDoesNotThrow(() -> service.update(incoming));
+        verify(couponMapper).updateById(incoming);
+    }
+
+    @Test
+    void update_receivedCoupon_ruleChanged_throws() {
+        // #25 L-10：已领取券语义变更（面额 20 -> 10）必须拒绝
+        LocalDateTime from = LocalDateTime.now().minusDays(1);
+        LocalDateTime to = LocalDateTime.now().plusDays(7);
+        Coupon existing = coupon("{\"threshold\":100,\"discount\":20}");
+        existing.setName("已领券");
+        existing.setType(2);
+        existing.setReceivedCount(5);
+        existing.setValidFrom(from);
+        existing.setValidTo(to);
+        Coupon incoming = coupon("{\"threshold\":100,\"discount\":10}");
+        incoming.setId(1L);
+        incoming.setName("已领券");
+        incoming.setType(2);
+        incoming.setReceivedCount(5);
+        incoming.setValidFrom(from);
+        incoming.setValidTo(to);
+        when(couponMapper.selectById(1L)).thenReturn(existing);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(incoming));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).updateById(any(Coupon.class));
+    }
+
     // ==================== 第10批 P0：品类券字符串 categoryId 兼容 ====================
 
     @Test

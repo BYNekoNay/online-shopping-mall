@@ -212,10 +212,13 @@ public class PlatformStatisticsService {
                 ? 0.0 : ((Number) avgObjs.get(0)).doubleValue();
         int avgStayDuration = (int) Math.round(avgStay);
 
-        // 转化漏斗（使用聚合查询）
-        // ST-04 口径声明：漏斗各层单位为"业务事件发生次数"（view=浏览行为条数、cart=加购行数、
-        // order=订单数、pay=已支付订单数），各层分母不同，仅作趋势参考，不构成严格比率；
-        // 如需严格转化率（用户级漏斗）需按 DISTINCT user_id 重算，属后续增强项
+        // #17 转化漏斗（三层）：浏览 → 有效下单 → 有效支付。
+        // 口径声明：
+        // 1) 浏览层 = 登录用户行为表 type=1 的浏览次数；
+        // 2) 下单层 = 有效订单（排除待付款 0 与已取消 5，含已支付后全额退款 7），且必须有支付时间；
+        // 3) 支付层 = 下单层中当前仍有效的已支付订单（1待发货/2已发货/4已完成/6退款中，不含 7）。
+        // 三层均使用与支付层同源的已支付主状态集合，避免历史"加购层"事件缺失造成倒挂，
+        // 同时保证 order >= pay。
         long viewCount = userBehaviorMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserBehavior>()
                         .eq(UserBehavior::getBehaviorType, 1)
@@ -226,40 +229,30 @@ public class PlatformStatisticsService {
         long orderCount = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
                         .eq(Order::getIsDeleted, 0)
+                        .in(Order::getStatus, 1, 2, 4, 6, 7)
+                        .isNotNull(Order::getPayTime)
                         .ge(Order::getCreateTime, start)
                         .lt(Order::getCreateTime, end)
         );
         long payCount = orderMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order>()
                         .eq(Order::getIsDeleted, 0)
-                        // 审计修复（P1-14）：仅统计有效已支付订单（1待发货/2已发货/4已完成/6退款中），
-                        // 原实现仅判 pay_time 非空，已退款(7)/已取消(5)订单也会计入漏斗"已支付"层
                         .in(Order::getStatus, 1, 2, 4, 6)
                         .ge(Order::getCreateTime, start)
                         .lt(Order::getCreateTime, end)
                         .isNotNull(Order::getPayTime)
         );
 
-        // #17：购物车层改为统计加购行为(type=5)次数，而非购物车表创建时间（避免历史/未浏览加购行造成倒挂）
-        long cartCount = userBehaviorMapper.selectCount(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserBehavior>()
-                        .eq(UserBehavior::getBehaviorType, 5)
-                        .ge(UserBehavior::getCreateTime, start)
-                        .lt(UserBehavior::getCreateTime, end)
-        );
-        // 漏斗单调性兜底：加购次数不得超过浏览次数
-        cartCount = Math.min(cartCount, viewCount);
-
         Map<String, Object> result = new HashMap<>();
         result.put("pv", pv);
         result.put("uv", uv);
         // F-19 修复：流量口径随接口返回，前端看板据此标注，避免口径只写在注释里与展示脱节
         result.put("trafficScope", "登录用户口径");
+        result.put("funnelScope", "浏览：登录用户浏览次数；下单：有效订单（排除待付款/已取消）；支付：当前有效已支付订单");
         result.put("bounceRate", BigDecimal.valueOf(bounceRate).setScale(2, RoundingMode.HALF_UP).doubleValue());
         result.put("avgStayDuration", avgStayDuration);
         Map<String, Object> funnel = new HashMap<>();
         funnel.put("view", viewCount);
-        funnel.put("cart", cartCount);
         funnel.put("order", orderCount);
         funnel.put("pay", payCount);
         result.put("funnel", funnel);

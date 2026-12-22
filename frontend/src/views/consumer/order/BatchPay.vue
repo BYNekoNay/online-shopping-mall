@@ -22,7 +22,7 @@
     <div v-for="order in orders" :key="order.orderId" class="order-card">
       <div class="order-header">
         <span class="order-no">订单号：{{ order.orderNo }}</span>
-        <span class="order-amount">¥{{ order.payAmount }}</span>
+        <span class="order-amount">¥{{ formatMoney(order.payAmount) }}</span>
       </div>
       <div class="order-items">
         <div v-for="item in order.items" :key="item.id" class="order-item">
@@ -37,12 +37,12 @@
             <div class="item-name">{{ item.productName }}</div>
             <div v-if="item.isGift" class="gift-tag">赠品</div>
           </div>
-          <div class="item-price">¥{{ item.price }} x {{ item.quantity }}</div>
+          <div class="item-price">¥{{ formatMoney(item.price) }} x {{ item.quantity }}</div>
         </div>
       </div>
       <div class="order-footer">
         <span class="pay-amount"
-          >实付：<strong>¥{{ order.payAmount }}</strong></span
+          >实付：<strong>¥{{ formatMoney(order.payAmount) }}</strong></span
         >
         <el-button
           type="primary"
@@ -63,6 +63,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/order'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 
 const router = useRouter()
 const orders = ref([])
@@ -287,5 +288,34 @@ async function handlePay(order) {
 .pay-amount strong {
   font-size: 18px;
   color: #ef4444;
+}
+/* #30 M-1：375px 批量支付页单列适配 */
+@media (max-width: 768px) {
+  .order-batch-pay {
+    padding: 0 12px;
+  }
+  .pay-method-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .order-card {
+    padding: 14px;
+  }
+  .order-header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .order-no {
+    word-break: break-all;
+  }
+  .order-item {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .order-footer {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
 }
 </style>

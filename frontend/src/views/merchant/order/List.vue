@@ -8,7 +8,7 @@
       <el-table v-else v-loading="loading" :data="orders" style="width: 100%; margin-top: 15px">
         <el-table-column prop="orderNo" label="订单号" />
         <el-table-column label="金额" width="120">
-          <template #default="{ row }">¥{{ row.payAmount }}</template>
+          <template #default="{ row }">¥{{ formatMoney(row.payAmount) }}</template>
         </el-table-column>
         <el-table-column prop="statusText" label="状态" width="120">
           <template #default="{ row }">
@@ -88,7 +88,7 @@
               </template>
             </el-table-column>
             <el-table-column label="单价" width="100">
-              <template #default="{ row }">¥{{ row.price ?? '0.00' }}</template>
+              <template #default="{ row }">¥{{ formatMoney(row.price) }}</template>
             </el-table-column>
             <el-table-column label="小计" width="100">
               <template #default="{ row }">¥{{ lineSubtotal(row) }}</template>
@@ -99,28 +99,32 @@
           <el-descriptions :column="2" border style="margin-top: 20px">
             <el-descriptions-item label="商品金额"
               >¥{{
-                selectedOrderDetail.goodsAmount ??
-                Math.max(
-                  0,
-                  Number(selectedOrderDetail.totalAmount || 0) - Number(selectedOrderDetail.freightAmount || 0)
-                ).toFixed(2)
+                formatMoney(
+                  selectedOrderDetail.goodsAmount ??
+                    Math.max(
+                      0,
+                      Number(selectedOrderDetail.totalAmount || 0) - Number(selectedOrderDetail.freightAmount || 0)
+                    )
+                )
               }}</el-descriptions-item
             >
-            <el-descriptions-item label="运费">¥{{ selectedOrderDetail.freightAmount ?? '0.00' }}</el-descriptions-item>
+            <el-descriptions-item label="运费"
+              >¥{{ formatMoney(selectedOrderDetail.freightAmount) }}</el-descriptions-item
+            >
             <el-descriptions-item label="优惠抵扣"
-              >-¥{{ selectedOrderDetail.discountAmount ?? '0.00' }}</el-descriptions-item
+              >-¥{{ formatMoney(selectedOrderDetail.discountAmount) }}</el-descriptions-item
             >
             <el-descriptions-item label="促销优惠"
-              >-¥{{ Number(selectedOrderDetail.promotionDiscountAmount || 0).toFixed(2) }}</el-descriptions-item
+              >-¥{{ formatMoney(selectedOrderDetail.promotionDiscountAmount) }}</el-descriptions-item
             >
             <el-descriptions-item label="优惠券"
-              >-¥{{ Number(selectedOrderDetail.couponDiscountAmount || 0).toFixed(2) }}</el-descriptions-item
+              >-¥{{ formatMoney(selectedOrderDetail.couponDiscountAmount) }}</el-descriptions-item
             >
             <el-descriptions-item label="积分抵扣"
-              >-¥{{ Number(selectedOrderDetail.pointsDeductAmount || 0).toFixed(2) }}</el-descriptions-item
+              >-¥{{ formatMoney(selectedOrderDetail.pointsDeductAmount) }}</el-descriptions-item
             >
             <el-descriptions-item label="实付金额">
-              <span style="color: #f56c6c; font-weight: bold">¥{{ selectedOrderDetail.payAmount ?? '0.00' }}</span>
+              <span style="color: #f56c6c; font-weight: bold">¥{{ formatMoney(selectedOrderDetail.payAmount) }}</span>
             </el-descriptions-item>
           </el-descriptions>
 
@@ -134,6 +138,9 @@
               formatTime(selectedOrderDetail.createTime)
             }}</el-descriptions-item>
             <el-descriptions-item label="支付时间">{{ formatTime(selectedOrderDetail.payTime) }}</el-descriptions-item>
+            <el-descriptions-item label="完成时间">{{
+              formatTime(selectedOrderDetail.completeTime)
+            }}</el-descriptions-item>
           </el-descriptions>
         </template>
         <template #footer>
@@ -148,6 +155,7 @@
 import { computed, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
+import { formatMoney } from '@/utils/formatMoney'
 
 const orders = ref([])
 const loading = ref(false)
@@ -276,7 +284,7 @@ const shipping = computed(() => {
 function lineSubtotal(row) {
   const price = Number(row?.price ?? 0)
   const qty = Number(row?.quantity ?? 0)
-  return (price * qty).toFixed(2)
+  return formatMoney(price * qty)
 }
 
 function formatTime(value) {

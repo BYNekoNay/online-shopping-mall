@@ -20,6 +20,11 @@ public class Result<T> {
         return new Result<>(0, "success", data);
     }
 
+    /** 成功但携带业务提示（如拆单部分失败），data 仍保持原响应结构不变。 */
+    public static <T> Result<T> success(T data, String message) {
+        return new Result<>(0, message, data);
+    }
+
     public static <T> Result<T> success() {
         return new Result<>(0, "success", null);
     }

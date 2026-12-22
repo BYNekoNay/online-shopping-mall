@@ -278,6 +278,39 @@ class FreightServiceTest {
         verify(freightTemplateMapper, never()).insert(any());
     }
 
+    @Test
+    void save_regionFeeScaleExceedsTwoDecimals_throws() {
+        // #25 L-9：区域运费最多两位小数
+        FreightTemplate t = new FreightTemplate();
+        t.setShopId(1L);
+        t.setName("默认模板");
+        t.setDefaultFee(new BigDecimal("10"));
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8.123}]");
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> service.save(t));
+        verify(freightTemplateMapper, never()).insert(any());
+    }
+
+    @Test
+    void save_duplicateRegion_throws() {
+        // #25 L-9：区域规则 region 不允许重复
+        FreightTemplate t = new FreightTemplate();
+        t.setShopId(1L);
+        t.setName("默认模板");
+        t.setDefaultFee(new BigDecimal("10"));
+        t.setRegionRuleJson("[{\"region\":\"华南\",\"fee\":8},{\"region\":\"华南\",\"fee\":9}]");
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> service.save(t));
+        verify(freightTemplateMapper, never()).insert(any());
+    }
+
+    @Test
+    void save_negativeDefaultFee_throws() {
+        FreightTemplate t = new FreightTemplate();
+        t.setShopId(1L);
+        t.setName("默认模板");
+        t.setDefaultFee(new BigDecimal("-1"));
+        assertThrows(com.pzhu.mall.common.exception.BusinessException.class, () -> service.save(t));
+    }
+
     private static void inject(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);

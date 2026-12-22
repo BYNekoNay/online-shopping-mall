@@ -6,45 +6,17 @@
         <span class="sidebar-logo-text">管理后台</span>
       </div>
       <el-menu :default-active="currentRoute" router class="sidebar-menu">
-        <el-menu-item index="/admin/dashboard">
-          <el-icon><DataAnalysis /></el-icon><span>数据看板</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/users">
-          <el-icon><User /></el-icon><span>用户管理</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/products">
-          <el-icon><Goods /></el-icon><span>商品审核</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/categories">
-          <el-icon><Menu /></el-icon><span>分类管理</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/shops">
-          <el-icon><Shop /></el-icon><span>商家管理</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/coupons">
-          <el-icon><Ticket /></el-icon><span>优惠券管理</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/promotions">
-          <el-icon><Promotion /></el-icon><span>促销管理</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/points-goods">
-          <el-icon><Star /></el-icon><span>积分商城</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/logistics-companies">
-          <el-icon><Van /></el-icon><span>物流公司</span>
-        </el-menu-item>
-        <el-menu-item index="/admin/logs">
-          <el-icon><Document /></el-icon><span>操作日志</span>
-        </el-menu-item>
-        <!-- #22：数据字典入口已下线，订单状态等文案由前后端枚举硬编码维护，物流公司统一走 logistics_company -->
-        <el-menu-item index="/admin/config">
-          <el-icon><Setting /></el-icon><span>系统配置</span>
+        <el-menu-item v-for="item in menuItems" :key="item.index" :index="item.index">
+          <el-icon><component :is="item.icon" /></el-icon><span>{{ item.title }}</span>
         </el-menu-item>
       </el-menu>
     </aside>
     <div class="content-area">
       <header class="top-bar">
         <div class="top-bar-left">
+          <el-button class="mobile-menu-btn" text aria-label="打开菜单" @click="drawerVisible = true">
+            <el-icon :size="20"><Menu /></el-icon>
+          </el-button>
           <el-breadcrumb>
             <el-breadcrumb-item>管理后台</el-breadcrumb-item>
             <el-breadcrumb-item>{{ breadcrumbLabel }}</el-breadcrumb-item>
@@ -60,11 +32,25 @@
         <router-view />
       </main>
     </div>
+    <!-- #30 M-1：小屏侧边栏抽屉 -->
+    <div v-if="drawerVisible" class="mobile-drawer-mask" @click.self="drawerVisible = false">
+      <aside class="mobile-drawer">
+        <div class="sidebar-header">
+          <div class="sidebar-logo-dot"></div>
+          <span class="sidebar-logo-text">管理后台</span>
+        </div>
+        <el-menu :default-active="currentRoute" router class="sidebar-menu" @select="drawerVisible = false">
+          <el-menu-item v-for="item in menuItems" :key="item.index" :index="item.index">
+            <el-icon><component :is="item.icon" /></el-icon><span>{{ item.title }}</span>
+          </el-menu-item>
+        </el-menu>
+      </aside>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import {
@@ -84,7 +70,22 @@ import {
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const drawerVisible = ref(false)
 const currentRoute = computed(() => route.path)
+// #22：数据字典入口已下线，订单状态等文案由前后端枚举硬编码维护，物流公司统一走 logistics_company
+const menuItems = [
+  { index: '/admin/dashboard', icon: DataAnalysis, title: '数据看板' },
+  { index: '/admin/users', icon: User, title: '用户管理' },
+  { index: '/admin/products', icon: Goods, title: '商品审核' },
+  { index: '/admin/categories', icon: Menu, title: '分类管理' },
+  { index: '/admin/shops', icon: Shop, title: '商家管理' },
+  { index: '/admin/coupons', icon: Ticket, title: '优惠券管理' },
+  { index: '/admin/promotions', icon: Promotion, title: '促销管理' },
+  { index: '/admin/points-goods', icon: Star, title: '积分商城' },
+  { index: '/admin/logistics-companies', icon: Van, title: '物流公司' },
+  { index: '/admin/logs', icon: Document, title: '操作日志' },
+  { index: '/admin/config', icon: Setting, title: '系统配置' }
+]
 const BREADCRUMB_MAP = {
   dashboard: '数据看板',
   users: '用户管理',
@@ -206,5 +207,53 @@ function handleLogout() {
   flex: 1;
   padding: 24px;
   overflow-y: auto;
+}
+.mobile-menu-btn {
+  display: none;
+  padding: 6px;
+}
+.mobile-drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.45);
+}
+.mobile-drawer {
+  width: 220px;
+  height: 100%;
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+/* #30 M-1：小屏侧边栏改为抽屉，避免 375px 横向溢出 */
+@media (max-width: 768px) {
+  .sidebar-dark {
+    display: none;
+  }
+  .mobile-menu-btn {
+    display: inline-flex;
+    margin-right: 4px;
+  }
+  .content-area {
+    min-width: 0;
+    width: 100%;
+  }
+  .top-bar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .top-bar-left {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .admin-name {
+    display: none;
+  }
+  .content-body {
+    padding: 12px;
+    overflow-x: hidden;
+  }
 }
 </style>

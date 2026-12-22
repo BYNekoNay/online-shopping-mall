@@ -50,13 +50,18 @@ docker compose up -d --build
 启动完成后访问 `http://localhost`（管理端 `/admin`，默认管理员 `admin / Admin@2026`）。
 `nginx` 服务会通过 `frontend/Dockerfile` 自动完成前端 `npm ci + npm run build`，无需手动构建 `frontend/dist`。
 
-> **演示数据说明（#26）**：`docker-compose.yml` 的 MySQL 初始化仅自动导入 V1 表结构与 `scripts/init-data.sql`（基础管理员、测试用户、配置、券模板、物流与积分商品），不包含完整商家/商品/订单演示数据。首次启动后如需答辩完整数据集，请在 Git Bash / WSL 中执行：
+> **演示数据说明（#26）**：`docker-compose.yml` 的 MySQL 初始化会在建库阶段依次导入 V1 表结构、
+> 行为/推荐基础 SQL 与 `scripts/init-data.sql`。该文件由 `python scripts/generate_seed_data.py`
+> 与 `backend/scripts/seed-test-data.sql` 同源同步生成，**首次 `docker compose up -d --build` 后即包含完整演示数据集**
+> （管理员/商家/消费者三端账号、5 家店铺、商品/SKU、订单、行为与推荐结果），无需再手动导入种子即可登录演示。
+>
+> 如演示过程中数据被弄脏，可随时用兜底脚本重建干净库（请在 Git Bash / WSL 执行）：
 >
 > ```bash
 > MYSQL_ROOT_PASSWORD=<与 .env 中一致> ./scripts/reset-demo.sh
 > ```
 >
-> 脚本会重建 `mall` 库并导入 `backend/scripts/seed-test-data.sql`（完整三端账号、5 家店铺、商品/SKU、订单、行为与推荐结果）。默认 `.env.example` 中的密码不是 `root123`，因此必须显式传入 `MYSQL_ROOT_PASSWORD`。
+> 脚本会重建 `mall` 库并重新导入 V1 与 `backend/scripts/seed-test-data.sql`。默认 `.env.example` 中的密码不是 `root123`，因此必须显式传入 `MYSQL_ROOT_PASSWORD`。
 
 > 说明：`backend` 服务默认拉取 `${BACKEND_IMAGE:-ghcr.io/bynekonay/online-shopping-mall-backend:latest}`；如需本地从源码构建，可将 `backend` 服务配置改为：
 
@@ -68,7 +73,7 @@ docker compose up -d --build
 
 ### 方式二：本地开发
 
-1. 启动 MySQL 8.0 与 Redis 7，依次导入 `backend/src/main/resources/sql/V1__init_schema.sql` 与 `backend/scripts/seed-test-data.sql`（完整演示数据）。如需重新生成数据与图片，执行 `python scripts/generate_seed_data.py`、`python scripts/generate_images.py`。
+1. 启动 MySQL 8.0 与 Redis 7，依次导入 `backend/src/main/resources/sql/V1__init_schema.sql` 与 `backend/scripts/seed-test-data.sql`（完整演示数据）。如需重新生成数据与图片，执行 `python scripts/generate_seed_data.py`（会同步更新 `backend/scripts/seed-test-data.sql` 与 Docker 初始化入口 `scripts/init-data.sql`）、`python scripts/generate_images.py`。
 2. 后端（默认连接 `localhost:3306/mall`，数据库密码默认 `123456`，可用环境变量 `DB_PASSWORD` 覆盖）：
 
 ```bash
@@ -100,6 +105,16 @@ cd frontend && npm run lint && npm run format:check && npm test && npm run build
 后端 HTTP 全链路集成测试（`FullChainIntegrationTest`，TC01–TC10 三端闭环）需真实 MySQL+Redis：建库 `mall_test` 导入 V1 与演示种子后运行 `mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true`（未传该参数时自动跳过，CI 不依赖外部基础设施）；服务级主链路由 `MainChainIntegrationTest` 覆盖。前端另有 API 契约测试（`frontend/api-tests/`，`npm run test:api`，95 项）与 Playwright E2E（`frontend/e2e/`，`npm run test:e2e`），需先启动后端与演示数据后运行。
 
 > 安全取舍（#30 S-2）：营业执照上传图与商品图共用 `/uploads/**` 静态映射（文件名为服务端 UUID，不可枚举）；演示/毕设场景以“不可枚举 + 上传接口需登录/角色校验”控制访问，未对静态图增加逐次鉴权以免破坏前端 `<img>` 加载。生产环境建议将该目录迁移至私有对象存储并签发短时签名 URL。
+
+## 关键口径与设计说明
+
+- **数据看板转化漏斗（#17）**：采用三层“浏览 → 有效下单 → 有效支付”口径。浏览 = 登录用户商品详情页浏览次数（行为 `type=1`）；有效下单 = 已支付时间非空且状态属于 `1/2/4/6/7` 的订单（排除待付款 `0`、已取消 `5`）；有效支付 = 状态属于 `1/2/4/6` 的订单（排除已退款 `7`）。看板 tooltip 与接口 `funnelScope` 字段同步标注口径，保证 `浏览 ≥ 有效下单 ≥ 有效支付`。每日 02:00 预计算快照仍写入 Redis，管理端通过 `GET /api/admin/dashboard/snapshot` 展示“最近生成时间”供对账参考（实时指标仍以实时聚合为准）。
+- **管理端字典入口下线（#22）**：订单/退款/售后状态等文案统一由前后端代码枚举维护，管理端不再暴露数据字典菜单、路由与 API；物流公司以 `logistics_company` 表为唯一数据源（管理端保留物流公司管理页）；后端字典 CRUD 保留为后续扩展预留。分类被禁用后，消费者分类树自动隐藏该分类及其子分类，但历史订单/商品快照仍可正常展示。
+- **订单完成时间与售后时效（#30 #8）**：`orders.complete_time`（V1 已并入，存量库执行幂等迁移 `V11__order_complete_time.sql`）在用户确认收货与系统自动确认收货时写入，状态流转仍保持待发货 `1 → 已发货 2 → 已完成 4`（确认收货严格 `2 → 4`）。已完成订单仅允许在 `complete_time` 起 15 天内申请售后；历史时间缺失时按 `update_time → create_time` 回退，全部缺失则明确报错而不再跳过时效校验。
+- **积分流水实际变动（#13 H1）**：`points_record.actual_deduct`（V1 已并入，存量库执行 `V12__points_record_actual_deduct.sql`）记录实际作用于用户余额的积分变动；过期清零场景 `change_amount` 仍写原记账值供对账，而 `actual_deduct = 0`，避免后续退款重复扣回。
+- **金额与营销规则精度（#25）**：前端金额统一使用 `formatMoney` 输出两位小数；优惠券/促销规则中的金额与折扣比例最多两位小数；已领取优惠券的规则按 JSON 规范化（忽略键顺序、空白与数值尾零）比较，语义变更才拒绝。
+- **小屏响应式（#30 M-1）**：375px 宽度下消费者顶栏隐藏次要入口，商品详情/订单/购物车/结算页单列展示，管理端与商家端侧边栏收起为抽屉菜单，页面无横向滚动。
+- **富文本安全（#30 D-1）**：`dompurify` 保持 3.x（当前 3.2.4）版本用于商品描述等富文本 XSS 清洗。
 
 ## 默认测试账号
 

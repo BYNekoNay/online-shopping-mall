@@ -6,7 +6,7 @@
         <el-button type="primary" @click="showCreateDialog">新建优惠券</el-button>
       </div>
 
-      <AppTable :columns="couponColumns" :data="list">
+      <AppTable :columns="couponColumns" :data="list" :loading="loading" :error="loadError" @retry="load">
         <template #type="{ row }">
           <el-tag :type="typeTag(row.type)">{{ typeName(row.type) }}</el-tag>
         </template>
@@ -106,6 +106,8 @@ const shops = ref([])
 const dialogVisible = ref(false)
 const editing = ref(false)
 const submitting = ref(false)
+const loading = ref(false)
+const loadError = ref(false)
 
 function emptyForm() {
   return {
@@ -146,11 +148,16 @@ function typeTag(t) {
 }
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getCoupons()
     list.value = data || []
   } catch {
     list.value = []
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

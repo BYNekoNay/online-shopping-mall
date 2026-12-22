@@ -8,7 +8,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,11 +27,61 @@ public class AdminDashboardController {
     @Resource
     private PlatformStatisticsService platformStatisticsService;
 
+    @Resource
+    private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+
+    @Resource
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
     @Operation(summary = "GMV/用户增长/转化率/推荐效果总览")
     @RequireRole({3})
     @GetMapping
     public Result<Map<String, Object>> dashboard() {
         return Result.success(platformStatisticsService.getDashboard());
+    }
+
+    /**
+     * #25 T-3：读取每日预计算写入 Redis 的平台看板快照及生成时间。
+     * <p>看板以实时聚合为主，本接口用于展示/核对最近一次预计算快照，避免快照只写不读。</p>
+     */
+    @Operation(summary = "最近一次平台看板预计算快照")
+    @RequireRole({3})
+    @GetMapping("/snapshot")
+    public Result<Map<String, Object>> dashboardSnapshot() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            if (stringRedisTemplate == null || objectMapper == null) {
+                result.put("available", false);
+                return Result.success(result);
+            }
+            String json = stringRedisTemplate.opsForValue().get(
+                    com.pzhu.mall.modules.statistics.task.StatisticsSnapshotTask.DASHBOARD_CACHE_KEY);
+            if (json == null || json.isBlank()) {
+                result.put("available", false);
+                return Result.success(result);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> data = objectMapper.readValue(json, Map.class);
+            result.put("available", true);
+            result.put("data", data);
+            String ts = stringRedisTemplate.opsForValue().get(
+                    com.pzhu.mall.modules.statistics.task.StatisticsSnapshotTask.DASHBOARD_CACHE_TIME_KEY);
+            if (ts != null && !ts.isBlank()) {
+                try {
+                    long millis = Long.parseLong(ts.trim());
+                    result.put("computedAt", Instant.ofEpochMilli(millis)
+                            .atZone(ZoneId.systemDefault())
+                            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+                } catch (NumberFormatException ignored) {
+                    // 时间戳格式异常时仍返回快照数据
+                }
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            result.put("available", false);
+        } catch (RuntimeException e) {
+            result.put("available", false);
+        }
+        return Result.success(result);
     }
 
     @Operation(summary = "PV/UV/跳出率/停留时长/转化漏斗等细项统计")

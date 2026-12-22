@@ -32,12 +32,12 @@
               <div class="item-name">{{ item.productName }}</div>
               <div v-if="item.isGift" class="gift-tag">赠品</div>
             </div>
-            <div class="item-price">¥{{ item.price }} x {{ item.quantity }}</div>
+            <div class="item-price">¥{{ formatMoney(item.price) }} x {{ item.quantity }}</div>
           </div>
         </div>
         <div class="order-footer">
           <span class="pay-amount"
-            >实付：<strong>¥{{ order.payAmount }}</strong></span
+            >实付：<strong>¥{{ formatMoney(order.payAmount) }}</strong></span
           >
           <div class="order-actions">
             <el-button v-if="order.status === 0" type="primary" @click="$router.push(`/order/pay/${order.orderId}`)"
@@ -134,6 +134,7 @@ import { ref, watch, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/order'
 import { resolveImg, buildFallbackUrl } from '@/utils/image'
+import { formatMoney } from '@/utils/formatMoney'
 
 const activeStatus = ref('')
 const orders = ref([])
@@ -290,7 +291,7 @@ async function submitRefund() {
   }
   // 审计修复（P0-4）：前端按可退上限校验，避免提交后被后端拒绝
   if (amount > Number(refundMaxAmount.value || 0) + 0.001) {
-    ElMessage.warning(`退款金额不能超过可退上限 ¥${Number(refundMaxAmount.value || 0).toFixed(2)}`)
+    ElMessage.warning(`退款金额不能超过可退上限 ¥${formatMoney(refundMaxAmount.value || 0)}`)
     return
   }
   if (!refundForm.value.reason || !String(refundForm.value.reason).trim()) {
@@ -485,5 +486,39 @@ onMounted(loadOrders)
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+/* #30 M-1：375px 订单列表单列展示，避免横向溢出 */
+@media (max-width: 768px) {
+  .order-list {
+    margin: 12px auto;
+    padding: 0 12px;
+  }
+  .list-panel {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .order-header {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .order-no {
+    word-break: break-all;
+  }
+  .order-items {
+    padding: 4px 12px;
+  }
+  .order-item {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .order-footer {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .order-actions {
+    width: 100%;
+  }
 }
 </style>

@@ -25,6 +25,8 @@ public class Order {
     private String addressSnapshot;
     private Integer payType;
     private LocalDateTime payTime;
+    /** #30 #8：确认收货完成时间（售后时效起算） */
+    private LocalDateTime completeTime;
     private String remark;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
@@ -60,6 +62,8 @@ public class Order {
     public void setPayType(Integer payType) { this.payType = payType; }
     public LocalDateTime getPayTime() { return payTime; }
     public void setPayTime(LocalDateTime payTime) { this.payTime = payTime; }
+    public LocalDateTime getCompleteTime() { return completeTime; }
+    public void setCompleteTime(LocalDateTime completeTime) { this.completeTime = completeTime; }
     public String getRemark() { return remark; }
     public void setRemark(String remark) { this.remark = remark; }
     public LocalDateTime getCreateTime() { return createTime; }
