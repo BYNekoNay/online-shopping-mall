@@ -274,7 +274,7 @@ public class RecommendCalculateService {
                     .merge(b.getProductId(), score, Double::sum);
         }
 
-        // min-max 归一化（每个用户独立归一化，避免活跃用户分数普遍偏高）
+        // 按用户最大值归一化（score / max，每个用户独立归一化，避免活跃用户分数普遍偏高）
         for (Map<Long, Double> userRatings : matrix.values()) {
             normalize(userRatings);
         }
@@ -315,7 +315,7 @@ public class RecommendCalculateService {
     }
 
     /**
-     * 对单个用户的评分做 min-max 归一化到 [0, 1]。
+     * 对单个用户的评分做最大值归一化到 (0, 1]（score / max）。
      */
     private void normalize(Map<Long, Double> ratings) {
         double max = ratings.values().stream().mapToDouble(Double::doubleValue).max().orElse(0.0);
@@ -724,14 +724,14 @@ public class RecommendCalculateService {
             }
         }
 
-        // 计算销量的最大最小值（用于归一化）
+        // 计算最大销量（用于最大值归一化）
         // BX_UNBOXED 修复：Integer 拆箱显式化（避免三元装箱再强转）
         double maxSales = products.stream()
                 .mapToDouble(p -> p.getSales() != null ? p.getSales().intValue() : 0)
                 .max().orElse(0.0);
         double maxSalesSafe = Math.max(maxSales, 1.0);
 
-        // 计算交互数的最大最小值（用于归一化）
+        // 计算最大交互数（用于最大值归一化）
         double maxInteract = interactionCount.values().stream().mapToDouble(Integer::doubleValue).max().orElse(0.0);
         double maxInteractSafe = Math.max(maxInteract, 1.0);
 
@@ -763,7 +763,7 @@ public class RecommendCalculateService {
         // 2. ItemCF 推荐分
         Map<Long, Double> itemcfScores = computeItemCFScore(userId, userRatings, itemSimilarity);
 
-        // 3. min-max 归一化
+        // 3. 按最大值归一化（score / max，最低正分不归零）
         Map<Long, Double> normUserCF = normalizeScores(usercfScores);
         Map<Long, Double> normItemCF = normalizeScores(itemcfScores);
 
