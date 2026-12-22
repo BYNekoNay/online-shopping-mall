@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS `order_item` (
   `order_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
   `sku_id` BIGINT UNSIGNED DEFAULT NULL,
+  `spec_snapshot` VARCHAR(255) DEFAULT NULL COMMENT '下单时 SKU 规格快照（#23）',
   `product_name_snapshot` VARCHAR(200) NOT NULL COMMENT '下单时商品名称快照',
   `product_image_snapshot` VARCHAR(255) DEFAULT NULL,
   `price` DECIMAL(10,2) NOT NULL COMMENT '下单时单价快照',

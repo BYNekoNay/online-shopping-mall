@@ -134,6 +134,10 @@ public class OrderGroupProcessor {
             OrderItem oi = new OrderItem();
             oi.setProductId(item.getProductId());
             oi.setSkuId(item.getSkuId());
+            // #23：下单时固化 SKU 规格快照，后续改规格/软删 SKU 不影响历史订单
+            if (sku != null) {
+                oi.setSpecSnapshot(sku.getSpecJson());
+            }
             oi.setProductNameSnapshot(product.getName());
             // 审计修复（P2）：SKU 未设置图片（null/空白）时回退商品主图，避免订单快照出现空图
             oi.setProductImageSnapshot(sku != null && sku.getImage() != null && !sku.getImage().isBlank()
@@ -168,6 +172,7 @@ public class OrderGroupProcessor {
                     OrderItem giftItem = new OrderItem();
                     giftItem.setProductId(gift.giftProductId());
                     giftItem.setSkuId(gift.giftSkuId());
+                    giftItem.setSpecSnapshot(giftSku.getSpecJson());
                     giftItem.setProductNameSnapshot(giftProduct.getName());
                     giftItem.setProductImageSnapshot(giftSku.getImage() != null && !giftSku.getImage().isBlank()
                             ? giftSku.getImage() : giftProduct.getMainImage());
@@ -362,6 +367,7 @@ public class OrderGroupProcessor {
                 iv.setId(item.getId());
                 iv.setProductId(item.getProductId());
                 iv.setSkuId(item.getSkuId());
+                iv.setSpecText(item.getSpecSnapshot());
                 iv.setProductName(item.getProductNameSnapshot());
                 iv.setProductImage(item.getProductImageSnapshot());
                 iv.setPrice(item.getPrice());

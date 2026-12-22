@@ -9,6 +9,13 @@ SET @sql = (SELECT IF(COUNT(*) = 0,
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @sql = (SELECT IF(COUNT(*) = 0,
+  'ALTER TABLE `order_item` ADD COLUMN `spec_snapshot` VARCHAR(255) DEFAULT NULL COMMENT ''下单时 SKU 规格快照（#23）'' AFTER `sku_id`',
+  'SELECT 1')
+  FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'order_item' AND COLUMN_NAME = 'spec_snapshot');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(COUNT(*) = 0,
   'ALTER TABLE `points_goods` ADD COLUMN `goods_type` TINYINT NOT NULL DEFAULT 1 COMMENT ''1-实物，2-优惠券（#24）'' AFTER `stock`',
   'SELECT 1')
   FROM information_schema.COLUMNS

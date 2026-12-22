@@ -66,8 +66,8 @@ public class CartService {
             Set<Long> productIds = items.stream()
                     .map(Cart::getProductId)
                     .collect(Collectors.toSet());
-            List<Product> products = productMapper.selectBatchIds(productIds);
-            Map<Long, Product> productMap = products.stream()
+            List<Product> products = productMapper.selectBatchIdsIncludeDeleted(productIds);
+            Map<Long, Product> productMap = products == null ? new HashMap<>() : products.stream()
                     .collect(Collectors.toMap(Product::getId, p -> p));
 
             Set<Long> skuIds = items.stream()
@@ -87,11 +87,13 @@ public class CartService {
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
             Map<Long, String> shopNameMap = new HashMap<>();
+            Map<Long, Integer> shopStatusMap = new HashMap<>();
             if (!shopIds.isEmpty()) {
                 List<com.pzhu.mall.modules.shop.entity.Shop> shops = shopMapper.selectBatchIds(shopIds);
                 if (shops != null) {
                     for (com.pzhu.mall.modules.shop.entity.Shop s : shops) {
                         shopNameMap.put(s.getId(), s.getName());
+                        shopStatusMap.put(s.getId(), s.getStatus());
                     }
                 }
             }
@@ -106,14 +108,45 @@ public class CartService {
             vo.setSelected(item.getSelected());
 
             Product product = productMap.get(item.getProductId());
-            if (product == null) continue;
+            // #23：已删除商品不再静默丢弃，返回失效行供用户删除
+            if (product == null) {
+                vo.setProductName("商品已失效");
+                vo.setMainImage("");
+                vo.setPrice(BigDecimal.ZERO);
+                vo.setStock(0);
+                vo.setStockEnough(false);
+                vo.setAvailable(false);
+                vo.setAvailableReason("商品已失效");
+                vo.setSelected(0);
+                voList.add(vo);
+                continue;
+            }
             vo.setProductName(product.getName());
             vo.setMainImage(product.getMainImage());
             vo.setPrice(product.getPrice());
             vo.setStock(product.getStock());
+            vo.setProductStatus(product.getStatus());
             // FRONT-06 修复：填充店铺信息（商品下架时 productMap 缺失会 continue，此处仅当 product 存在时设置）
             vo.setShopId(product.getShopId());
             vo.setShopName(shopNameMap.get(product.getShopId()));
+            vo.setShopStatus(shopStatusMap.get(product.getShopId()));
+
+            // #23：可用性综合判定（已删/下架/店铺冻结/规格失效）
+            boolean available = true;
+            String reason = null;
+            if (product.getIsDeleted() != null && product.getIsDeleted() == 1) {
+                available = false;
+                reason = "商品已失效";
+            } else if (ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
+                available = false;
+                reason = "商品已下架";
+            } else if (product.getShopId() != null && shopStatusMap.containsKey(product.getShopId())) {
+                Integer shopStatus = shopStatusMap.get(product.getShopId());
+                if (shopStatus != null && shopStatus != 1) {
+                    available = false;
+                    reason = "店铺已冻结或停业";
+                }
+            }
 
             if (item.getSkuId() != null) {
                 Sku sku = skuMap.get(item.getSkuId());
@@ -123,12 +156,20 @@ public class CartService {
                     vo.setStock(sku.getStock());
                     vo.setStockEnough(sku.getStock() != null && sku.getStock() >= item.getQuantity());
                 } else {
-                    // 引用已失效的 SKU（商品编辑后软删重建）：标记为库存不足，前端友好提示
+                    // 引用已失效的 SKU（商品编辑后软删重建）：标记失效，前端友好提示
                     vo.setStockEnough(false);
+                    available = false;
+                    reason = "商品规格已失效";
                 }
             } else {
                 // CR-04 修复：无 SKU 商品同样设置 stockEnough（此前为 null，前端可能误判库存）
                 vo.setStockEnough(product.getStock() != null && product.getStock() >= item.getQuantity());
+            }
+            vo.setAvailable(available);
+            vo.setAvailableReason(reason);
+            // 失效行不参与结算：返回选中态 0，前端勾选框同步禁用
+            if (!available) {
+                vo.setSelected(0);
             }
             voList.add(vo);
         }

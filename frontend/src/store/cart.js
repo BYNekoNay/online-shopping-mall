@@ -25,7 +25,9 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function getSelectedTotal() {
-    return items.value.filter((item) => item.selected).reduce((sum, item) => sum + item.price * item.quantity, 0)
+    return items.value
+      .filter((item) => item.selected && item.available !== false)
+      .reduce((sum, item) => sum + item.price * item.quantity, 0)
   }
 
   function clear() {

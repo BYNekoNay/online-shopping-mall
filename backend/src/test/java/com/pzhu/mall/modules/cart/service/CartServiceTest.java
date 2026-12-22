@@ -596,7 +596,7 @@ class CartServiceTest {
         Product p2 = onlineProduct(11L, 8);
         p2.setName("Shirt");
         p2.setPrice(new BigDecimal("99.00"));
-        when(productMapper.selectBatchIds(any())).thenReturn(Arrays.asList(p1, p2));
+        when(productMapper.selectBatchIdsIncludeDeleted(any())).thenReturn(Arrays.asList(p1, p2));
 
         Sku sku = new Sku();
         sku.setId(5L);
@@ -607,7 +607,7 @@ class CartServiceTest {
 
         List<CartVO> vos = service.listVO();
 
-        assertEquals(2, vos.size());
+        assertEquals(3, vos.size());
         CartVO v1 = vos.get(0);
         assertEquals(new BigDecimal("6999.00"), v1.getPrice()); // SKU 价覆盖商品价
         assertEquals(10, v1.getStock());
@@ -617,6 +617,11 @@ class CartServiceTest {
         assertEquals(8, v2.getStock()); // 无 SKU 时展示商品库存
         // CR-04 修复：无 SKU 行同样填充 stockEnough（库存 8 >= 数量 2）
         assertTrue(v2.getStockEnough());
+        // #23：已删除商品不再静默跳过，返回失效行供用户删除
+        CartVO v3 = vos.get(2);
+        assertEquals(Boolean.FALSE, v3.getAvailable());
+        assertEquals("商品已失效", v3.getAvailableReason());
+        assertEquals(0, v3.getSelected());
     }
 
     // ==================== selectAll（D-4 全选/反选） ====================

@@ -964,9 +964,35 @@ public class RefundService {
         vo.setType(r.getType());
         vo.setReason(r.getReason());
         vo.setAmount(r.getAmount());
+        vo.setQuantity(r.getQuantity());
         vo.setStatus(r.getStatus());
         vo.setHandleRemark(r.getHandleRemark());
         vo.setCreateTime(r.getCreateTime());
+        vo.setTypeText(r.getType() != null && r.getType() == 2 ? "退货退款" : "仅退款");
+
+        // #23：商家退款盲审修复——补齐订单号、申请商品快照、数量与订单实付金额
+        try {
+            com.pzhu.mall.modules.order.entity.Order order = r.getOrderId() == null ? null
+                    : orderMapper.selectById(r.getOrderId());
+            if (order != null) {
+                vo.setOrderNo(order.getOrderNo());
+                vo.setOrderPayAmount(order.getPayAmount());
+            }
+            if (r.getOrderItemId() != null && orderItemMapper != null) {
+                com.pzhu.mall.modules.order.entity.OrderItem oi = orderItemMapper.selectById(r.getOrderItemId());
+                if (oi != null) {
+                    vo.setProductName(oi.getProductNameSnapshot());
+                    vo.setProductImage(oi.getProductImageSnapshot());
+                    vo.setSpecText(oi.getSpecSnapshot());
+                    vo.setOrderItemQuantity(oi.getQuantity());
+                }
+            } else {
+                vo.setProductName("整单退款");
+            }
+        } catch (Exception e) {
+            // 展示信息补全失败不影响退款主数据返回
+            log.debug("[退款] toVO 补充展示信息失败 refundId={}", r.getId(), e);
+        }
         return vo;
     }
 }

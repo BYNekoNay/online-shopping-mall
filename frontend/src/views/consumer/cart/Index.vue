@@ -35,7 +35,11 @@
 
         <div v-for="item in items" :key="item.id" class="cart-item">
           <div class="col-check">
-            <el-checkbox :model-value="Boolean(item.selected)" @change="(val) => toggleSelect(item, val)" />
+            <el-checkbox
+              :model-value="Boolean(item.selected)"
+              :disabled="item.available === false"
+              @change="(val) => toggleSelect(item, val)"
+            />
           </div>
           <div class="col-product">
             <img
@@ -47,7 +51,12 @@
               @error="handleImgError"
             />
             <div class="cart-item-info">
-              <div class="item-name">{{ item.productName }}</div>
+              <div class="item-name">
+                {{ item.productName }}
+                <el-tag v-if="item.available === false" type="danger" size="small" style="margin-left: 6px">
+                  {{ item.availableReason || '已失效' }}
+                </el-tag>
+              </div>
               <div class="cart-item-spec" v-if="item.specText">{{ item.specText }}</div>
               <div v-if="item.stock != null && Number(item.stock) <= 0" class="stock-warning">已售罄，无法结算</div>
               <div v-else-if="!item.stockEnough" class="stock-warning">库存不足</div>
@@ -59,7 +68,7 @@
               v-model="item.quantity"
               :min="1"
               :max="item.stock != null ? Math.max(1, Number(item.stock)) : 99"
-              :disabled="item.stock != null && Number(item.stock) <= 0"
+              :disabled="item.available === false || (item.stock != null && Number(item.stock) <= 0)"
               size="small"
               @change="(val, oldVal) => updateQuantity(item, oldVal)"
             />
@@ -93,11 +102,16 @@ import { resolveImg, buildFallbackUrl } from '@/utils/image'
 const router = useRouter()
 const cartStore = useCartStore()
 const items = computed(() => cartStore.items)
-const selectedCount = computed(() => items.value.filter((i) => i.selected).length)
+const availableItems = computed(() => items.value.filter((i) => i.available !== false))
+const selectedCount = computed(() => availableItems.value.filter((i) => i.selected).length)
 const selectedTotal = computed(() => cartStore.getSelectedTotal())
-// D-4 全选状态
-const allSelected = computed(() => items.value.length > 0 && items.value.every((i) => i.selected))
-const partialSelected = computed(() => items.value.some((i) => i.selected) && !allSelected.value)
+// D-4 全选状态（#23：仅统计可结算商品，失效行不计入选）
+const allSelected = computed(
+  () => availableItems.value.length > 0 && availableItems.value.every((i) => i.selected)
+)
+const partialSelected = computed(
+  () => availableItems.value.some((i) => i.selected) && !allSelected.value
+)
 
 /** 购物车商品图兜底：占位/空图 → 本地内联 SVG。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图片恒走占位图兜底）。 */
@@ -124,14 +138,21 @@ async function toggleAll(val) {
   const selected = val ? 1 : 0
   try {
     await request.selectAllCart(selected)
-    items.value.forEach((i) => cartStore.updateItem(i.id, { selected }))
-    ElMessage.success(selected ? '已全选' : '已取消全选')
+    // #23：失效行强制取消勾选，避免进入结算
+    for (const item of items.value) {
+      if (item.available === false && item.selected) {
+        await request.updateCartItem(item.id, { selected: 0 })
+      }
+      cartStore.updateItem(item.id, { selected: item.available === false ? 0 : selected })
+    }
+    ElMessage.success(selected ? '已全选可结算商品' : '已取消全选')
   } catch {
     // 错误提示由拦截器统一弹出
   }
 }
 
 async function toggleSelect(item, val) {
+  if (item.available === false) return
   // H-18 修复：val 为变更后的值；原实现读 item.selected 旧值，导致提交状态恒反转
   const selected = val ? 1 : 0
   try {

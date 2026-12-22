@@ -23,6 +23,12 @@ public class CartVO {
     // 前端 Confirm.vue 全部商品合并到 undefined 组"店铺"，跨店拆单显示错误）
     private Long shopId;
     private String shopName;
+    /** #23：是否可结算（商品已删/下架/店铺冻结/规格失效时为 false） */
+    private Boolean available;
+    /** #23：失效原因文案 */
+    private String availableReason;
+    private Integer productStatus;
+    private Integer shopStatus;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -50,4 +56,12 @@ public class CartVO {
     public void setShopId(Long shopId) { this.shopId = shopId; }
     public String getShopName() { return shopName; }
     public void setShopName(String shopName) { this.shopName = shopName; }
+    public Boolean getAvailable() { return available; }
+    public void setAvailable(Boolean available) { this.available = available; }
+    public String getAvailableReason() { return availableReason; }
+    public void setAvailableReason(String availableReason) { this.availableReason = availableReason; }
+    public Integer getProductStatus() { return productStatus; }
+    public void setProductStatus(Integer productStatus) { this.productStatus = productStatus; }
+    public Integer getShopStatus() { return shopStatus; }
+    public void setShopStatus(Integer shopStatus) { this.shopStatus = shopStatus; }
 }

@@ -12,6 +12,8 @@ public class OrderItem {
     private Long orderId;
     private Long productId;
     private Long skuId;
+    /** #23：下单时 SKU 规格快照 */
+    private String specSnapshot;
     private String productNameSnapshot;
     private String productImageSnapshot;
     private BigDecimal price;
@@ -27,6 +29,8 @@ public class OrderItem {
     public void setProductId(Long productId) { this.productId = productId; }
     public Long getSkuId() { return skuId; }
     public void setSkuId(Long skuId) { this.skuId = skuId; }
+    public String getSpecSnapshot() { return specSnapshot; }
+    public void setSpecSnapshot(String specSnapshot) { this.specSnapshot = specSnapshot; }
     public String getProductNameSnapshot() { return productNameSnapshot; }
     public void setProductNameSnapshot(String productNameSnapshot) { this.productNameSnapshot = productNameSnapshot; }
     public String getProductImageSnapshot() { return productImageSnapshot; }

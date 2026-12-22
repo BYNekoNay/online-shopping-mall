@@ -3,8 +3,37 @@
     <el-card>
       <h3>售后处理</h3>
       <el-table :data="refunds" style="width: 100%; margin-top: 15px">
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="reason" label="原因" />
+        <el-table-column prop="id" label="ID" width="70" />
+        <el-table-column prop="orderNo" label="订单号" min-width="170">
+          <template #default="{ row }">{{ row.orderNo || `#${row.orderId}` }}</template>
+        </el-table-column>
+        <el-table-column label="申请商品" min-width="210">
+          <template #default="{ row }">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <el-image
+                v-if="row.productImage"
+                :src="row.productImage"
+                fit="cover"
+                style="width: 42px; height: 42px; border-radius: 4px; flex-shrink: 0"
+              />
+              <div>
+                <div>{{ row.productName || (row.orderItemId ? `商品 #${row.orderItemId}` : '整单退款') }}</div>
+                <div v-if="row.specText" style="color: #909399; font-size: 12px">{{ row.specText }}</div>
+                <div v-if="row.orderItemQuantity || row.quantity" style="color: #909399; font-size: 12px">
+                  申请 {{ row.quantity || row.orderItemQuantity }} 件 / 购买 {{ row.orderItemQuantity || '-' }} 件
+                </div>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="type" label="类型" width="100">
+          <template #default="{ row }">
+            <el-tag :type="row.type === 2 ? 'warning' : 'info'" size="small">
+              {{ row.typeText || (row.type === 2 ? '退货退款' : '仅退款') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="reason" label="原因" min-width="150" show-overflow-tooltip />
         <el-table-column prop="amount" label="退款金额" width="120">
           <template #default="{ row }">¥{{ row.amount }}</template>
         </el-table-column>
@@ -45,6 +74,33 @@
       <!-- 审核对话框 -->
       <el-dialog v-model="auditDialogVisible" :title="auditForm.approved ? '通过退款' : '拒绝退款'" width="500px">
         <el-form :model="auditForm" label-width="100px">
+          <!-- #23：审核前展示申请明细与订单实付，避免盲审 -->
+          <el-descriptions v-if="currentRefund" :column="1" border size="small" style="margin-bottom: 14px">
+            <el-descriptions-item label="订单号">
+              {{ currentRefund.orderNo || `#${currentRefund.orderId}` }}
+            </el-descriptions-item>
+            <el-descriptions-item label="订单实付">
+              ¥{{ currentRefund.orderPayAmount != null ? currentRefund.orderPayAmount : '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="申请商品">
+              {{ currentRefund.productName || (currentRefund.orderItemId ? `商品 #${currentRefund.orderItemId}` : '整单退款') }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="currentRefund.specText" label="规格">
+              {{ currentRefund.specText }}
+            </el-descriptions-item>
+            <el-descriptions-item label="退款类型">
+              {{ currentRefund.typeText || (currentRefund.type === 2 ? '退货退款' : '仅退款') }}
+            </el-descriptions-item>
+            <el-descriptions-item label="申请数量">
+              {{ currentRefund.quantity || currentRefund.orderItemQuantity || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="退款金额">
+              ¥{{ currentRefund.amount }}
+            </el-descriptions-item>
+            <el-descriptions-item label="申请原因">
+              {{ currentRefund.reason }}
+            </el-descriptions-item>
+          </el-descriptions>
           <el-form-item label="处理备注" required>
             <el-input
               v-model="auditForm.handleRemark"
@@ -74,6 +130,7 @@ const refunds = ref([])
 const auditDialogVisible = ref(false)
 const auditSubmitting = ref(false)
 const currentRefundId = ref(null)
+const currentRefund = ref(null)
 const auditForm = ref({ approved: true, handleRemark: '' })
 const statusMap = { 0: '待审核', 1: '已通过', 2: '已拒绝', 3: '已退款' }
 
@@ -110,6 +167,7 @@ onMounted(() => {
 
 function openAuditDialog(refund, approved) {
   currentRefundId.value = refund.id
+  currentRefund.value = refund
   auditForm.value = { approved, handleRemark: '' }
   auditDialogVisible.value = true
 }

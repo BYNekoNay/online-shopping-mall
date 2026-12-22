@@ -1144,7 +1144,9 @@ public class OrderService {
                 iv.setIsGift(item.getIsGift());
                 iv.setRefunded(item.getId() != null && Boolean.TRUE.equals(itemFullyRefunded.get(item.getId())));
                 iv.setRefundableAmount(item.getId() != null ? itemRefundable.get(item.getId()) : java.math.BigDecimal.ZERO);
-                iv.setSpecText(item.getSkuId() != null ? specMap.get(item.getSkuId()) : null);
+                iv.setSpecText(item.getSpecSnapshot() != null && !item.getSpecSnapshot().isBlank()
+                        ? item.getSpecSnapshot()
+                        : (item.getSkuId() != null ? specMap.get(item.getSkuId()) : null));
                 iv.setReviewed(item.getId() != null && reviewedItemIds.contains(item.getId()));
                 return iv;
             }).collect(java.util.stream.Collectors.toList()));
@@ -1240,7 +1242,9 @@ public class OrderService {
                 iv.setPrice(item.getPrice());
                 iv.setQuantity(item.getQuantity());
                 iv.setIsGift(item.getIsGift());
-                iv.setSpecText(item.getSkuId() != null ? specMap.get(item.getSkuId()) : null);
+                iv.setSpecText(item.getSpecSnapshot() != null && !item.getSpecSnapshot().isBlank()
+                        ? item.getSpecSnapshot()
+                        : (item.getSkuId() != null ? specMap.get(item.getSkuId()) : null));
                 iv.setReviewed(item.getId() != null && reviewedItemIds.contains(item.getId()));
                 return iv;
             }).collect(java.util.stream.Collectors.toList()));
