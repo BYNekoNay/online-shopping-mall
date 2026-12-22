@@ -240,6 +240,7 @@ public class MerchantProductController {
     @Operation(summary = "发布商品")
     @PostMapping
     public Result<ProductVO> create(@Validated @RequestBody CreateProductDTO dto) {
+        validatePriceScale(dto);
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);
 
@@ -283,6 +284,7 @@ public class MerchantProductController {
     @PutMapping("/{id}")
     @Transactional(rollbackFor = Exception.class)
     public Result<ProductVO> update(@PathVariable Long id, @Validated @RequestBody CreateProductDTO dto) {
+        validatePriceScale(dto);
         Product product = productService.getProductMapper().selectById(id);
         if (product == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -555,6 +557,24 @@ public class MerchantProductController {
         public void setStock(Integer stock) { this.stock = stock; }
         public String getImage() { return image; }
         public void setImage(String image) { this.image = image; }
+    }
+
+    // #25 L-9：商品价格/SKU 价格最多两位小数
+    private static void requireMoneyScale(java.math.BigDecimal value, String label) {
+        if (value != null && value.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "最多保留两位小数");
+        }
+    }
+
+    private static void validatePriceScale(CreateProductDTO dto) {
+        if (dto == null) return;
+        requireMoneyScale(dto.getPrice(), "商品价格");
+        requireMoneyScale(dto.getOriginalPrice(), "原价");
+        if (dto.getSkus() != null) {
+            for (SkuDTO s : dto.getSkus()) {
+                if (s != null) requireMoneyScale(s.getPrice(), "SKU 价格");
+            }
+        }
     }
 
     public static class CreateProductDTO {

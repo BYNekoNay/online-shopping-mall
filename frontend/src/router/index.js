@@ -182,7 +182,8 @@ const routes = [
       name: 'AdminDicts',
       redirect: '/admin/config'
     },
-      { path: 'config', name: 'AdminConfig', component: () => import('@/views/admin/system/Config.vue') }
+      { path: 'config', name: 'AdminConfig', component: () => import('@/views/admin/system/Config.vue') },
+      { path: 'payments', name: 'AdminPayments', component: () => import('@/views/admin/order/Payments.vue') }
     ]
   },
   // 审计修复（P1-15）：未知路径兜底回首页，避免用户停在白屏路由

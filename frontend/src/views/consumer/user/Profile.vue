@@ -2,6 +2,9 @@
   <div class="user-profile">
     <el-card>
       <h3>个人信息</h3>
+      <el-alert v-if="loadFailed" title="个人信息加载失败，已禁用保存以防覆盖真实数据" type="error" :closable="false" style="margin-top: 12px">
+        <el-button size="small" type="primary" @click="loadProfile">重试</el-button>
+      </el-alert>
       <el-form :model="form" label-width="100px" style="max-width: 500px; margin-top: 20px">
         <el-form-item label="用户名">
           <el-input v-model="form.username" disabled />
@@ -16,7 +19,7 @@
           <el-input v-model="form.email" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="saveProfile">保存</el-button>
+          <el-button type="primary" :loading="saving" :disabled="loadFailed" @click="saveProfile">保存</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -32,8 +35,10 @@ import { useUserStore } from '@/store/user'
 const userStore = useUserStore()
 const form = ref({ username: '', nickname: '', phone: '', email: '' })
 const saving = ref(false)
+const loadFailed = ref(false)
 
-onMounted(async () => {
+async function loadProfile() {
+  loadFailed.value = false
   try {
     const data = await request.getProfile()
     form.value = {
@@ -43,11 +48,14 @@ onMounted(async () => {
       email: data.email || ''
     }
   } catch {
-    // 错误提示由拦截器统一弹出
+    // #25 D8-02：加载失败禁用保存并提供重试
+    loadFailed.value = true
   }
-})
+}
+onMounted(loadProfile)
 
 async function saveProfile() {
+  if (saving.value || loadFailed.value) return
   if (saving.value) return
   saving.value = true
   try {

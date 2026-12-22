@@ -1,5 +1,10 @@
 import request from '@/utils/request'
 
+// #25 S-9：管理端支付记录查询（status: 1 已支付 / 3 已全额退款 / 4 部分退款）
+export function getPayments(params) {
+  return request.get('/admin/dashboard/payments', { params })
+}
+
 export function getUsers(params) {
   return request.get('/admin/users', { params })
 }

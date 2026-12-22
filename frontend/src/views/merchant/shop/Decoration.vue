@@ -3,6 +3,9 @@
     <el-card>
       <h3>店铺装修</h3>
       <p style="color: #999; margin-top: 10px">配置店铺首页的 banner、主题色与店铺信息</p>
+      <el-alert v-if="loadFailed" title="店铺装修配置加载失败，已禁用保存以防覆盖真实数据" type="error" :closable="false" style="margin-top: 12px">
+        <el-button size="small" type="primary" @click="loadDecoration">重试</el-button>
+      </el-alert>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" style="margin-top: 20px">
         <el-form-item label="Banner 图片" prop="bannerImage">
           <el-input v-model="form.bannerImage" placeholder="Banner 图片 URL（http(s):// 或 / 开头，最长500字符）" />
@@ -32,7 +35,7 @@
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="saveDecoration">保存</el-button>
+          <el-button type="primary" :loading="saving" :disabled="loadFailed" @click="saveDecoration">保存</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -49,6 +52,7 @@ const DEFAULT_THEME_COLOR = '#409EFF'
 const form = ref({ bannerImage: '', themeColor: DEFAULT_THEME_COLOR, announcement: '', intro: '', floors: [] })
 const formRef = ref(null)
 const saving = ref(false)
+const loadFailed = ref(false)
 
 // 审计修复（P2）：Banner 仅允许空值或 http(s):// 或 / 开头（与后端 ShopService 校验口径一致）
 const validateBannerUrl = (_rule, value, callback) => {
@@ -80,6 +84,7 @@ function onThemeColorChange(val) {
 }
 
 async function loadDecoration() {
+  loadFailed.value = false
   try {
     const shop = await request.getShopInfo()
     if (shop && shop.decorationConfig) {
@@ -95,12 +100,13 @@ async function loadDecoration() {
       }
     }
   } catch {
-    // 加载失败保持默认值
+    // #25 D8-02：加载失败禁用保存并提供重试
+    loadFailed.value = true
   }
 }
 
 async function saveDecoration() {
-  if (saving.value) return
+  if (saving.value || loadFailed.value) return
   try {
     if (formRef.value && typeof formRef.value.validate === 'function') {
       await formRef.value.validate()

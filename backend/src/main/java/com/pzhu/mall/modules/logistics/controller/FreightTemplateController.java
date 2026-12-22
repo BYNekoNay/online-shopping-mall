@@ -51,6 +51,15 @@ public class FreightTemplateController {
     @RequireRole(2)
     @PostMapping("/merchant/freight-templates")
     public Result<Void> merchantSave(@org.springframework.validation.annotation.Validated @RequestBody FreightTemplateDTO dto) {
+        // #25 L-9：金额最多两位小数，拒绝超精度入参
+        requireMoneyScale(dto.getDefaultFee(), "默认运费");
+        requireMoneyScale(dto.getFreeShippingThreshold(), "包邮门槛");
+        if (dto.getDefaultFee() != null && dto.getDefaultFee().compareTo(java.math.BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "默认运费不能为负数");
+        }
+        if (dto.getFreeShippingThreshold() != null && dto.getFreeShippingThreshold().compareTo(java.math.BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "包邮门槛不能为负数");
+        }
         Long shopId = getShopId();
         // H-05 修复：使用 DTO 接收并强制绑定当前店铺，防止传入他人模板 ID 覆盖其运费模板（IDOR）
         FreightTemplate template = new FreightTemplate();
@@ -127,6 +136,12 @@ public class FreightTemplateController {
     }
 
     // ==================== 工具方法 ====================
+
+    private static void requireMoneyScale(java.math.BigDecimal value, String label) {
+        if (value != null && value.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, label + "最多保留两位小数");
+        }
+    }
 
     private Long getShopId() {
         Long userId = LoginUserContext.getCurrentUserId();

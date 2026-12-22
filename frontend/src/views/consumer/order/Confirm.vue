@@ -164,23 +164,31 @@ const maxPointsDeduct = computed(() => {
   if (usePoints.value && estimateUsed > 0) {
     return estimateUsed
   }
-  // 第11批 P2：乘 100 向下取整加 1e-9，避免浮点尾差导致可抵扣金额少 1 分
-  const balance = floorToCent((Number(userPoints.value) || 0) / 100)
-  // 第10批 P1：与后端估价首店分组口径完全一致——
-  // 积分仅作用于首个分组，上限 = min(积分余额, 首店商品金额×50%, 首店剩余应付(含运费))
-  const first = estimateResult.value[0]
-  if (first) {
-    const goods = Math.max(0, Number(first.goodsAmount) || 0)
-    const freight = Math.max(0, Number(first.freightAmount) || 0)
-    const promotion = Math.max(0, Number(first.promotionDiscountAmount) || 0)
-    const coupon = Math.max(0, Number(first.couponDiscountAmount) || 0)
-    const byAmount = floorToCent(goods * 0.5)
-    const remaining = Math.max(0, floorToCent(goods + freight - promotion - coupon))
-    return Math.max(0, Math.min(balance, byAmount, remaining))
+  // #25 L-6：按分组顺序模拟后端积分顺延逻辑，未用完积分结转到下一分组
+  let remainingPoints = Math.max(0, Math.floor(Number(userPoints.value) || 0))
+  let total = 0
+  const groups = estimateResult.value || []
+  if (groups.length === 0) {
+    const firstGroupGoodsAmount = Number(orderGroups.value[0]?.goodsAmount ?? 0)
+    const firstGroupCap = floorToCent(Math.max(0, firstGroupGoodsAmount) * 0.5)
+    return Math.max(0, Math.min(floorToCent(remainingPoints / 100), firstGroupCap))
   }
-  const firstGroupGoodsAmount = Number(orderGroups.value[0]?.goodsAmount ?? 0)
-  const firstGroupCap = floorToCent(Math.max(0, firstGroupGoodsAmount) * 0.5)
-  return Math.max(0, Math.min(balance, firstGroupCap))
+  for (const g of groups) {
+    if (remainingPoints <= 0) break
+    const goods = Math.max(0, Number(g.goodsAmount) || 0)
+    const freight = Math.max(0, Number(g.freightAmount) || 0)
+    const promotion = Math.max(0, Number(g.promotionDiscountAmount) || 0)
+    const coupon = Math.max(0, Number(g.couponDiscountAmount) || 0)
+    const byAmount = floorToCent(goods * 0.5)
+    const remainingPay = Math.max(0, floorToCent(goods + freight - promotion - coupon))
+    const balance = floorToCent(remainingPoints / 100)
+    const deduct = Math.max(0, Math.min(balance, byAmount, remainingPay))
+    if (deduct > 0) {
+      total = floorToCent(total + deduct)
+      remainingPoints = Math.max(0, remainingPoints - Math.round(deduct * 100))
+    }
+  }
+  return total
 })
 
 /** 优惠券是否适用于当前订单分组：店铺券校验店铺范围，普通/品类券校验门槛。 */

@@ -83,4 +83,21 @@ public class AdminDashboardController {
     public Result<Map<String, Object>> recommendStats() {
         return Result.success(platformStatisticsService.getRecommendStats());
     }
+
+    @Resource
+    private com.pzhu.mall.modules.order.mapper.PaymentMapper paymentMapper;
+
+    @Operation(summary = "支付记录查询（#25 S-9：含退款状态 3/4）")
+    @RequireRole({3})
+    @GetMapping("/payments")
+    public Result<List<com.pzhu.mall.modules.order.entity.Payment>> payments(
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) Long orderId) {
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.mall.modules.order.entity.Payment> qw =
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<>();
+        if (status != null) qw.eq(com.pzhu.mall.modules.order.entity.Payment::getStatus, status);
+        if (orderId != null) qw.eq(com.pzhu.mall.modules.order.entity.Payment::getOrderId, orderId);
+        qw.orderByDesc(com.pzhu.mall.modules.order.entity.Payment::getCreateTime).last("LIMIT 200");
+        return Result.success(paymentMapper.selectList(qw));
+    }
 }

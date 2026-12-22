@@ -2,6 +2,9 @@
   <div class="merchant-shop-info">
     <el-card>
       <h3>店铺信息</h3>
+      <el-alert v-if="loadFailed" title="店铺信息加载失败，已禁用保存以防覆盖真实数据" type="error" :closable="false" style="margin-top: 12px">
+        <el-button size="small" type="primary" @click="loadInfo">重试</el-button>
+      </el-alert>
       <el-form
         ref="formRef"
         :model="form"
@@ -31,7 +34,7 @@
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="saveInfo">保存</el-button>
+          <el-button type="primary" :loading="saving" :disabled="loadFailed" @click="saveInfo">保存</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -45,6 +48,7 @@ import request from '@/api/merchant'
 
 const formRef = ref(null)
 const saving = ref(false)
+const loadFailed = ref(false)
 const form = ref({ name: '', logo: '', description: '' })
 
 // 第9批 P2：禁止协议相对 //evil.com，与后端 ImageUrlValidator 口径一致；logo 列上限 255
@@ -80,17 +84,20 @@ const rules = {
   description: [{ max: 500, message: '店铺简介最长 500 字', trigger: 'blur' }]
 }
 
-onMounted(async () => {
+async function loadInfo() {
+  loadFailed.value = false
   try {
     const data = await request.getShopInfo()
     form.value = { name: data.name || '', logo: data.logo || '', description: data.description || '' }
   } catch {
-    // 加载失败保持默认空表单
+    // #25 D8-02：加载失败禁用保存并提供重试
+    loadFailed.value = true
   }
-})
+}
+onMounted(loadInfo)
 
 async function saveInfo() {
-  if (saving.value) return
+  if (saving.value || loadFailed.value) return
   try {
     if (formRef.value && typeof formRef.value.validate === 'function') {
       await formRef.value.validate()
