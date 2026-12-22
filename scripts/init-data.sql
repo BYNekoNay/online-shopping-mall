@@ -47,8 +47,8 @@ INSERT IGNORE INTO `logistics_company` (`name`, `code`, `sort`, `status`) VALUES
     ('韵达快递', 'YD', 5, 1),
     ('百世快递', 'HTKY', 6, 1);
 
--- C-1 积分商城商品种子数据
-INSERT IGNORE INTO `points_goods` (`name`, `image`, `points_cost`, `stock`, `description`, `status`) VALUES
-    ('定制帆布袋', NULL, 500, 100, '环保帆布袋，限量定制', 1),
-    ('商城纪念徽章', NULL, 300, 200, '平台周年纪念徽章', 1),
-    ('20元无门槛券', NULL, 2000, 50, '全平台通用优惠券（下单抵扣）', 1);
+-- C-1 积分商城商品种子数据（#24：券类商品绑定券模板，兑换后自动发券）
+INSERT IGNORE INTO `points_goods` (`name`, `image`, `points_cost`, `stock`, `goods_type`, `coupon_id`, `description`, `status`) VALUES
+    ('定制帆布袋', NULL, 500, 100, 1, NULL, '环保帆布袋，限量定制（兑换后请线下领取）', 1),
+    ('商城纪念徽章', NULL, 300, 200, 1, NULL, '平台周年纪念徽章（兑换后请线下领取）', 1),
+    ('20元无门槛券', NULL, 2000, 50, 2, (SELECT id FROM `coupon` WHERE `name` = '新人立减10元' ORDER BY id LIMIT 1), '全平台通用优惠券（兑换后自动发放）', 1);

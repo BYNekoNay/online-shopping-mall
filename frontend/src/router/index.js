@@ -178,10 +178,10 @@ const routes = [
       },
       { path: 'logs', name: 'AdminLogs', component: () => import('@/views/admin/system/Logs.vue') },
       {
-      path: 'dicts',
-      name: 'AdminDicts',
-      redirect: '/admin/config'
-    },
+        path: 'dicts',
+        name: 'AdminDicts',
+        redirect: '/admin/config'
+      },
       { path: 'config', name: 'AdminConfig', component: () => import('@/views/admin/system/Config.vue') },
       { path: 'payments', name: 'AdminPayments', component: () => import('@/views/admin/order/Payments.vue') }
     ]

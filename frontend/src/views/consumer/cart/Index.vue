@@ -37,7 +37,7 @@
           <div class="col-check">
             <el-checkbox
               :model-value="Boolean(item.selected)"
-              :disabled="item.available === false"
+              :disabled="item.available === false || item.stockEnough === false"
               @change="(val) => toggleSelect(item, val)"
             />
           </div>
@@ -102,16 +102,12 @@ import { resolveImg, buildFallbackUrl } from '@/utils/image'
 const router = useRouter()
 const cartStore = useCartStore()
 const items = computed(() => cartStore.items)
-const availableItems = computed(() => items.value.filter((i) => i.available !== false))
+const availableItems = computed(() => items.value.filter((i) => i.available !== false && i.stockEnough !== false))
 const selectedCount = computed(() => availableItems.value.filter((i) => i.selected).length)
 const selectedTotal = computed(() => cartStore.getSelectedTotal())
 // D-4 全选状态（#23：仅统计可结算商品，失效行不计入选）
-const allSelected = computed(
-  () => availableItems.value.length > 0 && availableItems.value.every((i) => i.selected)
-)
-const partialSelected = computed(
-  () => availableItems.value.some((i) => i.selected) && !allSelected.value
-)
+const allSelected = computed(() => availableItems.value.length > 0 && availableItems.value.every((i) => i.selected))
+const partialSelected = computed(() => availableItems.value.some((i) => i.selected) && !allSelected.value)
 
 /** 购物车商品图兜底：占位/空图 → 本地内联 SVG。
  *  FRONT-05 修复：CartVO 返回字段为 mainImage（此前误用 productImage，图片恒走占位图兜底）。 */
@@ -140,10 +136,11 @@ async function toggleAll(val) {
     await request.selectAllCart(selected)
     // #23：失效行强制取消勾选，避免进入结算
     for (const item of items.value) {
-      if (item.available === false && item.selected) {
+      const selectable = item.available !== false && item.stockEnough !== false
+      if (!selectable && item.selected) {
         await request.updateCartItem(item.id, { selected: 0 })
       }
-      cartStore.updateItem(item.id, { selected: item.available === false ? 0 : selected })
+      cartStore.updateItem(item.id, { selected: selectable ? selected : 0 })
     }
     ElMessage.success(selected ? '已全选可结算商品' : '已取消全选')
   } catch {
@@ -152,7 +149,7 @@ async function toggleAll(val) {
 }
 
 async function toggleSelect(item, val) {
-  if (item.available === false) return
+  if (item.available === false || item.stockEnough === false) return
   // H-18 修复：val 为变更后的值；原实现读 item.selected 旧值，导致提交状态恒反转
   const selected = val ? 1 : 0
   try {

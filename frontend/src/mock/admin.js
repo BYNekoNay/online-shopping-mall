@@ -143,6 +143,11 @@ export default [
     response: () => ({ code: 0, message: 'success', data: null })
   },
   {
+    url: '/api/admin/shops/:id(\\d+)/status',
+    method: 'put',
+    response: () => ({ code: 0, message: 'success', data: null })
+  },
+  {
     url: '/api/admin/system/config',
     method: 'get',
     response: () => ({

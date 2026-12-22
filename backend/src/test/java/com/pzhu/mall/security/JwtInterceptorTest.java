@@ -77,10 +77,19 @@ class JwtInterceptorTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
 
-        var expireField = JwtUtil.class.getDeclaredField("expireSeconds");
-        expireField.setAccessible(true);
-        expireField.set(jwtUtil, -1L);
-        String expiredToken = jwtUtil.generateToken(100L, 1);
+        String expiredToken;
+        {
+            var key = io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                    "test-secret-key-for-unit-test-only-1234567890".getBytes());
+            long now = System.currentTimeMillis();
+            expiredToken = io.jsonwebtoken.Jwts.builder()
+                    .setSubject("100")
+                    .claim("role", 1)
+                    .setIssuedAt(new java.util.Date(now - 7_200_000L))
+                    .setExpiration(new java.util.Date(now - 3_600_000L))
+                    .signWith(key, io.jsonwebtoken.SignatureAlgorithm.HS256)
+                    .compact();
+        }
 
         when(request.getRequestURI()).thenReturn("/api/products");
         when(request.getMethod()).thenReturn("GET");

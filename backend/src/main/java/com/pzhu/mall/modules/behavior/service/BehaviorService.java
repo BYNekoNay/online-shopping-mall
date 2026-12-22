@@ -479,14 +479,12 @@ public class BehaviorService {
         log.setLeaveTime(LocalDateTime.now());
         log.setStayDuration(capped);
         // #25 N-10：原子条件更新 leave_time IS NULL，重复回填/并发回填只生效一次
-        int updated = pageViewLogMapper.update(null,
+        // 重复回填（leave_time 已非空）时更新 0 行，幂等忽略
+        pageViewLogMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PageViewLog>()
                         .set("leave_time", log.getLeaveTime())
                         .set("stay_duration", capped)
                         .eq("id", id)
                         .isNull("leave_time"));
-        if (updated == 0) {
-            // 重复回填（leave_time 已非空）幂等忽略
-        }
     }
 }

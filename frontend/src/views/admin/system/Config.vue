@@ -12,18 +12,17 @@
         label-width="200px"
         style="max-width: 600px; margin-top: 20px"
       >
-        <el-form-item label="平台名称" prop="name">
-          <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="请输入平台名称" />
-        </el-form-item>
         <el-form-item label="订单超时时间（分钟）" prop="orderTimeout">
-          <el-input-number v-model="form.orderTimeout" :min="10" :max="1440" />
+          <el-input-number v-model="form.orderTimeout" :min="1" :max="1440" />
         </el-form-item>
         <el-form-item label="推荐结果刷新周期（小时）" prop="recommendRefreshHours">
           <el-input-number v-model="form.recommendRefreshHours" :min="1" :max="168" />
         </el-form-item>
-        <el-form-item label="物流查询超时（秒）" prop="logisticsTimeout">
-          <el-input-number v-model="form.logisticsTimeout" :min="1" :max="30" />
-        </el-form-item>
+        <el-alert
+          type="info"
+          :closable="false"
+          title="仅展示已接入业务消费方的配置项；平台名称等暂未接入的配置已从本页下线"
+        />
       </el-form>
     </el-card>
   </div>
@@ -37,10 +36,8 @@ import request from '@/api/admin'
 const formRef = ref(null)
 const saving = ref(false)
 const form = ref({
-  name: '智能推荐网络商城',
   orderTimeout: 30,
-  recommendRefreshHours: 24,
-  logisticsTimeout: 3
+  recommendRefreshHours: 24
 })
 
 // 第9批 P2：要求整数，避免小数通过校验后又被静默取整
@@ -52,19 +49,11 @@ const parseConfigInt = (raw, fallback, min, max) => {
   return isIntInRange(parsed, min, max) ? parsed : fallback
 }
 const rules = {
-  name: [
-    {
-      validator: (_rule, value, callback) => {
-        if (value == null || !String(value).trim()) callback(new Error('平台名称不能为空'))
-        else callback()
-      },
-      trigger: 'blur'
-    }
-  ],
   orderTimeout: [
     {
       validator: (_rule, value, callback) => {
-        if (!isIntInRange(value, 10, 1440)) callback(new Error('订单超时时间需为 10~1440 的整数分钟'))
+        // #22：下限改为 1 分钟，支持 UI 验证 1 分钟超时取消
+        if (!isIntInRange(value, 1, 1440)) callback(new Error('订单超时时间需为 1~1440 的整数分钟'))
         else callback()
       },
       trigger: 'change'
@@ -78,15 +67,6 @@ const rules = {
       },
       trigger: 'change'
     }
-  ],
-  logisticsTimeout: [
-    {
-      validator: (_rule, value, callback) => {
-        if (!isIntInRange(value, 1, 30)) callback(new Error('物流查询超时需为 1~30 的整数秒'))
-        else callback()
-      },
-      trigger: 'change'
-    }
   ]
 }
 
@@ -95,17 +75,9 @@ onMounted(async () => {
     const data = await request.listConfig()
     if (data && typeof data === 'object') {
       // 第9批 P2：空串/非法值不覆盖默认配置
-      const mallName = data['site.name']
       form.value = {
-        name: typeof mallName === 'string' && mallName.trim() ? mallName : form.value.name,
-        orderTimeout: parseConfigInt(data['order.timeout.minutes'], form.value.orderTimeout, 10, 1440),
-        recommendRefreshHours: parseConfigInt(
-          data['recommend.refresh.hours'],
-          form.value.recommendRefreshHours,
-          1,
-          168
-        ),
-        logisticsTimeout: parseConfigInt(data['logistics.timeout.seconds'], form.value.logisticsTimeout, 1, 30)
+        orderTimeout: parseConfigInt(data['order.timeout.minutes'], form.value.orderTimeout, 1, 1440),
+        recommendRefreshHours: parseConfigInt(data['recommend.refresh.hours'], form.value.recommendRefreshHours, 1, 168)
       }
     }
   } catch {
@@ -125,7 +97,6 @@ async function saveConfig() {
   saving.value = true
   try {
     const payload = form.value
-    await request.updateConfig('site.name', { value: String(payload.name).trim(), description: '平台名称' })
     await request.updateConfig('order.timeout.minutes', {
       value: String(Math.round(payload.orderTimeout)),
       description: '订单超时时间（分钟）'
@@ -133,10 +104,6 @@ async function saveConfig() {
     await request.updateConfig('recommend.refresh.hours', {
       value: String(Math.round(payload.recommendRefreshHours)),
       description: '推荐结果刷新周期（小时）'
-    })
-    await request.updateConfig('logistics.timeout.seconds', {
-      value: String(Math.round(payload.logisticsTimeout)),
-      description: '物流查询超时（秒）'
     })
     ElMessage.success('配置已保存')
   } catch {

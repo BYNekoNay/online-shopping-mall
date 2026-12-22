@@ -393,6 +393,9 @@ async function estimateOrder() {
   }
 }
 
+// #25 N-05：同一确认页复用同一 requestId，避免双击/重试生成新 ID 绕过幂等
+const orderRequestId = generateRequestId()
+
 async function submitOrder() {
   if (submitDisabled.value) {
     if (submitDisabledHint.value) ElMessage.warning(submitDisabledHint.value)
@@ -412,7 +415,7 @@ async function submitOrder() {
       addressId: selectedAddressId.value,
       userCouponId: selectedCoupon.value?.id || null,
       usePoints: usePoints.value || null,
-      requestId: generateRequestId()
+      requestId: orderRequestId
     })
     ElMessage.success('订单创建成功')
     // 审计修复（P2）：下单成功后刷新购物车（后端已删除已结算项），避免导航栏角标/购物车页仍显示旧数据

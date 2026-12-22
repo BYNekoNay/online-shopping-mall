@@ -543,6 +543,21 @@ class CartServiceTest {
         verify(cartMapper, never()).updateById(any(Cart.class));
     }
 
+    @Test
+    void update_emptyPayload_noopWithoutUpdate() {
+        // #30 #11：quantity/selected 均为空时直接返回，不执行无意义 UPDATE
+        Cart exist = new Cart();
+        exist.setId(1L);
+        exist.setUserId(100L);
+        exist.setProductId(10L);
+        when(cartMapper.selectById(1L)).thenReturn(exist);
+
+        service.update(1L, new Cart());
+        service.update(1L, null);
+
+        verify(cartMapper, never()).updateById(any(Cart.class));
+    }
+
     // ==================== delete ====================
 
     @Test

@@ -10,10 +10,13 @@
           <el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
         </template>
         <template #goodsType="{ row }">
-          <el-tag :type="row.goodsType === 2 ? 'warning' : 'info'">{{ row.goodsType === 2 ? '优惠券' : '实物' }}</el-tag>
+          <el-tag :type="row.goodsType === 2 ? 'warning' : 'info'">{{
+            row.goodsType === 2 ? '优惠券' : '实物'
+          }}</el-tag>
         </template>
         <template #action="{ row }">
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button size="small" @click="adjustStock(row)">调库存</el-button>
           <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
         </template>
       </AppTable>
@@ -35,12 +38,7 @@
         </el-form-item>
         <el-form-item v-if="form.goodsType === 2" label="绑定优惠券" required>
           <el-select v-model="form.couponId" placeholder="请选择兑换后发放的优惠券" style="width: 100%">
-            <el-option
-              v-for="c in couponOptions"
-              :key="c.id"
-              :label="`${c.name}（ID: ${c.id}）`"
-              :value="c.id"
-            />
+            <el-option v-for="c in couponOptions" :key="c.id" :label="`${c.name}（ID: ${c.id}）`" :value="c.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="商品名称" required>
@@ -52,8 +50,11 @@
         <el-form-item label="所需积分" required>
           <el-input-number v-model="form.pointsCost" :min="1" />
         </el-form-item>
-        <el-form-item label="库存" required>
+        <el-form-item v-if="!isEdit" label="库存" required>
           <el-input-number v-model="form.stock" :min="0" />
+        </el-form-item>
+        <el-form-item v-else label="当前库存">
+          <span>{{ form.stock }}（资料编辑不改库存，如需调整请使用「调库存」）</span>
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" :rows="2" maxlength="500" />
@@ -77,7 +78,13 @@ import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppTable from '@/components/common/AppTable.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
-import { getPointsGoodsList, createPointsGoods, updatePointsGoods, deletePointsGoods } from '@/api/admin'
+import {
+  getPointsGoodsList,
+  createPointsGoods,
+  updatePointsGoods,
+  deletePointsGoods,
+  adjustPointsGoodsStock
+} from '@/api/admin'
 import adminRequest from '@/api/admin'
 
 const couponOptions = ref([])
@@ -88,7 +95,18 @@ const total = ref(0)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
 const saving = ref(false)
-const form = ref({ id: null, goodsType: 1, couponId: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 })
+const form = ref({
+  id: null,
+  goodsType: 1,
+  couponId: null,
+  name: '',
+  image: '',
+  pointsCost: 100,
+  stock: 0,
+  description: '',
+  status: 1
+})
+// ElMessageBox used for stock adjustment prompt below
 
 const goodsColumns = [
   { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
@@ -98,7 +116,7 @@ const goodsColumns = [
   { prop: 'stock', label: '库存', width: 80 },
   { prop: 'description', label: '描述' },
   { label: '状态', slot: 'status', width: 90 },
-  { label: '操作', slot: 'action', width: 160 }
+  { label: '操作', slot: 'action', width: 230 }
 ]
 
 const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageSize.value, total: total.value }))
@@ -122,7 +140,17 @@ function handlePageChange(page) {
 
 function openCreate() {
   isEdit.value = false
-  form.value = { id: null, goodsType: 1, couponId: null, name: '', image: '', pointsCost: 100, stock: 0, description: '', status: 1 }
+  form.value = {
+    id: null,
+    goodsType: 1,
+    couponId: null,
+    name: '',
+    image: '',
+    pointsCost: 100,
+    stock: 0,
+    description: '',
+    status: 1
+  }
   dialogVisible.value = true
 }
 
@@ -155,8 +183,8 @@ async function save() {
     ElMessage.warning('所需积分需为不小于 1 的数字')
     return
   }
-  if (!Number.isFinite(stock) || stock < 0) {
-    ElMessage.warning('库存需为不小于 0 的数字')
+  if (!isEdit.value && (!Number.isFinite(stock) || stock < 0 || !Number.isInteger(stock))) {
+    ElMessage.warning('库存需为不小于 0 的整数')
     return
   }
   if (image.length > 500) {
@@ -177,9 +205,12 @@ async function save() {
       name,
       image,
       pointsCost: Math.round(pointsCost),
-      stock: Math.round(stock),
       description: form.value.description || '',
       status: form.value.status === 0 ? 0 : 1
+    }
+    // #19：仅新建提交初始库存；编辑不传 stock，避免旧页面快照覆盖并发兑换后的库存
+    if (!isEdit.value) {
+      payload.stock = Math.round(stock)
     }
     if (isEdit.value) {
       await updatePointsGoods(form.value.id, payload)
@@ -193,6 +224,26 @@ async function save() {
     // 错误提示由拦截器统一弹出
   } finally {
     saving.value = false
+  }
+}
+
+async function adjustStock(row) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `当前库存 ${row.stock}，请输入库存增减值（正数入库、负数出库，原子增减不低于 0）`,
+      '调整库存',
+      {
+        inputPattern: /^-?\d+$/,
+        inputErrorMessage: '请输入非零整数',
+        inputValidator: (val) => Number(val) !== 0 || '调整值不能为 0'
+      }
+    )
+    const delta = Number(value)
+    await adjustPointsGoodsStock(row.id, delta)
+    ElMessage.success('库存已调整')
+    load()
+  } catch {
+    // 取消或错误提示由拦截器统一处理
   }
 }
 

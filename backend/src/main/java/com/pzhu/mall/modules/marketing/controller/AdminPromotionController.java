@@ -43,10 +43,17 @@ public class AdminPromotionController {
     @Operation(summary = "创建促销活动")
     @PostMapping
     public Result<Void> create(@Validated @RequestBody PromotionSaveDTO dto) {
-        if (idempotencyService != null) idempotencyService.check("promotion", LoginUserContext.getCurrentUserId());
-        // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
-        promotionService.create(dto.toEntity());
-        operationLogService.record(LoginUserContext.getCurrentUserId(), "创建促销活动", dto.getName());
+        Long uid = LoginUserContext.getCurrentUserId();
+        if (idempotencyService != null) idempotencyService.check("promotion", uid);
+        boolean ok = false;
+        try {
+            // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted
+            promotionService.create(dto.toEntity());
+            ok = true;
+        } finally {
+            if (!ok && idempotencyService != null) idempotencyService.release("promotion", uid);
+        }
+        operationLogService.record(uid, "创建促销活动", dto.getName());
         return Result.success();
     }
 

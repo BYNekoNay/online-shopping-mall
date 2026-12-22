@@ -51,16 +51,21 @@ public class ShopService {
                 throw new BusinessException(ErrorCode.PARAM_ERROR);
             }
             // status == 2（已拒绝），允许重新提交，复用同一条记录
-            exist.setName(dto.getName());
-            exist.setContactName(dto.getContactName());
-            exist.setContactPhone(dto.getContactPhone());
-            exist.setLicenseNo(dto.getLicenseNo());
-            exist.setLicenseImage(dto.getLicenseImage());
-            exist.setApplyReason(dto.getApplyReason());
+            // #30：列级更新，避免整行 updateById 覆盖并发写入的 status/level 等字段
+            shopMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop>()
+                    .set(Shop::getName, dto.getName())
+                    .set(Shop::getContactName, dto.getContactName())
+                    .set(Shop::getContactPhone, dto.getContactPhone())
+                    .set(Shop::getLicenseNo, dto.getLicenseNo())
+                    .set(Shop::getLicenseImage, dto.getLicenseImage())
+                    .set(Shop::getApplyReason, dto.getApplyReason())
+                    .set(Shop::getStatus, 0)
+                    .set(Shop::getRejectReason, null)
+                    .set(Shop::getUpdateTime, LocalDateTime.now())
+                    .eq(Shop::getId, exist.getId())
+                    .eq(Shop::getIsDeleted, 0));
             exist.setStatus(0);
             exist.setRejectReason(null);
-            exist.setUpdateTime(LocalDateTime.now());
-            shopMapper.updateById(exist);
             return toStatusVO(exist);
         }
 

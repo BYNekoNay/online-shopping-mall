@@ -147,7 +147,7 @@ public class PlatformStatisticsService {
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Order>()
                         .select("COUNT(DISTINCT user_id)")
                         .eq("is_deleted", 0)
-                        // 审计修复（P2）：仅统计有效订单（待发货/待收货/已收货/已完成/退款中），
+                        // 审计修复（P2）：仅统计已支付有效订单（已支付/已发货/已收货/退款中，status=1,2,4,6），
                         // 已取消(5)/已退款(7) 不计入下单用户，避免转化率虚高
                         .in("status", 1, 2, 4, 6)
         ));

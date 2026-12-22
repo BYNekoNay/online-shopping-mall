@@ -27,16 +27,21 @@ public interface OrderItemMapper extends BaseMapper<OrderItem> {
      */
     @Select("SELECT oi.product_id AS productId, " +
             "MAX(oi.product_name_snapshot) AS name, " +
-            "SUM(oi.quantity) AS sales, " +
-            "SUM(oi.price * oi.quantity) AS amount " +
+            "SUM(GREATEST(oi.quantity - COALESCE((SELECT SUM(CASE WHEN r.quantity IS NOT NULL AND r.quantity > 0 " +
+            "THEN r.quantity ELSE oi.quantity END) FROM refund r WHERE r.order_id = o.id " +
+            "AND r.order_item_id = oi.id AND r.status = 1), 0), 0)) AS sales, " +
+            "SUM(oi.price * GREATEST(oi.quantity - COALESCE((SELECT SUM(CASE WHEN r.quantity IS NOT NULL AND r.quantity > 0 " +
+            "THEN r.quantity ELSE oi.quantity END) FROM refund r WHERE r.order_id = o.id " +
+            "AND r.order_item_id = oi.id AND r.status = 1), 0), 0)) AS amount " +
             "FROM order_item oi JOIN orders o ON o.id = oi.order_id " +
             "WHERE o.shop_id = #{shopId} AND o.is_deleted = 0 " +
             "AND o.status IN (1, 2, 4, 6) " +
             "AND (oi.is_gift IS NULL OR oi.is_gift = 0) " +
-            // #17：排除已通过行级退款的明细行（整单退款 status=7 已在上方排除）
-            "AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.order_id = o.id " +
-            "AND r.order_item_id = oi.id AND r.status = 1) " +
+            // #17：按数量扣减已通过的行级退款（整单退款 status=7 已在上方排除），不再整行剔除
             "GROUP BY oi.product_id " +
+            "HAVING SUM(GREATEST(oi.quantity - COALESCE((SELECT SUM(CASE WHEN r.quantity IS NOT NULL AND r.quantity > 0 " +
+            "THEN r.quantity ELSE oi.quantity END) FROM refund r WHERE r.order_id = o.id " +
+            "AND r.order_item_id = oi.id AND r.status = 1), 0), 0)) > 0 " +
             "ORDER BY amount DESC " +
             "LIMIT #{limit}")
     List<Map<String, Object>> selectTopProductsByShop(@Param("shopId") Long shopId, @Param("limit") int limit);

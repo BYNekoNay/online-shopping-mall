@@ -124,9 +124,17 @@ public class CouponController {
     @RequireRole(3)
     @PostMapping("/admin/coupons")
     public Result<Void> create(@org.springframework.validation.annotation.Validated @RequestBody CouponSaveDTO dto) {
-        if (idempotencyService != null) idempotencyService.check("coupon", LoginUserContext.getCurrentUserId());
-        // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted / receivedCount
-        couponService.create(dto.toEntity());
+        Long uid = LoginUserContext.getCurrentUserId();
+        if (idempotencyService != null) idempotencyService.check("coupon", uid);
+        boolean ok = false;
+        try {
+            // 审计修复（P1-12）：白名单 DTO，禁止客户端写入 id / isDeleted / receivedCount
+            couponService.create(dto.toEntity());
+            ok = true;
+        } finally {
+            // #25 N-05：失败释放幂等键，允许同 ID 修正后重试
+            if (!ok && idempotencyService != null) idempotencyService.release("coupon", uid);
+        }
         return Result.success();
     }
 

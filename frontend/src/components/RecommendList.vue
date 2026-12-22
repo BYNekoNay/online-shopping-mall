@@ -58,7 +58,6 @@
               loading="lazy"
               @error="handleImgError"
             />
-            <span v-if="tagOf(item)" class="card-tag">{{ tagOf(item) }}</span>
             <!-- 可解释推荐：推荐来源角标（algorithmType / reason），tooltip 展示匹配度 -->
             <span v-if="reasonOf(item)" class="reason-badge" :class="reasonClass(item)" :title="reasonTitle(item)">
               {{ reasonOf(item) }}
@@ -362,18 +361,6 @@ function reasonTitle(item) {
   return match ? `${reason}（${match}）` : reason
 }
 
-/** 促销角标文案：优先取商品标签/促销名。 */
-function tagOf(item) {
-  const p = item || {}
-  if (p.tag) return p.tag
-  if (Array.isArray(p.tagList) && p.tagList.length) return p.tagList[0]
-  if (typeof p.tags === 'string' && p.tags.trim()) return p.tags.split(',')[0].trim()
-  if (Array.isArray(p.tags) && p.tags.length) return p.tags[0]
-  if (p.activePromotion && p.activePromotion.name) return p.activePromotion.name
-  if (p.promotionName) return p.promotionName
-  return ''
-}
-
 function formatPrice(value) {
   const num = Number(value)
   return Number.isFinite(num) ? num.toFixed(2) : '0.00'
@@ -388,12 +375,7 @@ function formatSales(value) {
 /** 加购：动态 import 避免在埋点测试环境引入额外模块依赖。 */
 async function handleAddToCart(item) {
   if (!item?.productId) return
-  // 审计修复（P1-9）：多规格商品无法在卡片上选规格，后端会以"请先选择商品规格"拒绝，
-  // 此时直接跳详情页让用户选规格，而不是只弹一个看不懂的错误。
-  if (Array.isArray(item.skuList) && item.skuList.length > 0) {
-    router.push(`/product/${item.productId}`)
-    return
-  }
+  // 多规格商品由后端以“请先选择商品规格”拒绝后跳详情页选规格（见下方 catch）。
   const [{ addToCart: addToCartApi }, { useCartStore }] = await Promise.all([
     import('@/api/cart'),
     import('@/store/cart')

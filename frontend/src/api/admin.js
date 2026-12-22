@@ -56,6 +56,10 @@ export function deletePointsGoods(id) {
   return request.delete(`/admin/points-goods/${id}`)
 }
 
+export function adjustPointsGoodsStock(id, delta) {
+  return request.put(`/admin/points-goods/${id}/stock`, { delta })
+}
+
 export function getProducts(params) {
   return request.get('/admin/products', { params })
 }
@@ -90,6 +94,10 @@ export function auditShop(id, data) {
 
 export function updateShopLevel(id, data) {
   return request.put(`/admin/shops/${id}/level`, data)
+}
+
+export function updateShopStatus(id, data) {
+  return request.put(`/admin/shops/${id}/status`, data)
 }
 
 export function getDashboard() {
@@ -199,6 +207,7 @@ export default {
   createPointsGoods,
   updatePointsGoods,
   deletePointsGoods,
+  adjustPointsGoodsStock,
   getProducts,
   auditProduct,
   offlineProduct,

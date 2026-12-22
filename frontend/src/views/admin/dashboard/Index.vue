@@ -11,7 +11,10 @@
       <el-card class="stat-card" shadow="hover">
         <div class="stat">
           <div class="label">
-            <el-tooltip content="口径：今日已支付订单（排除待付款 / 已取消 / 已退款），按本地自然日统计" placement="top">
+            <el-tooltip
+              content="口径：今日已支付订单（排除待付款 / 已取消 / 已退款），按本地自然日统计"
+              placement="top"
+            >
               <span>今日有效订单</span>
             </el-tooltip>
           </div>
@@ -27,7 +30,10 @@
       <el-card class="stat-card" shadow="hover">
         <div class="stat">
           <div class="label">
-            <el-tooltip content="口径：有效下单用户数 / 浏览商品用户数（去重，上限 100%；待发货/待收货/已收货/已完成订单计入）" placement="top">
+            <el-tooltip
+              content="口径：有效下单用户数 / 浏览商品用户数（去重，上限 100%；仅统计已支付有效订单，含退款中，不含待付款/已取消/已退款）"
+              placement="top"
+            >
               <span>订单转化率</span>
             </el-tooltip>
           </div>

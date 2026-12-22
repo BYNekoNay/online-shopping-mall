@@ -52,8 +52,7 @@ public class IdempotencyService {
             return;
         }
         try {
-            String key = "mall:idempotent:create:" + scope + ":"
-                    + (userId == null ? "anon" : userId) + ":" + rid;
+            String key = buildKey(scope, userId, rid);
             Boolean first = stringRedisTemplate.opsForValue()
                     .setIfAbsent(key, "1", Duration.ofMinutes(10));
             if (Boolean.FALSE.equals(first)) {
@@ -64,5 +63,43 @@ public class IdempotencyService {
         } catch (Exception e) {
             log.warn("[幂等] Redis 写入失败，降级放行 scope={} userId={} requestId={}", scope, userId, rid, e);
         }
+    }
+
+    /** #25 N-05：业务执行失败时释放幂等键，允许同一 requestId 修正后重试（成功结果保留 10 分钟）。 */
+    public void release(String scope, Long userId) {
+        String requestId = currentRequestId();
+        if (requestId == null || requestId.isBlank() || stringRedisTemplate == null) {
+            return;
+        }
+        release(scope, userId, requestId.trim());
+    }
+
+    public void release(String scope, Long userId, String requestId) {
+        if (requestId == null || requestId.isBlank() || stringRedisTemplate == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.delete(buildKey(scope, userId, requestId.trim()));
+        } catch (Exception e) {
+            log.warn("[幂等] 释放幂等键失败 scope={} userId={} requestId={}", scope, userId, requestId, e);
+        }
+    }
+
+    private String currentRequestId() {
+        try {
+            org.springframework.web.context.request.RequestAttributes attrs =
+                    org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes) {
+                return ((org.springframework.web.context.request.ServletRequestAttributes) attrs)
+                        .getRequest().getHeader("X-Request-Id");
+            }
+        } catch (Exception e) {
+            log.debug("[幂等] 读取请求头失败");
+        }
+        return null;
+    }
+
+    private String buildKey(String scope, Long userId, String rid) {
+        return "mall:idempotent:create:" + scope + ":" + (userId == null ? "anon" : userId) + ":" + rid;
     }
 }

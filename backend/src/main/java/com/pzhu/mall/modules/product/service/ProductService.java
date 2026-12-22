@@ -102,8 +102,9 @@ public class ProductService {
         qw.eq(Product::getIsDeleted, 0);
         if (consumerView) {
             applyActiveShopFilter(qw);
-            // #22：禁用/已删除分类下的商品在消费者搜索列表不可见（后端 Mapper 查询层过滤）
-            qw.apply("category_id NOT IN (SELECT id FROM category WHERE is_deleted = 0 AND status <> 1)");
+            // #22：禁用/已删除分类（含父级分类被禁用）下的商品在消费者搜索列表不可见
+            qw.apply("category_id NOT IN (SELECT c.id FROM category c LEFT JOIN category p ON p.id = c.parent_id " +
+                    "WHERE c.is_deleted = 0 AND (c.status <> 1 OR (p.id IS NOT NULL AND p.is_deleted = 0 AND p.status <> 1)))");
         }
 
         if (query.getCategoryId() != null) {
@@ -268,13 +269,9 @@ public class ProductService {
                 throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
             }
         }
-        // #22：消费者视角校验分类状态（禁用/已删除分类下商品直链不可见、不可购）
-        if (consumerView && product.getCategoryId() != null) {
-            Category category = categoryMapper.selectById(product.getCategoryId());
-            if (category != null && (Integer.valueOf(1).equals(category.getIsDeleted())
-                    || !Integer.valueOf(1).equals(category.getStatus()))) {
-                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
-            }
+        // #22：消费者视角校验分类状态（含父级分类，禁用/已删除分类下商品直链不可见、不可购）
+        if (consumerView && product.getCategoryId() != null && !isCategoryActive(product.getCategoryId())) {
+            throw new BusinessException(ErrorCode.PRODUCT_OFFLINE);
         }
         ProductVO vo = toVO(product);
 
@@ -293,6 +290,23 @@ public class ProductService {
         }
 
         return vo;
+    }
+
+    /** #22：分类自身及所有父级均未删除且启用。 */
+    private boolean isCategoryActive(Long categoryId) {
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        Long cursor = categoryId;
+        while (cursor != null && cursor != 0L && visited.add(cursor)) {
+            Category c = categoryMapper.selectById(cursor);
+            if (c == null) {
+                return true;
+            }
+            if (Integer.valueOf(1).equals(c.getIsDeleted()) || !Integer.valueOf(1).equals(c.getStatus())) {
+                return false;
+            }
+            cursor = c.getParentId();
+        }
+        return true;
     }
 
     public ProductVO toVO(Product product) {

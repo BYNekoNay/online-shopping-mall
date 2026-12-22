@@ -42,11 +42,13 @@ public class AdminCategoryController {
     @Operation(summary = "新增分类")
     @PostMapping
     public Result<Long> create(@Validated @RequestBody CategoryDTO dto) {
-        if (idempotencyService != null) idempotencyService.check("category", com.pzhu.mall.security.LoginUserContext.getCurrentUserId());
+        Long uid = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         // H-04 修复：使用 DTO 接收，禁止注入 id/isDeleted/createTime 等服务端字段（Mass Assignment）
         if (dto.getIcon() != null) {
             com.pzhu.mall.common.util.ImageUrlValidator.requireSafeImageUrl(dto.getIcon(), "分类图标");
         }
+        // #25 N-05：入参校验通过后再占用幂等键，创建失败释放以便重试
+        if (idempotencyService != null) idempotencyService.check("category", uid);
         Category category = new Category();
         category.setParentId(dto.getParentId());
         category.setName(dto.getName());
@@ -54,7 +56,13 @@ public class AdminCategoryController {
         category.setSort(dto.getSort());
         category.setStatus(dto.getStatus());
         category.setIsDeleted(0);
-        categoryMapper.insert(category);
+        boolean ok = false;
+        try {
+            categoryMapper.insert(category);
+            ok = true;
+        } finally {
+            if (!ok && idempotencyService != null) idempotencyService.release("category", uid);
+        }
         return Result.success(category.getId());
     }
 

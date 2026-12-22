@@ -19,10 +19,14 @@ const { getProductDetailMock, updateProductMock, createProductMock, successMock,
   })
 )
 
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: routeQuery }),
-  useRouter: () => ({ push: pushMock, back: vi.fn() })
-}))
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    useRoute: () => ({ query: routeQuery }),
+    useRouter: () => ({ push: pushMock, back: vi.fn() })
+  }
+})
 
 vi.mock('element-plus', () => ({
   ElMessage: { success: successMock, warning: vi.fn(), error: vi.fn() }
@@ -31,6 +35,10 @@ vi.mock('element-plus', () => ({
 vi.mock('@wangeditor/editor-for-vue', () => ({
   Editor: { template: '<div class="stub-editor" />' },
   Toolbar: { template: '<div class="stub-toolbar" />' }
+}))
+
+vi.mock('@/store/user', () => ({
+  useUserStore: () => ({ token: 'test-token' })
 }))
 
 vi.mock('@/api/merchant', () => ({

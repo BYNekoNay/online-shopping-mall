@@ -191,8 +191,14 @@ public class UserController {
     public Result<Long> addAddress(@Validated @RequestBody com.pzhu.mall.modules.user.dto.AddressDTO dto) {
         Long userId = LoginUserContext.getCurrentUserId();
         if (idempotencyService != null) idempotencyService.check("address", userId);
-        Long id = addressService.add(userId, dto);
-        return Result.success(id);
+        boolean ok = false;
+        try {
+            Long id = addressService.add(userId, dto);
+            ok = true;
+            return Result.success(id);
+        } finally {
+            if (!ok && idempotencyService != null) idempotencyService.release("address", userId);
+        }
     }
 
     @Operation(summary = "更新收货地址")

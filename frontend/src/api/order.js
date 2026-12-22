@@ -9,6 +9,10 @@ export function getOrderDetail(id) {
   return request.get(`/orders/${id}`)
 }
 
+export function getOrderTimeoutConfig() {
+  return request.get('/config/order-timeout')
+}
+
 export function createOrder(data) {
   return request.post('/orders', data)
 }
@@ -45,6 +49,7 @@ export function refundOrder(orderId, data) {
 export default {
   getOrders,
   getOrderDetail,
+  getOrderTimeoutConfig,
   createOrder,
   // 审计修复（P0-12）：默认导出漏 estimateOrder，导致确认订单页用 `orderApi.estimateOrder`
   // 估价失败、实付金额恒显示 ¥0.00

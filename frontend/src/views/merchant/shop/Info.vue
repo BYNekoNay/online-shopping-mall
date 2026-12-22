@@ -2,7 +2,13 @@
   <div class="merchant-shop-info">
     <el-card>
       <h3>店铺信息</h3>
-      <el-alert v-if="loadFailed" title="店铺信息加载失败，已禁用保存以防覆盖真实数据" type="error" :closable="false" style="margin-top: 12px">
+      <el-alert
+        v-if="loadFailed"
+        title="店铺信息加载失败，已禁用保存以防覆盖真实数据"
+        type="error"
+        :closable="false"
+        style="margin-top: 12px"
+      >
         <el-button size="small" type="primary" @click="loadInfo">重试</el-button>
       </el-alert>
       <el-form

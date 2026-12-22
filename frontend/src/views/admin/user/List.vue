@@ -5,7 +5,15 @@
         <h3>用户管理</h3>
       </div>
       <AppSearchForm :fields="searchFields" @search="handleSearch" @reset="handleReset" />
-      <AppTable :columns="userColumns" :data="users" :pagination="pagination" :loading="loading" :error="loadError" @retry="load" @page-change="handlePageChange">
+      <AppTable
+        :columns="userColumns"
+        :data="users"
+        :pagination="pagination"
+        :loading="loading"
+        :error="loadError"
+        @retry="load"
+        @page-change="handlePageChange"
+      >
         <template #role="{ row }">
           <el-tag>{{ roleMap[row.role] }}</el-tag>
         </template>
@@ -179,7 +187,11 @@ async function toggleStatus(row) {
   updatingUserId.value = row.id
   try {
     await request.updateUserStatus(row.id, { status: row.status === 1 ? 0 : 1 })
-    ElMessage.success(`${action}成功`)
+    ElMessage.success(
+      row.status === 0 && Number(row.role) === 2
+        ? '启用成功；若店铺曾被冻结不会自动解冻，请到店铺管理手动启用'
+        : `${action}成功`
+    )
     load()
   } catch {
     // 错误提示由拦截器统一弹出
@@ -204,7 +216,11 @@ async function changeRole(row, role) {
     await request.updateUserRole(row.id, { role })
     // 审计修复（P1-7）：接口成功后手动回写，单向绑定下不会自动更新
     row.role = role
-    ElMessage.success('角色修改成功，该用户需重新登录后生效')
+    ElMessage.success(
+      role === 2
+        ? '角色修改成功，该用户需重新登录后生效；若店铺曾被冻结，请到店铺管理手动解冻'
+        : '角色修改成功，该用户需重新登录后生效'
+    )
   } catch {
     // 失败：下拉保持原值（单向绑定，无需回滚数据）
   } finally {

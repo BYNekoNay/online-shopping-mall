@@ -98,11 +98,26 @@
           <!-- 审计修复（P1-6）：金额字段对齐 OrderVO（totalAmount / freightAmount / discountAmount / payAmount） -->
           <el-descriptions :column="2" border style="margin-top: 20px">
             <el-descriptions-item label="商品金额"
-              >¥{{ selectedOrderDetail.goodsAmount ?? Math.max(0, Number(selectedOrderDetail.totalAmount || 0) - Number(selectedOrderDetail.freightAmount || 0)).toFixed(2) }}</el-descriptions-item
+              >¥{{
+                selectedOrderDetail.goodsAmount ??
+                Math.max(
+                  0,
+                  Number(selectedOrderDetail.totalAmount || 0) - Number(selectedOrderDetail.freightAmount || 0)
+                ).toFixed(2)
+              }}</el-descriptions-item
             >
             <el-descriptions-item label="运费">¥{{ selectedOrderDetail.freightAmount ?? '0.00' }}</el-descriptions-item>
             <el-descriptions-item label="优惠抵扣"
               >-¥{{ selectedOrderDetail.discountAmount ?? '0.00' }}</el-descriptions-item
+            >
+            <el-descriptions-item label="促销优惠"
+              >-¥{{ Number(selectedOrderDetail.promotionDiscountAmount || 0).toFixed(2) }}</el-descriptions-item
+            >
+            <el-descriptions-item label="优惠券"
+              >-¥{{ Number(selectedOrderDetail.couponDiscountAmount || 0).toFixed(2) }}</el-descriptions-item
+            >
+            <el-descriptions-item label="积分抵扣"
+              >-¥{{ Number(selectedOrderDetail.pointsDeductAmount || 0).toFixed(2) }}</el-descriptions-item
             >
             <el-descriptions-item label="实付金额">
               <span style="color: #f56c6c; font-weight: bold">¥{{ selectedOrderDetail.payAmount ?? '0.00' }}</span>

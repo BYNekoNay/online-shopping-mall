@@ -3,7 +3,13 @@
     <el-card>
       <h3>店铺装修</h3>
       <p style="color: #999; margin-top: 10px">配置店铺首页的 banner、主题色与店铺信息</p>
-      <el-alert v-if="loadFailed" title="店铺装修配置加载失败，已禁用保存以防覆盖真实数据" type="error" :closable="false" style="margin-top: 12px">
+      <el-alert
+        v-if="loadFailed"
+        title="店铺装修配置加载失败，已禁用保存以防覆盖真实数据"
+        type="error"
+        :closable="false"
+        style="margin-top: 12px"
+      >
         <el-button size="small" type="primary" @click="loadDecoration">重试</el-button>
       </el-alert>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" style="margin-top: 20px">

@@ -26,6 +26,13 @@ public class FreightService {
     @Resource
     private FreightTemplateMapper freightTemplateMapper;
 
+    /** #25 L-2：支持显式列级更新（含将 free_shipping_threshold 写回 NULL）。 */
+    public void updateTemplate(
+            com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<FreightTemplate> wrapper) {
+        freightTemplateMapper.update(null, wrapper);
+    }
+
+    
     /**
      * 省份-大区映射表（简化版）。
      */

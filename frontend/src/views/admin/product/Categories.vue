@@ -210,7 +210,9 @@ async function toggleStatus(row) {
   const action = next === 1 ? '启用' : '禁用'
   try {
     await ElMessageBox.confirm(
-      next === 0 ? `禁用分类「${row.name}」后，其下商品将不可搜索、不可直链购买，确认？` : `确认${action}分类「${row.name}」？`,
+      next === 0
+        ? `禁用分类「${row.name}」后，其下商品将不可搜索、不可直链购买，确认？`
+        : `确认${action}分类「${row.name}」？`,
       '提示',
       { type: 'warning' }
     )

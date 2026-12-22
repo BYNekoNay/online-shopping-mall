@@ -29,7 +29,7 @@ public class PointsGoodsSaveDTO {
     @Min(value = 1, message = "所需积分必须大于0")
     private Integer pointsCost;
 
-    @NotNull(message = "库存不能为空")
+    /** 初始库存（仅新建必填；编辑更新忽略该字段，库存调整走 /stock 增量接口） */
     @Min(value = 0, message = "库存不能为负数")
     private Integer stock;
 

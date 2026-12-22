@@ -5,6 +5,12 @@
         <h3>促销活动管理</h3>
         <el-button type="primary" @click="showCreateDialog">新建促销活动</el-button>
       </div>
+      <el-alert
+        type="info"
+        :closable="false"
+        style="margin-bottom: 12px"
+        title="计价口径：同一店铺同时命中多个限时折扣/满减活动时互斥，仅取优惠金额最大的一项；满赠为独立赠品权益，可与价格优惠叠加；满减/满赠门槛均按优惠前商品金额判定。"
+      />
 
       <AppTable :columns="promotionColumns" :data="list">
         <template #type="{ row }">

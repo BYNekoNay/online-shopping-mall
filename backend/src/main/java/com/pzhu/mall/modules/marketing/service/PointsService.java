@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import javax.annotation.Resource;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Map;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -426,9 +427,31 @@ private PointsRecordMapper pointsRecordMapper;
                         .isNotNull(PointsRecord::getExpireTime)
                         .le(PointsRecord::getExpireTime, now.plusDays(30))
                         .ge(PointsRecord::getExpireTime, now));
-        return records.stream()
-                .mapToInt(r -> r.getChangeAmount() != null ? Math.max(r.getChangeAmount(), 0) : 0)
-                .sum();
+        // #25 L-8：按订单扣减部分退款已扣回的积分（type=3），避免提示量高于实际可用
+        Map<Long, Integer> clawedByOrder = new java.util.HashMap<>();
+        List<PointsRecord> clawbacks = pointsRecordMapper.selectList(
+                new LambdaQueryWrapper<PointsRecord>()
+                        .eq(PointsRecord::getUserId, userId)
+                        .eq(PointsRecord::getType, 3)
+                        .isNotNull(PointsRecord::getRelatedOrderId));
+        if (clawbacks != null) {
+            for (PointsRecord c : clawbacks) {
+                int amt = c.getChangeAmount() != null ? Math.abs(c.getChangeAmount()) : 0;
+                clawedByOrder.merge(c.getRelatedOrderId(), amt, Integer::sum);
+            }
+        }
+        int total = 0;
+        for (PointsRecord r : records) {
+            int original = r.getChangeAmount() != null ? Math.max(r.getChangeAmount(), 0) : 0;
+            int amt = original;
+            if (r.getRelatedOrderId() != null) {
+                int clawed = clawedByOrder.getOrDefault(r.getRelatedOrderId(), 0);
+                amt = Math.max(0, original - clawed);
+                clawedByOrder.put(r.getRelatedOrderId(), Math.max(0, clawed - original));
+            }
+            total += amt;
+        }
+        return total;
     }
 
     /**

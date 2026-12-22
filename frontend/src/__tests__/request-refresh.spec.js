@@ -7,7 +7,12 @@ const { handlers, serviceMock, postMock, createMock } = vi.hoisted(() => {
   const create = vi.fn(() => {
     service.interceptors = {
       request: { use: vi.fn() },
-      response: { use: vi.fn((fulfilled, rejected) => { handlers.fulfilled = fulfilled; handlers.rejected = rejected }) }
+      response: {
+        use: vi.fn((fulfilled, rejected) => {
+          handlers.fulfilled = fulfilled
+          handlers.rejected = rejected
+        })
+      }
     }
     return service
   })
@@ -22,7 +27,9 @@ const { updateTokensMock, logoutMock, pushMock } = vi.hoisted(() => ({
 
 vi.mock('axios', () => ({ default: { create: createMock, post: postMock } }))
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn() } }))
-vi.mock('@/router', () => ({ default: { currentRoute: { value: { path: '/', fullPath: '/orders' } }, push: pushMock } }))
+vi.mock('@/router', () => ({
+  default: { currentRoute: { value: { path: '/', fullPath: '/orders' } }, push: pushMock }
+}))
 vi.mock('@/store/user', () => ({ useUserStore: () => ({ updateTokens: updateTokensMock, logout: logoutMock }) }))
 
 describe('#9 refresh token 自动续期', () => {
@@ -39,7 +46,11 @@ describe('#9 refresh token 自动续期', () => {
   it('10002 时用 refresh 换新 access 并重试原请求；并发请求共用一次刷新', async () => {
     localStorage.setItem('user', JSON.stringify({ refreshToken: 'old-refresh' }))
     let resolveRefresh
-    postMock.mockReturnValue(new Promise((resolve) => { resolveRefresh = resolve }))
+    postMock.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRefresh = resolve
+      })
+    )
     serviceMock.mockResolvedValue({ ok: true })
     await import('@/utils/request')
 

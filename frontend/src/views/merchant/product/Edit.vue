@@ -27,10 +27,50 @@
           <el-input-number v-model="form.stock" :min="0" />
         </el-form-item>
         <el-form-item label="商品主图">
-          <el-input v-model="form.mainImage" maxlength="255" show-word-limit placeholder="请输入图片URL" />
+          <div style="width: 100%">
+            <el-upload
+              action="/api/upload/image"
+              :headers="uploadHeaders"
+              :show-file-list="false"
+              accept="image/*"
+              :on-success="(res) => onMainImageUploaded(res)"
+              :on-error="onUploadError"
+            >
+              <el-button>上传主图</el-button>
+            </el-upload>
+            <img v-if="form.mainImage" :src="form.mainImage" class="img-preview" alt="主图预览" />
+            <el-input
+              v-model="form.mainImage"
+              maxlength="255"
+              show-word-limit
+              placeholder="或直接填写图片URL"
+              style="margin-top: 8px"
+            />
+          </div>
         </el-form-item>
         <el-form-item label="商品图片">
-          <el-input v-model="form.images" maxlength="4000" placeholder="多张图片用逗号分隔" />
+          <div style="width: 100%">
+            <el-upload
+              action="/api/upload/image"
+              :headers="uploadHeaders"
+              :show-file-list="false"
+              accept="image/*"
+              multiple
+              :on-success="onGalleryImageUploaded"
+              :on-error="onUploadError"
+            >
+              <el-button>上传图集图片</el-button>
+            </el-upload>
+            <div v-if="galleryUrls.length" class="gallery-preview">
+              <img v-for="(url, idx) in galleryUrls" :key="url + idx" :src="url" alt="图集预览" />
+            </div>
+            <el-input
+              v-model="form.images"
+              maxlength="4000"
+              placeholder="多张图片用逗号分隔（上传后自动追加）"
+              style="margin-top: 8px"
+            />
+          </div>
         </el-form-item>
         <el-form-item label="商品详情">
           <!-- C-3：富文本编辑器替换 textarea -->
@@ -71,6 +111,16 @@
             <el-input-number v-model="sku.price" :min="0.01" :step="0.01" :precision="2" placeholder="价格" />
             <el-input-number v-model="sku.stock" :min="0" placeholder="库存" />
             <el-input v-model="sku.image" maxlength="255" placeholder="SKU图片URL" style="width: 180px" />
+            <el-upload
+              action="/api/upload/image"
+              :headers="uploadHeaders"
+              :show-file-list="false"
+              accept="image/*"
+              :on-success="(res) => onSkuImageUploaded(res, idx)"
+              :on-error="onUploadError"
+            >
+              <el-button size="small">上传</el-button>
+            </el-upload>
             <el-button type="danger" size="small" @click="removeSku(idx)">删除</el-button>
           </div>
           <el-button type="primary" size="small" @click="addSku">添加规格</el-button>
@@ -86,10 +136,11 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
+import { useUserStore } from '@/store/user'
 // C-3 富文本：wangEditor 5 + Vue3 适配组件
 import '@wangeditor/editor/dist/css/style.css'
 import { Editor, Toolbar } from '@wangeditor/editor-for-vue'
@@ -99,6 +150,73 @@ const router = useRouter()
 const isEdit = ref(false)
 const submitting = ref(false)
 const categories = ref([])
+const userStore = useUserStore()
+const uploadHeaders = computed(() => (userStore.token ? { Authorization: `Bearer ${userStore.token}` } : {}))
+const galleryUrls = computed(() => {
+  const text = String(form.value.images || '').trim()
+  if (!text) return []
+  if (text.startsWith('[')) {
+    try {
+      const arr = JSON.parse(text)
+      return Array.isArray(arr) ? arr.filter(Boolean) : []
+    } catch {
+      return []
+    }
+  }
+  return text
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean)
+})
+
+function extractUploadUrl(response) {
+  return response?.url || (typeof response === 'string' ? response : response?.data?.url) || ''
+}
+
+function onMainImageUploaded(response) {
+  const url = extractUploadUrl(response)
+  if (!url) {
+    ElMessage.error('上传返回结果异常，请重试或直接填写图片 URL')
+    return
+  }
+  form.value.mainImage = url
+  ElMessage.success('主图上传成功')
+}
+
+function onGalleryImageUploaded(response) {
+  const url = extractUploadUrl(response)
+  if (!url) {
+    ElMessage.error('上传返回结果异常，请重试或直接填写图片 URL')
+    return
+  }
+  const list = galleryUrls.value.slice()
+  list.push(url)
+  form.value.images = list.join(',')
+  ElMessage.success('图集图片上传成功')
+}
+
+function onSkuImageUploaded(response, idx) {
+  const url = extractUploadUrl(response)
+  if (!url) {
+    ElMessage.error('上传返回结果异常，请重试或直接填写图片 URL')
+    return
+  }
+  if (form.value.skus[idx]) {
+    form.value.skus[idx].image = url
+    ElMessage.success('SKU 图片上传成功')
+  }
+}
+
+function onUploadError(error) {
+  let msg = '图片上传失败'
+  try {
+    const body = JSON.parse(error?.message || '{}')
+    if (body?.message) msg = body.message
+  } catch {
+    // 非 JSON 响应，使用默认提示
+  }
+  ElMessage.error(`${msg}，可改为直接填写图片 URL`)
+}
 // 审计修复（P1-1）：分类树用级联选择器，emitPath:false 保证 v-model 直接是分类 ID
 const categoryProps = { value: 'id', label: 'name', children: 'children', emitPath: false, checkStrictly: true }
 
@@ -326,5 +444,27 @@ async function handleSubmit() {
   align-items: center;
   gap: 10px;
   margin-bottom: 8px;
+}
+.img-preview {
+  display: block;
+  width: 120px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 4px;
+  margin-top: 8px;
+  border: 1px solid #ebeef5;
+}
+.gallery-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.gallery-preview img {
+  width: 80px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid #ebeef5;
 }
 </style>

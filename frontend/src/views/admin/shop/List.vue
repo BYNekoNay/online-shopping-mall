@@ -4,7 +4,15 @@
       <div class="header">
         <h3>商家管理</h3>
       </div>
-      <AppTable :columns="shopColumns" :data="shops" :pagination="pagination" :loading="loading" :error="loadError" @retry="load" @page-change="handlePageChange">
+      <AppTable
+        :columns="shopColumns"
+        :data="shops"
+        :pagination="pagination"
+        :loading="loading"
+        :error="loadError"
+        @retry="load"
+        @page-change="handlePageChange"
+      >
         <template #status="{ row }">
           <el-tag :type="statusType(row.status)">{{ statusMap[row.status] }}</el-tag>
         </template>
@@ -31,6 +39,23 @@
             >拒绝</el-button
           >
           <el-button size="small" type="warning" @click="showLevelDialog(row)">调级</el-button>
+          <el-button
+            v-if="row.status === 1"
+            size="small"
+            type="danger"
+            plain
+            :loading="statusSubmitting && statusTargetId === row.id"
+            @click="toggleStatus(row, 3)"
+            >冻结</el-button
+          >
+          <el-button
+            v-else-if="row.status === 3"
+            size="small"
+            type="success"
+            :loading="statusSubmitting && statusTargetId === row.id"
+            @click="toggleStatus(row, 1)"
+            >解冻</el-button
+          >
         </template>
       </AppTable>
     </el-card>
@@ -71,6 +96,8 @@ const auditLoading = ref(false)
 const auditingId = ref(null)
 const auditApproved = ref(null)
 const levelSubmitting = ref(false)
+const statusSubmitting = ref(false)
+const statusTargetId = ref(null)
 const loading = ref(false)
 const loadError = ref(false)
 
@@ -82,7 +109,7 @@ const shopColumns = [
   { label: '状态', slot: 'status', width: 120 },
   { label: '等级', slot: 'level', width: 140 },
   { prop: 'createTime', label: '申请时间', width: 180 },
-  { label: '操作', slot: 'action', width: 220, fixed: 'right' }
+  { label: '操作', slot: 'action', width: 280, fixed: 'right' }
 ]
 
 const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageSize.value, total: total.value }))
@@ -152,6 +179,32 @@ async function audit(row, approved) {
     auditLoading.value = false
     auditingId.value = null
     auditApproved.value = null
+  }
+}
+
+async function toggleStatus(row, target) {
+  if (statusSubmitting.value) return
+  const action = target === 3 ? '冻结' : '解冻'
+  const tip =
+    target === 3
+      ? `确认冻结店铺「${row.name}」？冻结后消费者不可见/购买其商品，商家仅可处理存量订单履约、退款和统计，直至解冻。`
+      : `确认解冻店铺「${row.name}」并恢复正常营业？`
+  try {
+    await ElMessageBox.confirm(tip, `${action}店铺`, { type: 'warning' })
+  } catch {
+    return
+  }
+  statusSubmitting.value = true
+  statusTargetId.value = row.id
+  try {
+    await request.updateShopStatus(row.id, { status: target })
+    ElMessage.success(`${action}成功`)
+    await load()
+  } catch {
+    // 错误提示由拦截器统一弹出
+  } finally {
+    statusSubmitting.value = false
+    statusTargetId.value = null
   }
 }
 

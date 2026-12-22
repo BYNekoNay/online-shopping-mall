@@ -72,15 +72,16 @@ const payResult = ref(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 let loadSeq = 0
-// #25 L-4：支付超时倒计时（默认 30 分钟，按订单 createTime 计算）
+// #25 L-4：支付超时倒计时（读取 order.timeout.minutes 配置，失败时回退 30 分钟）
 const nowMs = ref(Date.now())
+const orderTimeoutMs = ref(30 * 60 * 1000)
 let countdownTimer = null
 let autoRefreshedForTimeout = false
 const remainingSeconds = computed(() => {
   if (Number(orderDetail.value?.status) !== 0 || !orderDetail.value?.createTime) return null
   const created = new Date(String(orderDetail.value.createTime).replace(' ', 'T')).getTime()
   if (!Number.isFinite(created)) return null
-  return Math.max(0, Math.floor((created + 30 * 60 * 1000 - nowMs.value) / 1000))
+  return Math.max(0, Math.floor((created + orderTimeoutMs.value - nowMs.value) / 1000))
 })
 const countdownText = computed(() => {
   const sec = remainingSeconds.value || 0
@@ -109,7 +110,19 @@ async function loadOrder(id) {
   }
 }
 
-onMounted(() => {
+async function loadTimeoutConfig() {
+  try {
+    const minutes = Number(await request.getOrderTimeoutConfig())
+    if (Number.isFinite(minutes) && minutes > 0) {
+      orderTimeoutMs.value = minutes * 60 * 1000
+    }
+  } catch {
+    // 配置读取失败保留默认 30 分钟
+  }
+}
+
+onMounted(async () => {
+  await loadTimeoutConfig()
   loadOrder(route.params.id)
   countdownTimer = setInterval(() => {
     nowMs.value = Date.now()
@@ -139,7 +152,6 @@ const statusGuardText = computed(() => {
   const map = {
     1: '该订单已支付，无需重复支付',
     2: '该订单已发货，无需支付',
-    3: '该订单已收货，无需支付',
     4: '该订单已收货，无需支付',
     5: '该订单已取消，无法支付',
     6: '该订单退款中，无法支付',

@@ -2,7 +2,13 @@
   <div class="merchant-refunds">
     <el-card>
       <h3>售后处理</h3>
-      <el-alert v-if="loadError" title="退款申请加载失败，请重试" type="error" :closable="false" style="margin-top: 12px">
+      <el-alert
+        v-if="loadError"
+        title="退款申请加载失败，请重试"
+        type="error"
+        :closable="false"
+        style="margin-top: 12px"
+      >
         <el-button size="small" type="primary" @click="loadRefunds">重试</el-button>
       </el-alert>
       <el-table v-else v-loading="loading" :data="refunds" style="width: 100%; margin-top: 15px">
@@ -42,9 +48,7 @@
         </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
-            <el-tag
-              :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : 'danger'"
-            >
+            <el-tag :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : 'danger'">
               {{ statusMap[row.status] }}
             </el-tag>
           </template>
@@ -87,7 +91,10 @@
               ¥{{ currentRefund.orderPayAmount != null ? currentRefund.orderPayAmount : '-' }}
             </el-descriptions-item>
             <el-descriptions-item label="申请商品">
-              {{ currentRefund.productName || (currentRefund.orderItemId ? `商品 #${currentRefund.orderItemId}` : '整单退款') }}
+              {{
+                currentRefund.productName ||
+                (currentRefund.orderItemId ? `商品 #${currentRefund.orderItemId}` : '整单退款')
+              }}
             </el-descriptions-item>
             <el-descriptions-item v-if="currentRefund.specText" label="规格">
               {{ currentRefund.specText }}
@@ -98,9 +105,7 @@
             <el-descriptions-item label="申请数量">
               {{ currentRefund.quantity || currentRefund.orderItemQuantity || '-' }}
             </el-descriptions-item>
-            <el-descriptions-item label="退款金额">
-              ¥{{ currentRefund.amount }}
-            </el-descriptions-item>
+            <el-descriptions-item label="退款金额"> ¥{{ currentRefund.amount }} </el-descriptions-item>
             <el-descriptions-item label="申请原因">
               {{ currentRefund.reason }}
             </el-descriptions-item>

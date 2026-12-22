@@ -41,9 +41,9 @@ public class JwtUtil {
 
     public String generateToken(Long userId, int role) {
         long now = System.currentTimeMillis();
-        long ttl = (expireSeconds > 0 && accessExpireSeconds > 0)
-                ? Math.min(expireSeconds, accessExpireSeconds)
-                : expireSeconds;
+        // #30 #9：access-expire-seconds 误配 <=0 时回退默认 1800 秒，禁止回退到 7 天
+        long accessTtl = accessExpireSeconds > 0 ? accessExpireSeconds : 1800L;
+        long ttl = expireSeconds > 0 ? Math.min(expireSeconds, accessTtl) : accessTtl;
         return Jwts.builder()
                 .setSubject(String.valueOf(userId))
                 .claim("role", role)

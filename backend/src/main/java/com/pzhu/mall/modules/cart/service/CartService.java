@@ -42,6 +42,10 @@ public class CartService {
     @Resource
     private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
 
+    /** #23：分类禁用/删除时购物车行标记失效 */
+    @Resource
+    private com.pzhu.mall.modules.product.mapper.CategoryMapper categoryMapper;
+
     /** #17：加购成功记录行为 type=5，供转化漏斗统计（测试环境可为 null） */
     @Resource
     private com.pzhu.mall.modules.behavior.service.BehaviorService behaviorService;
@@ -67,7 +71,10 @@ public class CartService {
                     .map(Cart::getProductId)
                     .collect(Collectors.toSet());
             List<Product> products = productMapper.selectBatchIdsIncludeDeleted(productIds);
-            Map<Long, Product> productMap = products == null ? new HashMap<>() : products.stream()
+            if (products == null) {
+                products = java.util.Collections.emptyList();
+            }
+            Map<Long, Product> productMap = products.stream()
                     .collect(Collectors.toMap(Product::getId, p -> p));
 
             Set<Long> skuIds = items.stream()
@@ -88,12 +95,37 @@ public class CartService {
                     .collect(Collectors.toSet());
             Map<Long, String> shopNameMap = new HashMap<>();
             Map<Long, Integer> shopStatusMap = new HashMap<>();
+            Set<Long> missingShopIds = new HashSet<>();
             if (!shopIds.isEmpty()) {
                 List<com.pzhu.mall.modules.shop.entity.Shop> shops = shopMapper.selectBatchIds(shopIds);
                 if (shops != null) {
+                    Set<Long> foundShopIds = new HashSet<>();
                     for (com.pzhu.mall.modules.shop.entity.Shop s : shops) {
+                        foundShopIds.add(s.getId());
                         shopNameMap.put(s.getId(), s.getName());
-                        shopStatusMap.put(s.getId(), s.getStatus());
+                        boolean shopValid = (s.getIsDeleted() == null || s.getIsDeleted() == 0)
+                                && Integer.valueOf(1).equals(s.getStatus());
+                        shopStatusMap.put(s.getId(), shopValid ? 1 : 0);
+                    }
+                    for (Long sid : shopIds) {
+                        if (!foundShopIds.contains(sid)) {
+                            missingShopIds.add(sid);
+                        }
+                    }
+                }
+            }
+
+            // #23：批量加载商品分类，分类禁用/删除时购物车行标记失效
+            Set<Long> categoryIds = products.stream()
+                    .map(Product::getCategoryId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            Map<Long, com.pzhu.mall.modules.product.entity.Category> categoryMap = new HashMap<>();
+            if (!categoryIds.isEmpty() && categoryMapper != null) {
+                List<com.pzhu.mall.modules.product.entity.Category> categories = categoryMapper.selectBatchIds(categoryIds);
+                if (categories != null) {
+                    for (com.pzhu.mall.modules.product.entity.Category c : categories) {
+                        categoryMap.put(c.getId(), c);
                     }
                 }
             }
@@ -140,11 +172,23 @@ public class CartService {
             } else if (ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
                 available = false;
                 reason = "商品已下架";
+            } else if (product.getShopId() != null && missingShopIds.contains(product.getShopId())) {
+                available = false;
+                reason = "店铺已失效";
             } else if (product.getShopId() != null && shopStatusMap.containsKey(product.getShopId())) {
                 Integer shopStatus = shopStatusMap.get(product.getShopId());
-                if (shopStatus != null && shopStatus != 1) {
+                if (shopStatus == null || shopStatus != 1) {
                     available = false;
                     reason = "店铺已冻结或停业";
+                }
+            }
+            if (available && product.getCategoryId() != null && !categoryMap.isEmpty()) {
+                com.pzhu.mall.modules.product.entity.Category category = categoryMap.get(product.getCategoryId());
+                if (category == null
+                        || (category.getIsDeleted() != null && category.getIsDeleted() == 1)
+                        || !Integer.valueOf(1).equals(category.getStatus())) {
+                    available = false;
+                    reason = "商品分类已下架";
                 }
             }
 
@@ -167,8 +211,8 @@ public class CartService {
             }
             vo.setAvailable(available);
             vo.setAvailableReason(reason);
-            // 失效行不参与结算：返回选中态 0，前端勾选框同步禁用
-            if (!available) {
+            // #23：失效行或库存不足行不参与结算：返回选中态 0，前端勾选框同步禁用
+            if (!available || !Boolean.TRUE.equals(vo.getStockEnough())) {
                 vo.setSelected(0);
             }
             voList.add(vo);

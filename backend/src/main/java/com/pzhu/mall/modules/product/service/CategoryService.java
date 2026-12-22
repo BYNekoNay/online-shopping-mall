@@ -22,11 +22,11 @@ public class CategoryService {
     private CategoryMapper categoryMapper;
 
     /**
-     * 获取分类树。
+     * 获取消费者分类树（仅 status=1 的分类，禁用一级分类时其子分类一并隐藏）。
      */
     public List<CategoryVO> listTree() {
         LambdaQueryWrapper<Category> qw = new LambdaQueryWrapper<>();
-        qw.eq(Category::getIsDeleted, 0).orderByAsc(Category::getSort);
+        qw.eq(Category::getIsDeleted, 0).eq(Category::getStatus, 1).orderByAsc(Category::getSort);
         List<Category> all = categoryMapper.selectList(qw);
 
         // 第7批 P2-11：parentId 可能为 null，用空安全比较避免拆箱 NPE

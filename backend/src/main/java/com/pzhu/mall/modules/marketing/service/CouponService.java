@@ -64,10 +64,11 @@ public class CouponService {
                 && !user.getCreateTime().isBefore(now.minusDays(newcomerDays))) {
             return true;
         }
+        // #30 #10：已支付历史含全额退款(status=7)，防全退后再次领取新人券
         Long paidOrders = orderMapper.selectCount(
                 new LambdaQueryWrapper<Order>()
                         .eq(Order::getUserId, userId)
-                        .in(Order::getStatus, 1, 2, 4, 6)
+                        .in(Order::getStatus, 1, 2, 4, 6, 7)
         );
         return paidOrders == null || paidOrders == 0;
     }

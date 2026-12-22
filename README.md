@@ -47,7 +47,16 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-启动完成后访问 `http://localhost`。`nginx` 服务会通过 `frontend/Dockerfile` 自动完成前端 `npm ci + npm run build`，无需手动构建 `frontend/dist`。
+启动完成后访问 `http://localhost`（管理端 `/admin`，默认管理员 `admin / Admin@2026`）。
+`nginx` 服务会通过 `frontend/Dockerfile` 自动完成前端 `npm ci + npm run build`，无需手动构建 `frontend/dist`。
+
+> **演示数据说明（#26）**：`docker-compose.yml` 的 MySQL 初始化仅自动导入 V1 表结构与 `scripts/init-data.sql`（基础管理员、测试用户、配置、券模板、物流与积分商品），不包含完整商家/商品/订单演示数据。首次启动后如需答辩完整数据集，请在 Git Bash / WSL 中执行：
+>
+> ```bash
+> MYSQL_ROOT_PASSWORD=<与 .env 中一致> ./scripts/reset-demo.sh
+> ```
+>
+> 脚本会重建 `mall` 库并导入 `backend/scripts/seed-test-data.sql`（完整三端账号、5 家店铺、商品/SKU、订单、行为与推荐结果）。默认 `.env.example` 中的密码不是 `root123`，因此必须显式传入 `MYSQL_ROOT_PASSWORD`。
 
 > 说明：`backend` 服务默认拉取 `${BACKEND_IMAGE:-ghcr.io/bynekonay/online-shopping-mall-backend:latest}`；如需本地从源码构建，可将 `backend` 服务配置改为：
 
@@ -60,12 +69,21 @@ docker compose up -d --build
 ### 方式二：本地开发
 
 1. 启动 MySQL 8.0 与 Redis 7，依次导入 `backend/src/main/resources/sql/V1__init_schema.sql` 与 `backend/scripts/seed-test-data.sql`（完整演示数据）。如需重新生成数据与图片，执行 `python scripts/generate_seed_data.py`、`python scripts/generate_images.py`。
-2. 后端：
+2. 后端（默认连接 `localhost:3306/mall`，数据库密码默认 `123456`，可用环境变量 `DB_PASSWORD` 覆盖）：
 
 ```bash
 cd backend
+export DB_PASSWORD=123456   # Windows PowerShell: $env:DB_PASSWORD='123456'
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 # 生产环境请改用 prod profile，并设置环境变量 JWT_SECRET（至少 32 字节随机串）与 DB_PASSWORD
+```
+
+3. 前端（开发服务器启动后访问 `http://localhost:5173`，接口代理到 `http://localhost:8080`）：
+
+```bash
+cd frontend
+npm install
+npm run dev
 ```
 
 ### 测试与质量门禁
@@ -73,21 +91,15 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 与 CI（`.github/workflows/ci.yml`）一致的本地自检：
 
 ```bash
-# 后端：786 项测试 + Checkstyle + SpotBugs（failOnError=true，缺陷清零后收紧）
+# 后端：全量单测 + Checkstyle + SpotBugs（failOnError=true）
 cd backend && mvn verify
-# 前端：lint → 格式检查 → 单元测试（17 文件 / 70 用例）→ 构建
+# 前端：lint → 格式检查 → 单元测试 → 构建
 cd frontend && npm run lint && npm run format:check && npm test && npm run build
 ```
 
-后端 HTTP 全链路集成测试（`FullChainIntegrationTest`，TC01–TC10 三端闭环）需真实 MySQL+Redis：建库 `mall_test` 导入 V1..V6 与演示种子后运行 `mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true`（未传该参数时自动跳过，CI 不依赖外部基础设施）；服务级主链路由 `MainChainIntegrationTest` 覆盖。前端另有 API 契约测试（`frontend/api-tests/`，`npm run test:api`，95 项）与 Playwright E2E（`frontend/e2e/`，`npm run test:e2e`），需先启动后端与演示数据后运行。
+后端 HTTP 全链路集成测试（`FullChainIntegrationTest`，TC01–TC10 三端闭环）需真实 MySQL+Redis：建库 `mall_test` 导入 V1 与演示种子后运行 `mvn test -Dtest=FullChainIntegrationTest -Dfullchain.enabled=true`（未传该参数时自动跳过，CI 不依赖外部基础设施）；服务级主链路由 `MainChainIntegrationTest` 覆盖。前端另有 API 契约测试（`frontend/api-tests/`，`npm run test:api`，95 项）与 Playwright E2E（`frontend/e2e/`，`npm run test:e2e`），需先启动后端与演示数据后运行。
 
-3. 前端：
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
+> 安全取舍（#30 S-2）：营业执照上传图与商品图共用 `/uploads/**` 静态映射（文件名为服务端 UUID，不可枚举）；演示/毕设场景以“不可枚举 + 上传接口需登录/角色校验”控制访问，未对静态图增加逐次鉴权以免破坏前端 `<img>` 加载。生产环境建议将该目录迁移至私有对象存储并签发短时签名 URL。
 
 ## 默认测试账号
 
@@ -132,12 +144,12 @@ python scripts/evaluate_recommend.py --md-out docs/eval-output.md  # 结果另�
 
 | 算法 | P@10 | R@10 | F1@10 | NDCG@10 | Coverage | 长尾覆盖率 | 最大类目占比 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Popularity（纯热门基准） | 0.0265 | 0.1324 | 0.0441 | 0.0758 | 0.3137 | 0.1463 | 0.2059 |
-| UserCF（纯用户协同过滤） | 0.1412 | 0.7010 | 0.2349 | 0.5377 | 0.9804 | 0.9756 | 0.2588 |
-| ItemCF（纯物品协同过滤） | 0.1500 | 0.7402 | 0.2492 | 0.5443 | 1.0000 | 1.0000 | 0.2559 |
-| Hybrid（UserCF+ItemCF 动态加权） | 0.1441 | 0.7108 | 0.2394 | 0.5383 | 1.0000 | 1.0000 | 0.2529 |
-| **Hybrid + IIF/IUF + 多样性重排（线上口径）** | 0.1412 | 0.6961 | 0.2345 | **0.5386** | 1.0000 | 1.0000 | **0.2529** |
+| Popularity（纯热门基准） | 0.0235 | 0.1176 | 0.0392 | 0.0827 | 0.2941 | 0.1220 | 0.2029 |
+| UserCF（纯用户协同过滤） | 0.1441 | 0.7206 | 0.2395 | 0.5208 | 0.9804 | 0.9756 | 0.2676 |
+| ItemCF（纯物品协同过滤） | 0.1500 | 0.7500 | 0.2493 | 0.4957 | 1.0000 | 1.0000 | 0.2706 |
+| Hybrid（UserCF+ItemCF 动态加权） | 0.1471 | 0.7353 | 0.2444 | 0.4917 | 1.0000 | 1.0000 | 0.2735 |
+| **Hybrid + IIF/IUF + 多样性重排（线上口径）** | 0.1471 | 0.7353 | 0.2444 | **0.5085** | 1.0000 | 1.0000 | **0.2706** |
 
-> 实测输出（34 个评估用户、899 条行为、Top-10）：改进版相对 Hybrid 基线 NDCG@10 +0.06%、最大类目占比持平、F1@10 -2.05%；
-> 相对纯热门基准 F1@10 约 5.3 倍，Coverage 由 0.3137 提升到 1.0000、长尾覆盖率由 0.1463 提升到 1.0000。
+> 实测输出（34 个评估用户、902 条行为、训练 598 条、Top-10）：改进版相对 Hybrid 基线 NDCG@10 +3.42%、最大类目占比下降 0.29 个百分点、F1@10 持平（0.2444）；
+> 相对纯热门基准 F1@10 约 6.2 倍，Coverage 由 0.2941 提升到 1.0000、长尾覆盖率由 0.1220 提升到 1.0000。
 > 完整 5 组基线 + 3 组消融实验与分群示例见 `docs/答辩演示手册.md` 第 4 节。

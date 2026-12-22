@@ -8,6 +8,13 @@
         </div>
       </div>
 
+      <el-alert
+        type="info"
+        :closable="false"
+        style="margin-bottom: 12px"
+        title="优惠券类商品兑换后自动发放到「我的优惠券」；实物类商品兑换后请凭兑换记录到平台服务台/联系管理员线下领取"
+      />
+
       <el-tabs v-model="activeTab">
         <el-tab-pane label="可兑换商品" name="goods">
           <el-row :gutter="16">
@@ -37,8 +44,9 @@
                 </div>
                 <div style="margin-top: 10px; font-weight: 500; font-size: 14px">{{ g.name }}</div>
                 <div style="color: #999; font-size: 12px; margin-top: 4px">{{ g.description || '暂无描述' }}</div>
-                <div style="margin-top: 6px" v-if="g.goodsType === 2">
-                  <el-tag size="small" type="warning">优惠券 · 兑换后自动发券</el-tag>
+                <div style="margin-top: 6px">
+                  <el-tag size="small" type="warning" v-if="g.goodsType === 2">优惠券 · 兑换后自动发券</el-tag>
+                  <el-tag size="small" type="info" v-else>实物 · 兑换后线下领取</el-tag>
                 </div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px">
                   <span style="color: #e6a23c; font-weight: bold">{{ g.pointsCost }} 积分</span>
@@ -167,7 +175,11 @@ function requestIdFor(goodsId) {
 async function exchange(goods) {
   if (exchangingId.value) return
   try {
-    await ElMessageBox.confirm(`确认用 ${goods.pointsCost} 积分兑换「${goods.name}」？`, '积分兑换', {
+    const tip =
+      goods.goodsType === 2
+        ? `确认用 ${goods.pointsCost} 积分兑换「${goods.name}」？兑换后优惠券自动发放到「我的优惠券」。`
+        : `确认用 ${goods.pointsCost} 积分兑换「${goods.name}」？实物商品兑换后请凭兑换记录线下领取。`
+    await ElMessageBox.confirm(tip, '积分兑换', {
       type: 'warning'
     })
     exchangingId.value = goods.id

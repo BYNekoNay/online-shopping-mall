@@ -54,7 +54,6 @@ public class FreightTemplateController {
     @RequireRole(2)
     @PostMapping("/merchant/freight-templates")
     public Result<Void> merchantSave(@org.springframework.validation.annotation.Validated @RequestBody FreightTemplateDTO dto) {
-        if (idempotencyService != null) idempotencyService.check("freight-template", com.pzhu.mall.security.LoginUserContext.getCurrentUserId());
         // #25 L-9：金额最多两位小数，拒绝超精度入参
         requireMoneyScale(dto.getDefaultFee(), "默认运费");
         requireMoneyScale(dto.getFreeShippingThreshold(), "包邮门槛");
@@ -64,8 +63,13 @@ public class FreightTemplateController {
         if (dto.getFreeShippingThreshold() != null && dto.getFreeShippingThreshold().compareTo(java.math.BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "包邮门槛不能为负数");
         }
+        Long uid = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
         Long shopId = getShopId();
+        // #25 N-05：校验通过后再占用幂等键，保存失败释放
+        if (idempotencyService != null) idempotencyService.check("freight-template", uid);
         // H-05 修复：使用 DTO 接收并强制绑定当前店铺，防止传入他人模板 ID 覆盖其运费模板（IDOR）
+        boolean ok = false;
+        try {
         FreightTemplate template = new FreightTemplate();
         template.setName(dto.getName());
         template.setRegionRuleJson(dto.getRegionRuleJson());
@@ -78,10 +82,29 @@ public class FreightTemplateController {
             if (existing == null || !shopId.equals(existing.getShopId())) {
                 throw new BusinessException(ErrorCode.NOT_FOUND);
             }
-            template.setId(dto.getId());
+            // #25 L-2：显式列级更新，freeShippingThreshold=null 必须写回 NULL（updateById 会忽略 null 导致清不掉旧门槛）
+            var uw = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<FreightTemplate>()
+                    .set(FreightTemplate::getName, dto.getName())
+                    .set(FreightTemplate::getRegionRuleJson, dto.getRegionRuleJson())
+                    .set(FreightTemplate::getDefaultFee, dto.getDefaultFee())
+                    .eq(FreightTemplate::getId, dto.getId())
+                    .eq(FreightTemplate::getShopId, shopId)
+                    .eq(FreightTemplate::getIsDeleted, 0);
+            if (dto.getFreeShippingThreshold() == null) {
+                uw.setSql("free_shipping_threshold = NULL");
+            } else {
+                uw.set(FreightTemplate::getFreeShippingThreshold, dto.getFreeShippingThreshold());
+            }
+            freightService.updateTemplate(uw);
+            ok = true;
+            return Result.success();
         }
         freightService.save(template);
-        return Result.success();
+            ok = true;
+            return Result.success();
+        } finally {
+            if (!ok && idempotencyService != null) idempotencyService.release("freight-template", uid);
+        }
     }
 
     @Operation(summary = "计算运费")

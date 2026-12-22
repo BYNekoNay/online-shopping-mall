@@ -36,16 +36,20 @@ class JwtUtilTest {
 
     @Test
     void parseToken_expired_returnsTrue() throws Exception {
-        var field = JwtUtil.class.getDeclaredField("expireSeconds");
-        field.setAccessible(true);
-        field.set(jwtUtil, -1L);
-
-        String token = jwtUtil.generateToken(100L, 1);
-
+        // #30：expire-seconds<=0 已改为回退默认时长（禁止误配签发永久/长时令牌），
+        // 过期场景直接用已过期时间构造令牌验证解析逻辑。
         var keyField = JwtUtil.class.getDeclaredField("key");
         keyField.setAccessible(true);
-        keyField.set(jwtUtil, io.jsonwebtoken.security.Keys.hmacShaKeyFor(
-                "test-secret-key-for-unit-test-only-1234567890".getBytes()));
+        var key = io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                "test-secret-key-for-unit-test-only-1234567890".getBytes());
+        long now = System.currentTimeMillis();
+        String token = io.jsonwebtoken.Jwts.builder()
+                .setSubject("100")
+                .claim("role", 1)
+                .setIssuedAt(new java.util.Date(now - 7_200_000L))
+                .setExpiration(new java.util.Date(now - 3_600_000L))
+                .signWith(key, io.jsonwebtoken.SignatureAlgorithm.HS256)
+                .compact();
 
         assertTrue(jwtUtil.isExpired(token));
     }

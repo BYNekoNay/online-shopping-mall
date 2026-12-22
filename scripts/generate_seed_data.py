@@ -627,7 +627,8 @@ def build():
         active_price_promos.append((p[4], float(rule.get('threshold', 0)), float(rule.get('reduce', 0))))
 
     # ---------------- 订单 ----------------
-    status_plan = ([0] * 4 + [1] * 6 + [2] * 8 + [3] * 8 + [4] * 16 + [5] * 5 + [6] * 3 + [7] * 2)
+    # #21：状态 3 已废弃，原 [3]*8 订单并入已完成(4)；不再生成非法状态
+    status_plan = ([0] * 4 + [1] * 6 + [2] * 8 + [4] * 24 + [5] * 5 + [6] * 3 + [7] * 2)
     random.shuffle(status_plan)
     order_users = [uid for uid in consumer_ids if special_of[uid] != 'new' and special_of[uid] != 'cold']
 
@@ -684,15 +685,35 @@ def build():
             prod = product_by_id[pid]
             sid = random.choice(skus_of_product[pid])
             sku_price = next(s[3] for s in sku_rows if s[0] == sid)
+            sku_spec = next(s[2] for s in sku_rows if s[0] == sid)
             qty = random.randint(1, 3)
             item_id += 1
             goods += float(sku_price) * qty
             items.append({
                 'id': item_id, 'order_id': order_id, 'product_id': pid, 'sku_id': sid,
+                'spec': sku_spec,
                 'name': prod[3], 'image': '/images/p%d.jpg' % pid,
                 'price': float(sku_price), 'quantity': qty, 'is_gift': 0,
                 'create': create_expr,
             })
+        # #21：满赠活动与 OrderGroupProcessor 对齐——满 199 赠 1 件礼品行（is_gift=1，单价 0）
+        for p in promotions:
+            if p[7] != 1 or p[1] != 3:
+                continue
+            rule = json.loads(p[2])
+            if p[4] == shop_id and goods >= float(rule.get('threshold', 0)):
+                gp = int(rule['giftProductId'])
+                gs = int(rule['giftSkuId'])
+                gqty = int(rule.get('giftQuantity', 1))
+                gspec = next((s[2] for s in sku_rows if s[0] == gs), None)
+                item_id += 1
+                items.append({
+                    'id': item_id, 'order_id': order_id, 'product_id': gp, 'sku_id': gs,
+                    'spec': gspec, 'name': product_by_id[gp][3],
+                    'image': '/images/p%d.jpg' % gp,
+                    'price': 0.0, 'quantity': gqty, 'is_gift': 1,
+                    'create': create_expr,
+                })
         addr = addr_of_user[uid]
         # #21：运费按店铺运费模板（满额门槛 + 收货省份大区价）计算
         prov_name = addr[4]
@@ -817,6 +838,8 @@ def build():
         # 购买行为（已支付订单）
         if paid and status != 7:
             for it in items:
+                if it['is_gift']:
+                    continue
                 # P2 对齐线上 BehaviorService/RecommendCalculateService 权重口径：购买=5.00
                 behaviors.append((uid, it['product_id'], 3, 5.00, create_expr))
 
@@ -1273,10 +1296,11 @@ def build():
 
     # 订单明细
     w('-- 10. 订单明细')
-    w('INSERT INTO `order_item` (`id`, `order_id`, `product_id`, `sku_id`, `product_name_snapshot`,')
+    w('INSERT INTO `order_item` (`id`, `order_id`, `product_id`, `sku_id`, `spec_snapshot`, `product_name_snapshot`,')
     w('  `product_image_snapshot`, `price`, `quantity`, `is_gift`, `create_time`) VALUES')
-    w(',\n'.join('  (%d, %d, %d, %d, %s, %s, %s, %d, %d, %s)'
-                 % (it['id'], it['order_id'], it['product_id'], it['sku_id'], q(it['name']),
+    w(',\n'.join('  (%d, %d, %d, %d, %s, %s, %s, %s, %d, %d, %s)'
+                 % (it['id'], it['order_id'], it['product_id'], it['sku_id'], q(it['spec']),
+                    q(it['name']),
                     q(it['image']), money(it['price']), it['quantity'], it['is_gift'], it['create'])
                  for it in order_items) + ';')
     w('')

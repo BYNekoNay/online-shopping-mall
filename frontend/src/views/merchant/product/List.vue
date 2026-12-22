@@ -55,7 +55,13 @@
       <el-alert v-if="loadError" title="商品加载失败，请重试" type="error" :closable="false" style="margin-top: 12px">
         <el-button size="small" type="primary" @click="loadProducts">重试</el-button>
       </el-alert>
-      <el-table v-else v-loading="loading" :data="products" style="width: 100%; margin-top: 15px" @selection-change="handleSelectionChange">
+      <el-table
+        v-else
+        v-loading="loading"
+        :data="products"
+        style="width: 100%; margin-top: 15px"
+        @selection-change="handleSelectionChange"
+      >
         <el-table-column type="selection" width="55" />
         <!-- 缺陷 2 修复：API 创建商品 images 可能是 JSON 数组字符串 / 逗号分隔字符串 / 数组，
              任何形态都安全取首图；detail / skus 在列表页不渲染但已做容错避免上游错误传递 -->

@@ -47,6 +47,11 @@ export default [
     })
   },
   {
+    url: '/api/user/password',
+    method: 'put',
+    response: () => ({ code: 0, message: 'success', data: null })
+  },
+  {
     url: '/api/user/addresses',
     method: 'get',
     response: () => ({

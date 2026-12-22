@@ -337,7 +337,7 @@ public class RefundService {
                 log.warn("[退款] 历史单 status=7 但已有评价，已自愈还原为 4 orderId={}", latest.getId());
             }
         } catch (Exception e) {
-            log.warn("[退款] 订单状态自愈失败 orderId={}", order != null ? order.getId() : null, e);
+            log.warn("[退款] 订单状态自愈失败 orderId={}", order.getId(), e);
         }
     }
 
@@ -631,11 +631,6 @@ public class RefundService {
         if (nonGiftItems.isEmpty()) {
             return false;
         }
-        List<Refund> approvedRefunds = refundMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Refund>()
-                        .eq(Refund::getOrderId, orderId)
-                        .eq(Refund::getStatus, 1)
-        );
         // #16：其他非赠品行必须"已退数量 = 行数量"才算全部退完（不能只看是否有退款记录）
         for (OrderItem i : nonGiftItems) {
             if (i.getId() == null || i.getId().equals(item.getId())) continue;

@@ -51,8 +51,9 @@
             <el-option v-for="s in shops" :key="s.id" :label="`${s.name}（ID: ${s.id}）`" :value="s.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="满减门槛" required>
-          <el-input-number v-model="form.threshold" :min="0.01" :step="10" :precision="2" />
+        <el-form-item label="使用门槛" required>
+          <el-input-number v-model="form.threshold" :min="0" :step="10" :precision="2" />
+          <span class="rate-hint">0 表示无门槛</span>
         </el-form-item>
         <el-form-item label="优惠方式">
           <el-radio-group v-model="form.ruleMode">
@@ -216,13 +217,21 @@ async function submit() {
     ElMessage.warning('有效期结束时间必须晚于开始时间')
     return
   }
-  if (!(Number(form.value.threshold) > 0)) {
-    ElMessage.warning('使用门槛必须大于 0')
+  if (!Number.isFinite(Number(form.value.threshold)) || Number(form.value.threshold) < 0) {
+    ElMessage.warning('使用门槛不能小于 0（0 表示无门槛）')
     return
   }
-  if (form.value.ruleMode === 'reduce' && !(Number(form.value.discount) > 0)) {
-    ElMessage.warning('减免金额必须大于 0')
-    return
+  if (form.value.ruleMode === 'reduce') {
+    const threshold = Number(form.value.threshold || 0)
+    const discount = Number(form.value.discount)
+    if (!(discount > 0)) {
+      ElMessage.warning('减免金额必须大于 0')
+      return
+    }
+    if (threshold > 0 && discount >= threshold) {
+      ElMessage.warning('减免金额必须小于使用门槛')
+      return
+    }
   }
   if (form.value.ruleMode === 'rate') {
     const rate = Number(form.value.rate)

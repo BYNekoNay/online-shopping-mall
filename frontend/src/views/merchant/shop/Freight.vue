@@ -19,7 +19,12 @@
           <el-input-number v-model="form.defaultFee" :min="0" :step="0.5" />
         </el-form-item>
         <el-form-item label="包邮门槛">
-          <el-input-number v-model="form.freeShippingThreshold" :min="0" :step="10" :value-on-clear="null" />
+          <div>
+            <el-input-number v-model="form.freeShippingThreshold" :min="0" :step="10" :value-on-clear="null" />
+            <div class="hint">
+              清空 = 不设包邮门槛（永不免邮）；0 = 全场免邮。门槛与满赠/促销门槛均按优惠前商品金额判定。
+            </div>
+          </div>
         </el-form-item>
         <el-form-item>
           <!-- 审计修复（P1-4）：已有模板时带上 id 走更新，避免每次保存都新建重复记录 -->
@@ -115,10 +120,13 @@ async function saveTemplate() {
     ElMessage.warning('请填写模板名称')
     return
   }
+  const rawThreshold = form.value.freeShippingThreshold
   const threshold =
-    form.value.freeShippingThreshold === null || form.value.freeShippingThreshold === undefined
-      ? 0
-      : Number(form.value.freeShippingThreshold)
+    rawThreshold === null || rawThreshold === undefined || rawThreshold === '' ? null : Number(rawThreshold)
+  if (threshold !== null && (!Number.isFinite(threshold) || threshold < 0)) {
+    ElMessage.warning('包邮门槛不能小于 0；如需不设包邮门槛请清空输入')
+    return
+  }
   if (threshold === 0) {
     try {
       await ElMessageBox.confirm('包邮门槛为 0 表示所有订单免运费，确认保存？', '提示', { type: 'warning' })
@@ -171,3 +179,13 @@ async function doCalculateFreight() {
   }
 }
 </script>
+
+<style scoped>
+.hint {
+  width: 100%;
+  margin-top: 4px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.5;
+}
+</style>

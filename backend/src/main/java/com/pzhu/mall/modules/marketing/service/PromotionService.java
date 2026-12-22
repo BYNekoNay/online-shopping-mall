@@ -30,7 +30,9 @@ public class PromotionService {
     private com.pzhu.mall.modules.shop.mapper.ShopMapper shopMapper;
 
     /**
-     * 计算店铺促销折扣金额（取同类型最大优惠）。
+     * 计算店铺促销折扣金额（#14：同一店铺的限时折扣/满减/组合套餐互斥，全局仅取优惠金额最大的一项；
+     * 满赠 type=3 无金额减免，由 matchGift 独立判定，可与价格优惠同时享受）。
+     * 门槛与折扣基数均为优惠前商品金额（goodsAmount），与运费/优惠券门槛保持同一口径。
      */
     public BigDecimal calculateDiscount(Long shopId, BigDecimal goodsAmount) {
         List<Promotion> promotions = matchActive(shopId);
@@ -92,12 +94,12 @@ public class PromotionService {
                     }
                     yield BigDecimal.ZERO;
                 }
-                case 3 -> BigDecimal.ZERO; // 满赠：无金额减免，仅返回是否达到门槛
                 /*
-                 * #14：组合套餐(type=4)原实现无商品绑定，任意金额都会被封顶为套餐价，已下线；
+                 * 满赠(type=3)无金额减免，仅返回是否达到门槛；
+                 * #14：组合套餐(type=4)原实现无商品绑定，任意金额都会被封顶为套餐价，已下线，
                  * 保留类型枚举仅为兼容历史数据，计算恒返回 0。
                  */
-                case 4 -> BigDecimal.ZERO;
+                case 3, 4 -> BigDecimal.ZERO;
                 default -> BigDecimal.ZERO;
             };
         } catch (com.fasterxml.jackson.core.JsonProcessingException | ClassCastException e) {

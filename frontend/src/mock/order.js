@@ -2,6 +2,11 @@ import Mock from 'mockjs'
 
 export default [
   {
+    url: '/api/config/order-timeout',
+    method: 'get',
+    response: () => ({ code: 0, message: 'success', data: 30 })
+  },
+  {
     url: '/api/orders',
     method: 'get',
     response: () => ({

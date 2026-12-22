@@ -25,8 +25,11 @@ public class OrderItemVO {
     private Boolean reviewed;
     /** #16：该行剩余可退金额上限（按订单实付分摊并含尾差逻辑），前端退款弹窗直接使用 */
     private java.math.BigDecimal refundableAmount;
-    /** #18：该行是否已有审核通过的退款（发货清单不包含该行） */
+    /** #18：该行是否已全部退款 */
     private Boolean refunded;
+    /** #16：该行已审核通过的退款数量 / 剩余可退数量（详情接口回填，列表接口可为 null） */
+    private Integer refundedQuantity;
+    private Integer remainingQuantity;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -52,4 +55,8 @@ public class OrderItemVO {
     public void setRefunded(Boolean refunded) { this.refunded = refunded; }
     public java.math.BigDecimal getRefundableAmount() { return refundableAmount; }
     public void setRefundableAmount(java.math.BigDecimal refundableAmount) { this.refundableAmount = refundableAmount; }
+    public Integer getRefundedQuantity() { return refundedQuantity; }
+    public void setRefundedQuantity(Integer refundedQuantity) { this.refundedQuantity = refundedQuantity; }
+    public Integer getRemainingQuantity() { return remainingQuantity; }
+    public void setRemainingQuantity(Integer remainingQuantity) { this.remainingQuantity = remainingQuantity; }
 }

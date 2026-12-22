@@ -58,19 +58,11 @@
               >确认收货</el-button
             >
             <!-- R-1：申请退款（待发货1/已发货2/已完成4，与后端 RefundService 放行口径一致） -->
-            <el-button
-              v-if="[1, 2, 4].includes(order.status)"
-              type="warning"
-              plain
-              @click="openRefundDialog(order)"
+            <el-button v-if="[1, 2, 4].includes(order.status)" type="warning" plain @click="openRefundDialog(order)"
               >申请退款</el-button
             >
             <!-- 评价入口：已完成(4) 的订单可对商品逐项评价（逐项入口与"已评价"状态在订单详情页） -->
-            <el-button
-              v-if="order.status === 4"
-              type="primary"
-              plain
-              @click="$router.push(`/orders/${order.orderId}`)"
+            <el-button v-if="order.status === 4" type="primary" plain @click="$router.push(`/orders/${order.orderId}`)"
               >去评价</el-button
             >
             <el-button @click="$router.push(`/orders/${order.orderId}`)">查看详情</el-button>
@@ -150,7 +142,7 @@ const statusMap = {
   0: '待付款',
   1: '待发货',
   2: '已发货',
-    4: '已完成',
+  4: '已完成',
   5: '已取消',
   6: '退款中',
   7: '已退款'
@@ -419,7 +411,6 @@ onMounted(loadOrders)
 }
 .order-status.status-1,
 .order-status.status-2,
-.order-status.status-3,
 .order-status.status-6 {
   color: #d97706;
   background: #fffbeb;

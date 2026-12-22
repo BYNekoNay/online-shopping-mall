@@ -16,6 +16,10 @@ export function updateProfile(data) {
   return request.put('/user/profile', data)
 }
 
+export function changePassword(data) {
+  return request.put('/user/password', data)
+}
+
 export function getAddresses() {
   return request.get('/user/addresses')
 }
@@ -57,6 +61,7 @@ export default {
   register,
   getProfile,
   updateProfile,
+  changePassword,
   getAddresses,
   addAddress,
   updateAddress,

@@ -25,6 +25,27 @@ const service = axios.create({
   ]
 })
 
+// #25 N-05：同一进行中的 POST（同 URL + 同 body，双击/连点）复用同一 X-Request-Id；
+// 请求结束后清理，下一次独立操作生成新 ID，避免失败后永久占用。
+const pendingRequestIds = new Map()
+function buildPendingKey(config) {
+  let dataKey = ''
+  try {
+    dataKey = typeof config.data === 'string' ? config.data : JSON.stringify(config.data || null)
+  } catch {
+    dataKey = String(config.data || '')
+  }
+  return `${String(config.method || '').toLowerCase()}|${config.url || ''}|${dataKey}`
+}
+function clearPendingRequestId(config) {
+  if (config && config.__requestIdKey) {
+    const current = pendingRequestIds.get(config.__requestIdKey)
+    if (current && current === config.headers?.['X-Request-Id']) {
+      pendingRequestIds.delete(config.__requestIdKey)
+    }
+  }
+}
+
 service.interceptors.request.use((config) => {
   // M-24 修复：user 数据损坏时 JSON.parse 会抛异常导致所有请求失败，加容错
   let token = null
@@ -37,12 +58,18 @@ service.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
-  // #25 N-05：创建类 POST 自动附带幂等请求 ID（重试复用同一 config，不会重复生成）
+  // #25 N-05：创建类 POST 自动附带幂等请求 ID（双击复用同一 ID，重试不重复创建）
   if (String(config.method || '').toLowerCase() === 'post' && !config.headers['X-Request-Id']) {
-    const rid =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    const key = buildPendingKey(config)
+    let rid = pendingRequestIds.get(key)
+    if (!rid) {
+      rid =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      pendingRequestIds.set(key, rid)
+    }
+    config.__requestIdKey = key
     config.headers['X-Request-Id'] = rid
   }
   return config
@@ -141,16 +168,14 @@ function handleAuthExpired() {
   }
   if (router.currentRoute.value?.path !== '/login') {
     const current = router.currentRoute.value
-    const query =
-      current?.fullPath && current.fullPath !== '/login'
-        ? { redirect: current.fullPath }
-        : undefined
+    const query = current?.fullPath && current.fullPath !== '/login' ? { redirect: current.fullPath } : undefined
     router.push({ path: '/login', query })
   }
 }
 
 service.interceptors.response.use(
   (response) => {
+    clearPendingRequestId(response?.config)
     const body = response?.data
     // L-35 修复：静默通道——埋点等后台请求带 silent 标记，失败不弹 toast 打扰用户
     const silent = response?.config?.silent === true
@@ -188,6 +213,7 @@ service.interceptors.response.use(
     return data
   },
   (error) => {
+    clearPendingRequestId(error?.config)
     // L-35 修复：静默通道的网络/服务异常同样不弹 toast（登录失效跳转仍照常处理）
     const silent = error?.config?.silent === true
     if (error.response?.status === 401) {

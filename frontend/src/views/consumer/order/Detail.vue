@@ -84,13 +84,28 @@
       <el-card class="detail-card" shadow="never">
         <div class="amounts">
           <div class="amount-row">
-            <span>商品金额</span><span>¥{{ order.goodsAmount ?? Math.max(0, Number(order.totalAmount || 0) - Number(order.freightAmount || 0)).toFixed(2) }}</span>
+            <span>商品金额</span
+            ><span
+              >¥{{
+                order.goodsAmount ??
+                Math.max(0, Number(order.totalAmount || 0) - Number(order.freightAmount || 0)).toFixed(2)
+              }}</span
+            >
           </div>
           <div class="amount-row">
             <span>运费</span><span>¥{{ order.freightAmount }}</span>
           </div>
+          <div class="amount-row" v-if="Number(order.promotionDiscountAmount || 0) > 0">
+            <span>促销优惠</span><span class="discount">-¥{{ Number(order.promotionDiscountAmount).toFixed(2) }}</span>
+          </div>
+          <div class="amount-row" v-if="Number(order.couponDiscountAmount || 0) > 0">
+            <span>优惠券</span><span class="discount">-¥{{ Number(order.couponDiscountAmount).toFixed(2) }}</span>
+          </div>
+          <div class="amount-row" v-if="Number(order.pointsDeductAmount || 0) > 0">
+            <span>积分抵扣</span><span class="discount">-¥{{ Number(order.pointsDeductAmount).toFixed(2) }}</span>
+          </div>
           <div class="amount-row" v-if="order.discountAmount">
-            <span>优惠</span><span class="discount">-¥{{ order.discountAmount }}</span>
+            <span>优惠合计</span><span class="discount">-¥{{ order.discountAmount }}</span>
           </div>
           <div class="amount-row pay-amount">
             <span>实付金额</span><strong>¥{{ order.payAmount }}</strong>
@@ -209,10 +224,19 @@
                 <el-radio :value="2">退货退款</el-radio>
               </el-radio-group>
             </el-form-item>
+            <el-form-item v-if="refundForm.orderItemId !== WHOLE_ORDER" label="退款数量" required>
+              <el-input-number
+                v-model="refundForm.quantity"
+                :min="1"
+                :max="refundMaxQuantity"
+                :disabled="refundMaxQuantity <= 1"
+                style="width: 100%"
+              />
+            </el-form-item>
             <el-form-item label="退款金额" required>
               <el-input-number
                 v-model="refundForm.amount"
-                :min="0.01"
+                :min="0"
                 :max="refundMaxAmount"
                 :precision="2"
                 style="width: 100%"
@@ -256,7 +280,7 @@ const statusMap = {
   0: '待付款',
   1: '待发货',
   2: '已发货',
-    4: '已完成',
+  4: '已完成',
   5: '已取消',
   6: '退款中',
   7: '已退款'
@@ -441,14 +465,61 @@ const WHOLE_ORDER = 'ALL'
 const refundDialogVisible = ref(false)
 const refundSubmitting = ref(false)
 const refundableItems = ref([])
-const refundForm = ref({ orderItemId: null, type: 1, reason: '', amount: null })
+const refundForm = ref({ orderItemId: null, type: 1, reason: '', amount: null, quantity: 1 })
 const refundMaxAmount = ref(0)
+const refundMaxQuantity = ref(1)
+
+function remainingQtyOf(item) {
+  if (!item) return 0
+  if (item.remainingQuantity !== null && item.remainingQuantity !== undefined) {
+    return Math.max(0, Number(item.remainingQuantity))
+  }
+  return Math.max(0, Number(item.quantity || 0))
+}
+
+function calcLineRefundMax(item, qty) {
+  if (!item) return 0
+  const remaining = remainingQtyOf(item)
+  const base = Math.max(0, Number(item.refundableAmount ?? 0))
+  if (remaining <= 0) return 0
+  if (qty >= remaining) return base
+  return Math.floor((base * qty * 100) / remaining) / 100
+}
+
+function applyRefundQuantityLimit() {
+  const id = refundForm.value.orderItemId
+  if (!id || id === WHOLE_ORDER) {
+    refundMaxQuantity.value = 1
+    return
+  }
+  const item = refundableItems.value.find((i) => i.id === id)
+  if (!item) return
+  const remaining = remainingQtyOf(item)
+  refundMaxQuantity.value = Math.max(1, remaining)
+  if (!refundForm.value.quantity || refundForm.value.quantity < 1) {
+    refundForm.value.quantity = remaining
+  }
+  refundForm.value.quantity = Math.min(Number(refundForm.value.quantity), refundMaxQuantity.value)
+  refundMaxAmount.value = calcLineRefundMax(item, refundForm.value.quantity)
+  refundForm.value.amount = refundMaxAmount.value
+}
+
+watch(
+  () => refundForm.value.quantity,
+  () => {
+    const id = refundForm.value.orderItemId
+    if (!id || id === WHOLE_ORDER) return
+    const item = refundableItems.value.find((i) => i.id === id)
+    if (!item) return
+    const qty = Math.min(Math.max(1, Number(refundForm.value.quantity || 1)), remainingQtyOf(item))
+    refundMaxAmount.value = calcLineRefundMax(item, qty)
+    refundForm.value.amount = refundMaxAmount.value
+  }
+)
 
 function openRefundDialog() {
-  // #16：可退款商品：非赠品行且仍有剩余可退金额（已全部退款的行不展示）
-  refundableItems.value = (order.value.items || []).filter(
-    (i) => !i.isGift && !i.refunded && Number(i.refundableAmount ?? 1) > 0
-  )
+  // #16/S-8：可退款商品：非赠品行且仍有剩余数量（含 0 元订单，金额上限可为 0）
+  refundableItems.value = (order.value.items || []).filter((i) => !i.isGift && remainingQtyOf(i) > 0)
   const payAmount = Number(order.value.payAmount || 0)
   const remaining = Math.max(
     0,
@@ -458,22 +529,38 @@ function openRefundDialog() {
   if (first) {
     // 后端 OrderItemVO.refundableAmount：已按订单实付分摊 + 末行尾差计算，与申请校验同口径
     const maxAmount = Math.max(0, Number(first.refundableAmount ?? 0))
-    refundForm.value = { orderItemId: first.id, type: 1, reason: '', amount: maxAmount }
+    const remainingQty = Math.max(1, remainingQtyOf(first))
+    refundForm.value = {
+      orderItemId: first.id,
+      type: 1,
+      reason: '',
+      amount: maxAmount,
+      quantity: remainingQty
+    }
+    refundMaxQuantity.value = remainingQty
     refundMaxAmount.value = maxAmount
   } else {
     // 无可退商品行时退化为整单退款
-    refundForm.value = { orderItemId: WHOLE_ORDER, type: 1, reason: '', amount: remaining }
+    refundForm.value = {
+      orderItemId: WHOLE_ORDER,
+      type: 1,
+      reason: '',
+      amount: remaining,
+      quantity: 1
+    }
+    refundMaxQuantity.value = 1
     refundMaxAmount.value = remaining
   }
   refundDialogVisible.value = true
 }
 
-// 切换退款商品时重算可退金额上限（金额 ≤ 该行实付 且 ≤ 订单实付）
+// 切换退款商品时重算可退数量与金额上限（金额 ≤ 该行分摊上限 且 ≤ 订单实付）
 watch(
   () => refundForm.value.orderItemId,
   (id) => {
     if (!id) {
       refundMaxAmount.value = 0
+      refundMaxQuantity.value = 1
       return
     }
     if (id === WHOLE_ORDER) {
@@ -483,16 +570,18 @@ watch(
         0,
         Number(order.value.remainingRefundableAmount ?? payAmount - Number(order.value.refundedAmount || 0))
       )
+      refundMaxQuantity.value = 1
       refundMaxAmount.value = remaining
+      refundForm.value.quantity = 1
       refundForm.value.amount = remaining
       return
     }
     const item = refundableItems.value.find((i) => i.id === id)
     if (item) {
-      // #16：直接使用后端按分摊公式（含最后一行尾差）计算的剩余可退上限
-      const maxAmount = Math.max(0, Number(item.refundableAmount ?? 0))
-      refundMaxAmount.value = maxAmount
-      refundForm.value.amount = maxAmount
+      const maxQty = Math.max(1, remainingQtyOf(item))
+      refundMaxQuantity.value = maxQty
+      refundForm.value.quantity = maxQty
+      applyRefundQuantityLimit()
     }
   }
 )
@@ -503,12 +592,26 @@ async function submitRefund() {
     ElMessage.warning('请选择退款商品')
     return
   }
-  const amount = Number(refundForm.value.amount)
-  if (!amount || amount <= 0) {
+  const rawAmount = refundForm.value.amount
+  const amount = Number(rawAmount)
+  const allowZero = Number(refundMaxAmount.value || 0) <= 0
+  if (
+    rawAmount === null ||
+    rawAmount === undefined ||
+    rawAmount === '' ||
+    Number.isNaN(amount) ||
+    amount < 0 ||
+    (amount === 0 && !allowZero)
+  ) {
     ElMessage.warning('请输入正确的退款金额')
     return
   }
-  // 审计修复（P0-4）：按可退上限校验（min(该行金额, 订单实付)），避免提交后被后端拒绝
+  const quantity = isWholeOrder ? null : Math.floor(Number(refundForm.value.quantity || 0))
+  if (!isWholeOrder && (quantity < 1 || quantity > refundMaxQuantity.value)) {
+    ElMessage.warning(`退款数量必须在 1~${refundMaxQuantity.value} 之间`)
+    return
+  }
+  // 审计修复（P0-4）：按可退上限校验，避免提交后被后端拒绝
   if (amount > Number(refundMaxAmount.value || 0) + 0.001) {
     ElMessage.warning(`退款金额不能超过可退上限 ¥${Number(refundMaxAmount.value || 0).toFixed(2)}`)
     return
@@ -524,7 +627,8 @@ async function submitRefund() {
       orderItemId: isWholeOrder ? null : refundForm.value.orderItemId,
       type: refundForm.value.type,
       reason,
-      amount
+      amount,
+      quantity
     })
     ElMessage.success('退款申请已提交，等待商家处理')
     refundDialogVisible.value = false

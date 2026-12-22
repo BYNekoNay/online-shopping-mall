@@ -111,14 +111,10 @@ public class OrderGroupProcessor {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "商品数量必须大于0");
             }
             Product product = productMapper.selectById(item.getProductId());
-            // #22：禁用/已删除分类下商品禁止下单
-            if (product != null && product.getCategoryId() != null && categoryMapper != null) {
-                com.pzhu.mall.modules.product.entity.Category category =
-                        categoryMapper.selectById(product.getCategoryId());
-                if (category != null && (Integer.valueOf(1).equals(category.getIsDeleted())
-                        || !Integer.valueOf(1).equals(category.getStatus()))) {
-                    throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER, "该商品所属分类已停用");
-                }
+            // #22：禁用/已删除分类（含父级分类禁用）下商品禁止下单
+            if (product != null && product.getCategoryId() != null && categoryMapper != null
+                    && !isCategoryEnabled(product.getCategoryId())) {
+                throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER, "该商品所属分类已停用");
             }
             Sku sku = item.getSkuId() != null ? skuMapper.selectById(item.getSkuId()) : null;
             // C-1 修复：计价前校验 SKU 与商品的绑定关系（纵深防御，此处是单价最终决定点）。
@@ -218,10 +214,12 @@ public class OrderGroupProcessor {
             }
         }
 
+        // #14 口径（方案 B，经确认）：运费、满赠门槛、满减/折扣门槛与优惠券门槛均以「优惠前商品金额」goodsAmount 判定；
+        // 同一店铺多个价格促销互斥取最大，满赠（type=3）为独立赠品权益可叠加；应付金额最终兜底不小于 0。
         // 计算运费
         BigDecimal freightAmount = freightService.calculate(shopId, province, goodsAmount);
 
-        // 促销优惠
+        // 促销优惠（价格促销全局取最大一项）
         BigDecimal promotionDiscount = promotionService.calculateDiscount(shopId, goodsAmount);
 
         // 优惠券抵扣（通过 userCouponId 查找关联的 Coupon 模板）
@@ -347,9 +345,20 @@ public class OrderGroupProcessor {
         if (categoryMapper == null || categoryId == null) {
             return true;
         }
-        com.pzhu.mall.modules.product.entity.Category category = categoryMapper.selectById(categoryId);
-        return category == null || (!Integer.valueOf(1).equals(category.getIsDeleted())
-                && Integer.valueOf(1).equals(category.getStatus()));
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        Long cursor = categoryId;
+        while (cursor != null && cursor != 0L && visited.add(cursor)) {
+            com.pzhu.mall.modules.product.entity.Category category = categoryMapper.selectById(cursor);
+            if (category == null) {
+                return true;
+            }
+            if (Integer.valueOf(1).equals(category.getIsDeleted())
+                    || !Integer.valueOf(1).equals(category.getStatus())) {
+                return false;
+            }
+            cursor = category.getParentId();
+        }
+        return true;
     }
 
     /**

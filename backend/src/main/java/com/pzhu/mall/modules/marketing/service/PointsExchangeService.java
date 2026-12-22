@@ -285,9 +285,8 @@ public class PointsExchangeService {
         } else {
             couponId = null;
         }
-        int deltaStock = goods.getStock() - (existing.getStock() != null ? existing.getStock() : 0);
-        // #19：只更新非库存列；库存按本次提交意图的差值原子增减，
-        // 避免整行 updateById 用旧快照覆盖并发兑换已扣减的库存
+        // #19：资料编辑忽略 stock（旧表单快照不再参与库存计算），避免并发兑换后被旧快照加回；
+        // 库存调整统一走 adjustStock 的原子增量入口
         LambdaUpdateWrapper<PointsGoods> uw = new LambdaUpdateWrapper<PointsGoods>()
                 .set(PointsGoods::getName, goods.getName())
                 .set(PointsGoods::getPointsCost, goods.getPointsCost())
@@ -298,11 +297,26 @@ public class PointsExchangeService {
                 .set(PointsGoods::getCouponId, couponId)
                 .eq(PointsGoods::getId, goods.getId())
                 .eq(PointsGoods::getIsDeleted, 0);
-        if (deltaStock != 0) {
-            // 原子差值更新，不低于 0（防止管理员以旧快照下调库存时把并发兑换结果覆盖或扣成负数）
-            uw.setSql("stock = GREATEST(stock + ({0}), 0)", deltaStock);
-        }
         pointsGoodsMapper.update(null, uw);
+    }
+
+    /** #19：库存显式原子增减（正数入库、负数出库），不低于 0。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void adjustStock(Long goodsId, int delta) {
+        if (goodsId == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "商品ID不能为空");
+        }
+        if (delta == 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "库存调整值不能为0");
+        }
+        int updated = pointsGoodsMapper.update(null,
+                new LambdaUpdateWrapper<PointsGoods>()
+                        .setSql("stock = GREATEST(stock + ({0}), 0)", delta)
+                        .eq(PointsGoods::getId, goodsId)
+                        .eq(PointsGoods::getIsDeleted, 0));
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "兑换商品不存在");
+        }
     }
 
     /** 软删除。 */
@@ -329,7 +343,10 @@ public class PointsExchangeService {
         if (g.getPointsCost() == null || g.getPointsCost() <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "所需积分必须大于0");
         }
-        if (g.getStock() == null || g.getStock() < 0) {
+        if (g.getStock() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "库存不能为空");
+        }
+        if (g.getStock() < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "库存不能为负");
         }
         // 审计修复（P1-12）：image / description 长度校验（对应列 VARCHAR(500)，超长直接写库会 500）

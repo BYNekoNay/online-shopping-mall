@@ -243,9 +243,8 @@ public class MerchantProductController {
     @Operation(summary = "发布商品")
     @PostMapping
     public Result<ProductVO> create(@Validated @RequestBody CreateProductDTO dto) {
-        if (idempotencyService != null) idempotencyService.check("product", com.pzhu.mall.security.LoginUserContext.getCurrentUserId());
-        validatePriceScale(dto);
         Long merchantUserId = com.pzhu.mall.security.LoginUserContext.getCurrentUserId();
+        validatePriceScale(dto);
         Long shopId = shopService.getMerchantShopIdOrThrow(merchantUserId);
 
         String normalizedImages = validateAndNormalizeImages(dto);
@@ -278,8 +277,15 @@ public class MerchantProductController {
             applySkuSummaryToProduct(product, dto.getSkus());
         }
 
-        // 使用事务保护创建商品和 SKU
-        product = productService.createWithSkus(product, skuList);
+        // 使用事务保护创建商品和 SKU（#25 N-05：校验完成后占用幂等键，失败释放允许重试）
+        if (idempotencyService != null) idempotencyService.check("product", merchantUserId);
+        boolean ok = false;
+        try {
+            product = productService.createWithSkus(product, skuList);
+            ok = true;
+        } finally {
+            if (!ok && idempotencyService != null) idempotencyService.release("product", merchantUserId);
+        }
 
         return Result.success(productService.toVO(product));
     }

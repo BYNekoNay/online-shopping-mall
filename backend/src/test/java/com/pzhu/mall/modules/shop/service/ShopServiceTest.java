@@ -149,7 +149,7 @@ class ShopServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals(0, vo.getStatus());
         org.junit.jupiter.api.Assertions.assertNull(exist.getRejectReason());
         verify(shopMapper, never()).insert(any());
-        verify(shopMapper).updateById(exist);
+        verify(shopMapper).update(org.mockito.ArgumentMatchers.isNull(), any(LambdaUpdateWrapper.class));
     }
 
     @Test

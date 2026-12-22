@@ -23,8 +23,22 @@
         </div>
       </header>
       <main class="content-body">
+        <!-- #20：冻结商家仅可访问履约相关页面，展示明确横幅 -->
+        <el-alert
+          v-if="!merchantStore.statusError && shopStatus === 3"
+          title="店铺已被冻结：仅可处理存量订单、退款审核与数据统计，不可经营商品或修改店铺资料"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 16px"
+        />
         <!-- #25 D8-06：状态查询失败独立错误态 + 重试，不回退渲染空表 -->
-        <el-alert v-if="merchantStore.statusError" title="店铺状态加载失败，请重试" type="error" :closable="false" style="margin-bottom: 16px">
+        <el-alert
+          v-if="merchantStore.statusError"
+          title="店铺状态加载失败，请重试"
+          type="error"
+          :closable="false"
+          style="margin-bottom: 16px"
+        >
           <el-button size="small" type="primary" :loading="statusLoading" @click="refreshStatus">重试</el-button>
         </el-alert>
         <router-view v-else />
@@ -67,9 +81,11 @@ const menuItems = computed(() => {
   if (shopStatus.value === 0) return [{ index: '/merchant/apply-pending', icon: EditPen, title: '审核中' }]
   if (shopStatus.value === 2) return [{ index: '/merchant/apply', icon: EditPen, title: '重新入驻' }]
   if (shopStatus.value === 3) {
+    // #20：冻结后仍放行履约类路由（订单/售后/统计），经营类菜单不再展示
     return [
-      { index: '/merchant/apply-pending', icon: EditPen, title: '店铺已禁用' },
-      { index: '/merchant/apply', icon: EditPen, title: '重新入驻' }
+      { index: '/merchant/orders', icon: Document, title: '订单管理（履约）' },
+      { index: '/merchant/refunds', icon: RefreshRight, title: '售后处理' },
+      { index: '/merchant/statistics', icon: TrendCharts, title: '数据统计' }
     ]
   }
   if (shopStatus.value === -1) {
@@ -91,8 +107,24 @@ const menuItems = computed(() => {
 
 const redirectMap = {
   0: '/merchant/apply-pending',
-  2: '/merchant/apply',
-  3: '/merchant/apply-pending'
+  2: '/merchant/apply'
+}
+
+const FULFILLMENT_PREFIXES = ['/merchant/orders', '/merchant/refunds', '/merchant/statistics']
+function isFulfillmentPath(path) {
+  return FULFILLMENT_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix + '/'))
+}
+
+function enforceStatusRoute(status) {
+  if (status === 3) {
+    if (!isFulfillmentPath(route.path)) {
+      router.replace('/merchant/orders')
+    }
+    return
+  }
+  if (status !== 1 && status !== -1 && route.path !== redirectMap[status]) {
+    router.replace(redirectMap[status] || '/merchant/apply')
+  }
 }
 
 const statusLoading = ref(false)
@@ -108,11 +140,14 @@ async function refreshStatus() {
 onMounted(async () => {
   // #25 D8-06：直达任意商家子路由均先校验店铺状态（包括已冻结/禁用商家）
   await refreshStatus()
+  if (!merchantStore.statusError) {
+    enforceStatusRoute(shopStatus.value)
+  }
 })
 
 watch(shopStatus, (newStatus) => {
-  if (newStatus !== 1 && newStatus !== -1 && route.path !== redirectMap[newStatus]) {
-    router.replace(redirectMap[newStatus] || '/merchant/apply')
+  if (!merchantStore.statusError) {
+    enforceStatusRoute(newStatus)
   }
 })
 

@@ -14,6 +14,8 @@ public class RecommendVO {
     private String name;
     private String mainImage;
     private BigDecimal price;
+    /** #30 C-3：划线原价，供推荐卡片展示原价角标 */
+    private BigDecimal originalPrice;
     private Double score;
     private Integer algorithmType;
 
@@ -52,6 +54,7 @@ public class RecommendVO {
             vo.setName(p.getName());
             vo.setMainImage(p.getMainImage());
             vo.setPrice(p.getPrice());
+            vo.setOriginalPrice(p.getOriginalPrice());
             vo.setSales(p.getSales());
         }
         vo.setScore(score);
@@ -68,6 +71,8 @@ public class RecommendVO {
     public void setMainImage(String mainImage) { this.mainImage = mainImage; }
     public BigDecimal getPrice() { return price; }
     public void setPrice(BigDecimal price) { this.price = price; }
+    public BigDecimal getOriginalPrice() { return originalPrice; }
+    public void setOriginalPrice(BigDecimal originalPrice) { this.originalPrice = originalPrice; }
     public Double getScore() { return score; }
     public void setScore(Double score) { this.score = score; }
     public Integer getAlgorithmType() { return algorithmType; }
