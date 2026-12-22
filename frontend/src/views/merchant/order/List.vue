@@ -2,7 +2,10 @@
   <div class="merchant-orders">
     <el-card>
       <h3>订单管理</h3>
-      <el-table :data="orders" style="width: 100%; margin-top: 15px">
+      <el-alert v-if="loadError" title="订单加载失败，请重试" type="error" :closable="false" style="margin-top: 12px">
+        <el-button size="small" type="primary" @click="loadOrders">重试</el-button>
+      </el-alert>
+      <el-table v-else v-loading="loading" :data="orders" style="width: 100%; margin-top: 15px">
         <el-table-column prop="orderNo" label="订单号" />
         <el-table-column label="金额" width="120">
           <template #default="{ row }">¥{{ row.payAmount }}</template>
@@ -20,6 +23,7 @@
         </el-table-column>
       </el-table>
 
+      <el-empty v-if="!loading && !loadError && orders.length === 0" description="暂无订单" />
       <el-pagination
         v-if="total > 0"
         v-model:current-page="pageNum"
@@ -131,6 +135,8 @@ import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
 const orders = ref([])
+const loading = ref(false)
+const loadError = ref(false)
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -146,6 +152,8 @@ const currentDetailOrderId = ref(null)
 const logisticsCompanies = ref([])
 
 async function loadOrders() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getMerchantOrders({ pageNum: pageNum.value, pageSize: pageSize.value })
     // 兼容分页对象与旧数组响应，避免接口升级期间白屏
@@ -159,6 +167,9 @@ async function loadOrders() {
   } catch {
     orders.value = []
     total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

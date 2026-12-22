@@ -5,7 +5,7 @@
         <h3>用户管理</h3>
       </div>
       <AppSearchForm :fields="searchFields" @search="handleSearch" @reset="handleReset" />
-      <AppTable :columns="userColumns" :data="users" :pagination="pagination" @page-change="handlePageChange">
+      <AppTable :columns="userColumns" :data="users" :pagination="pagination" :loading="loading" :error="loadError" @retry="load" @page-change="handlePageChange">
         <template #role="{ row }">
           <el-tag>{{ roleMap[row.role] }}</el-tag>
         </template>
@@ -91,6 +91,8 @@ const total = ref(0)
 const roleMap = { 1: '消费者', 2: '商家', 3: '管理员' }
 const filters = ref({ role: null, status: null, keyword: '' })
 const updatingUserId = ref(null)
+const loading = ref(false)
+const loadError = ref(false)
 
 const searchFields = [
   {
@@ -134,6 +136,8 @@ const userColumns = [
 const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageSize.value, total: total.value }))
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getUsers({ ...filters.value, pageNum: pageNum.value, pageSize: pageSize.value })
     users.value = data.records || []
@@ -141,6 +145,9 @@ async function load() {
   } catch {
     users.value = []
     total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

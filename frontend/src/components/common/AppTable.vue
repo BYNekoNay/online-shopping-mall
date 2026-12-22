@@ -1,6 +1,10 @@
 <template>
   <div class="app-table">
-    <el-table :data="data" style="width: 100%; margin-top: 15px">
+    <!-- #25 D8-05：区分 loading / error / empty 三态 -->
+    <el-alert v-if="error" title="数据加载失败，请重试" type="error" :closable="false" style="margin-top: 15px">
+      <el-button size="small" type="primary" @click="$emit('retry')">重试</el-button>
+    </el-alert>
+    <el-table v-else v-loading="loading" :data="data" style="width: 100%; margin-top: 15px">
       <el-table-column
         v-for="col in columns"
         :key="col.prop || col.label"
@@ -14,8 +18,9 @@
         </template>
       </el-table-column>
     </el-table>
+    <el-empty v-if="!loading && !error && data.length === 0" description="暂无数据" />
     <el-pagination
-      v-if="pagination"
+      v-if="pagination && !error"
       :current-page="pagination.currentPage"
       :page-size="pagination.pageSize"
       :total="pagination.total"
@@ -42,10 +47,12 @@
 defineProps({
   columns: { type: Array, default: () => [] },
   data: { type: Array, default: () => [] },
-  pagination: { type: Object, default: null }
+  pagination: { type: Object, default: null },
+  loading: { type: Boolean, default: false },
+  error: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['page-change'])
+const emit = defineEmits(['page-change', 'retry'])
 
 function onPageChange(page) {
   emit('page-change', page)

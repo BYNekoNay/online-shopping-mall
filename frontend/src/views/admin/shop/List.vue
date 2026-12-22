@@ -4,7 +4,7 @@
       <div class="header">
         <h3>商家管理</h3>
       </div>
-      <AppTable :columns="shopColumns" :data="shops" :pagination="pagination" @page-change="handlePageChange">
+      <AppTable :columns="shopColumns" :data="shops" :pagination="pagination" :loading="loading" :error="loadError" @retry="load" @page-change="handlePageChange">
         <template #status="{ row }">
           <el-tag :type="statusType(row.status)">{{ statusMap[row.status] }}</el-tag>
         </template>
@@ -71,6 +71,8 @@ const auditLoading = ref(false)
 const auditingId = ref(null)
 const auditApproved = ref(null)
 const levelSubmitting = ref(false)
+const loading = ref(false)
+const loadError = ref(false)
 
 const shopColumns = [
   { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
@@ -90,6 +92,8 @@ function statusType(s) {
 }
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getShops({ pageNum: pageNum.value, pageSize: pageSize.value })
     shops.value = data.records || data.list || []
@@ -97,6 +101,9 @@ async function load() {
   } catch {
     shops.value = []
     total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

@@ -2,7 +2,10 @@
   <div class="merchant-refunds">
     <el-card>
       <h3>售后处理</h3>
-      <el-table :data="refunds" style="width: 100%; margin-top: 15px">
+      <el-alert v-if="loadError" title="退款申请加载失败，请重试" type="error" :closable="false" style="margin-top: 12px">
+        <el-button size="small" type="primary" @click="loadRefunds">重试</el-button>
+      </el-alert>
+      <el-table v-else v-loading="loading" :data="refunds" style="width: 100%; margin-top: 15px">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="orderNo" label="订单号" min-width="170">
           <template #default="{ row }">{{ row.orderNo || `#${row.orderId}` }}</template>
@@ -57,6 +60,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-empty v-if="!loading && !loadError && refunds.length === 0" description="暂无退款申请" />
 
       <!-- 审计修复（P0-13）：后端返回 PageResult，原实现把分页对象当数组消费导致整页崩溃 -->
       <div class="pagination-wrap">
@@ -127,6 +131,8 @@ import { ElMessage } from 'element-plus'
 import request from '@/api/merchant'
 
 const refunds = ref([])
+const loading = ref(false)
+const loadError = ref(false)
 const auditDialogVisible = ref(false)
 const auditSubmitting = ref(false)
 const currentRefundId = ref(null)
@@ -142,6 +148,8 @@ const total = ref(0)
 const hasPending = computed(() => refunds.value.some((r) => r.status === 0))
 
 async function loadRefunds() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getRefunds({ pageNum: pageNum.value, pageSize: pageSize.value })
     // 兼容分页对象（PageResult）与历史数组响应
@@ -152,7 +160,13 @@ async function loadRefunds() {
       refunds.value = data?.records || []
       total.value = Number(data?.total || 0)
     }
-  } catch {}
+  } catch {
+    refunds.value = []
+    total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
 }
 
 function handleSizeChange(size) {

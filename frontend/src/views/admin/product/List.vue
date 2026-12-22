@@ -6,6 +6,9 @@
         :columns="productColumns"
         :data="products"
         :pagination="{ currentPage: pageNum, pageSize, total }"
+        :loading="loading"
+        :error="loadError"
+        @retry="load"
         @page-change="handlePageChange"
       >
         <template #status="{ row }">
@@ -75,6 +78,8 @@ const auditForm = ref({ approved: true, reason: '' })
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
+const loading = ref(false)
+const loadError = ref(false)
 
 const productColumns = [
   { prop: 'id', label: 'ID', width: 180, showOverflowTooltip: true },
@@ -87,6 +92,8 @@ const productColumns = [
 onMounted(load)
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getProducts({ pageNum: pageNum.value, pageSize: pageSize.value })
     products.value = data?.records || []
@@ -94,6 +101,9 @@ async function load() {
   } catch {
     products.value = []
     total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 
