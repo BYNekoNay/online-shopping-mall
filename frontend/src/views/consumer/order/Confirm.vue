@@ -8,7 +8,13 @@
     <!-- 收货地址选择 -->
     <div class="ecom-card section-card">
       <div class="section-label">收货地址</div>
-      <el-select v-model="selectedAddressId" placeholder="请选择收货地址" style="width: 100%" @change="onAddressChange">
+      <el-select
+        v-if="addresses.length > 0"
+        v-model="selectedAddressId"
+        placeholder="请选择收货地址"
+        style="width: 100%"
+        @change="onAddressChange"
+      >
         <el-option
           v-for="addr in addresses"
           :key="addr.id"
@@ -16,6 +22,11 @@
           :value="addr.id"
         />
       </el-select>
+      <!-- #32：无收货地址时给出明确入口，避免下拉为空无法继续结算 -->
+      <div v-else class="address-empty">
+        <span class="address-empty-tip">暂无收货地址，请先添加收货地址后再提交订单</span>
+        <el-button type="primary" link @click="router.push('/user/addresses')">去添加收货地址</el-button>
+      </div>
     </div>
 
     <!-- 优惠券/积分选择 + 价格明细 -->
@@ -483,6 +494,21 @@ function generateRequestId() {
   margin-bottom: 14px;
   padding-bottom: 10px;
   border-bottom: 1px solid #f6f8fb;
+}
+.address-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fff7ed;
+  border: 1px dashed #fdba74;
+}
+.address-empty-tip {
+  color: #9a3412;
+  font-size: 14px;
 }
 .discount-section {
   display: flex;

@@ -541,6 +541,20 @@ class CouponServiceTest {
     }
 
     @Test
+    void create_nonNumericThreshold_throwsParamError() {
+        // #32：{"threshold":"abc"} 不能 NPE 落成 SYSTEM_BUSY，应返回参数错误
+        Coupon c = coupon("{\"threshold\":\"abc\",\"discount\":10}");
+        c.setName("非法门槛券");
+        c.setType(2);
+        c.setValidFrom(LocalDateTime.now().minusDays(1));
+        c.setValidTo(LocalDateTime.now().plusDays(7));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(c));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        verify(couponMapper, never()).insert(any());
+    }
+
+    @Test
     void create_validCoupon_inserts() {
         Coupon c = coupon("{\"threshold\":100,\"discount\":20}");
         c.setName("测试券");

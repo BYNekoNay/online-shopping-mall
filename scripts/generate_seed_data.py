@@ -680,8 +680,11 @@ def build():
             day_ago = random.randint(0, 2)
             create_expr = ago(days=day_ago, hours=random.randint(1, 20))
         else:
-            day_ago = random.randint(1, 29)
-            create_expr = ago(days=day_ago, hours=random.randint(0, 20))
+            raw_day_ago = random.randint(1, 29)
+            raw_hour = random.randint(0, 20)
+            # #31：已发货订单压到 3 天内，避免 OrderAutoConfirmTask 超 7 天自动确认收货抢跑演示
+            day_ago = min(raw_day_ago, 3) if status == 2 else raw_day_ago
+            create_expr = ago(days=day_ago, hours=raw_hour)
 
         order_id += 1
         goods = 0.0
@@ -777,13 +780,15 @@ def build():
             used_coupon_rows.append((uid, order_id, coupon_cid, coupon_discount,
                                      pay_expr, ago(days=day_ago + 7)))
 
+        # #31：已完成订单回填 complete_time（支付后至少 1 天，且不晚于当前时间）
+        complete_expr = ago(days=max(day_ago - 1, 0)) if status == 4 else None
         orders.append({
             'id': order_id, 'order_no': order_no, 'user_id': uid, 'shop_id': shop_id,
             'total': total, 'freight': freight, 'discount': discount,
             'promo': promo_discount, 'coupon': coupon_discount, 'points': points_deduct,
             'pay_amount': pay_amount, 'status': status, 'snapshot': snapshot,
             'pay_type': pay_type, 'pay_time': pay_expr, 'remark': '',
-            'create': create_expr, 'day_ago': day_ago,
+            'create': create_expr, 'complete': complete_expr, 'day_ago': day_ago,
         })
         order_items.extend(items)
 
@@ -800,6 +805,7 @@ def build():
                 pr_id += 1
                 points_records.append({
                     'id': pr_id, 'user_id': uid, 'change': earn_points,
+                    'actual': earn_points,
                     'type': 1, 'order_id': order_id, 'create': pay_expr,
                 })
 
@@ -818,15 +824,22 @@ def build():
 
         if status in (6, 7):
             refund_id += 1
+            # #31：保留原 RNG 调用次数与范围，再将废弃状态 3 映射为 2，避免打乱后续行为/评估数据
+            prev_choice = random.choice([2, 3, 4])
+            prev_status = 2 if prev_choice == 3 else prev_choice
+            # #31：待审核退款改为 NOW()-2h，避免 RefundTimeoutTask 72h 超时自动拒绝；
+            # 已审核通过的退款单保持在支付后 1 天左右
+            refund_create = ago(hours=2) if status == 6 else ago(days=max(day_ago - 1, 0), hours=2)
             refunds.append({
                 'id': refund_id, 'order_id': order_id, 'order_item_id': None, 'type': 2,
                 'reason': '商品与预期不符，申请退货退款', 'amount': pay_amount,
                 # #21：废弃 status=3 双口径，已退款订单的退款单统一用 status=1（审核通过）
                 'status': 0 if status == 6 else 1,
                 'handle': None if status == 6 else '审核通过，款项已原路退回',
-                'create': ago(days=day_ago, hours=2),
+                'create': refund_create,
                 # 第6批 P1-17：对齐 V4 的 refund.prev_order_status（申请退款前的订单状态快照）
-                'prev_status': random.choice([2, 3, 4]),
+                # #31：仅允许合法履约状态 1/2/4，兼容 RefundService.resolvePrevOrderStatus
+                'prev_status': prev_status,
             })
 
         # 审计修复（P1-16①）：仅"已退款(status=7)"才产生积分扣回流水，且 type 统一为 3（扣回）。
@@ -837,6 +850,7 @@ def build():
                 pr_id += 1
                 points_records.append({
                     'id': pr_id, 'user_id': uid, 'change': -earn_points,
+                    'actual': -earn_points,
                     'type': 3, 'order_id': order_id, 'create': ago(days=day_ago, hours=3),
                 })
 
@@ -1183,6 +1197,18 @@ def build():
     for r in refunds:
         if r['status'] not in (0, 1, 2):
             reconcile_problems.append('refund %d 使用废弃 status=%d' % (r['id'], r['status']))
+        if r['prev_status'] not in (1, 2, 4):
+            reconcile_problems.append('refund %d prev_order_status=%d 非合法履约状态' % (r['id'], r['prev_status']))
+        if r['status'] == 0 and r['create'] != ago(hours=2):
+            reconcile_problems.append('refund %d 待审核退款创建时间过旧，会被超时任务自动拒绝' % r['id'])
+    for o in orders:
+        if o['status'] == 2 and o['day_ago'] > 3:
+            reconcile_problems.append('order %d 已发货超过 3 天，有被自动确认收货风险' % o['id'])
+        if o['status'] == 4 and not o['complete']:
+            reconcile_problems.append('order %d 已完成但缺少 complete_time' % o['id'])
+    for pr in points_records:
+        if pr['actual'] != pr['change']:
+            reconcile_problems.append('points_record %d actual_deduct != change_amount' % pr['id'])
     used_uc_bindings = {(u[1], u[2], u[5]) for u in user_coupons if u[3] == 1}
     for uid, oid, cid, c_discount, use_expr, create_expr in used_coupon_rows:
         if (uid, cid, oid) not in used_uc_bindings:
@@ -1289,13 +1315,14 @@ def build():
     w('-- 9. 订单（status 0~7 全覆盖；待付款订单 create_time=NOW() 避免被超时任务回收）')
     w('INSERT INTO `orders` (`id`, `order_no`, `user_id`, `shop_id`, `total_amount`, `freight_amount`,')
     w('  `discount_amount`, `promotion_discount_amount`, `coupon_discount_amount`, `points_deduct_amount`,')
-    w('  `pay_amount`, `status`, `address_snapshot`, `pay_type`, `pay_time`, `remark`, `create_time`) VALUES')
-    w(',\n'.join('  (%d, %s, %d, %d, %s, %s, %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s)'
+    w('  `pay_amount`, `status`, `address_snapshot`, `pay_type`, `pay_time`, `remark`, `create_time`, `complete_time`) VALUES')
+    w(',\n'.join('  (%d, %s, %d, %d, %s, %s, %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s, %s)'
                  % (o['id'], q(o['order_no']), o['user_id'], o['shop_id'], money(o['total']),
                     money(o['freight']), money(o['discount']), money(o['promo']), money(o['coupon']),
                     money(o['points']), money(o['pay_amount']), o['status'], q(o['snapshot']),
                     'NULL' if o['pay_type'] is None else str(o['pay_type']),
-                    'NULL' if o['pay_time'] is None else o['pay_time'], q(o['remark']), o['create'])
+                    'NULL' if o['pay_time'] is None else o['pay_time'], q(o['remark']), o['create'],
+                    'NULL' if o['complete'] is None else o['complete'])
                  for o in orders) + ';')
     w('')
 
@@ -1343,10 +1370,10 @@ def build():
     w('')
 
     # 积分
-    w('-- 15. 积分流水')
-    w('INSERT INTO `points_record` (`id`, `user_id`, `change_amount`, `type`, `related_order_id`, `create_time`) VALUES')
-    w(',\n'.join('  (%d, %d, %d, %d, %d, %s)'
-                 % (p['id'], p['user_id'], p['change'], p['type'], p['order_id'], p['create'])
+    w('-- 15. 积分流水（actual_deduct 与实际入账/扣回金额一致）')
+    w('INSERT INTO `points_record` (`id`, `user_id`, `change_amount`, `actual_deduct`, `type`, `related_order_id`, `create_time`) VALUES')
+    w(',\n'.join('  (%d, %d, %d, %d, %d, %d, %s)'
+                 % (p['id'], p['user_id'], p['change'], p['actual'], p['type'], p['order_id'], p['create'])
                  for p in points_records) + ';')
     w('')
 

@@ -44,7 +44,8 @@
         >
           <el-button size="small" type="primary" :loading="statusLoading" @click="refreshStatus">重试</el-button>
         </el-alert>
-        <router-view v-else />
+        <router-view v-else-if="statusReady" />
+        <div v-else class="status-loading">加载中...</div>
       </main>
     </div>
     <!-- #30 M-1：小屏侧边栏抽屉 -->
@@ -146,12 +147,15 @@ function enforceStatusRoute(status) {
 }
 
 const statusLoading = ref(false)
+// #32：店铺状态返回前不挂载子路由，避免冻结商家先闪经营页再被重定向
+const statusReady = ref(false)
 async function refreshStatus() {
   statusLoading.value = true
   try {
     await merchantStore.fetchApplyStatus()
   } finally {
     statusLoading.value = false
+    statusReady.value = true
   }
 }
 

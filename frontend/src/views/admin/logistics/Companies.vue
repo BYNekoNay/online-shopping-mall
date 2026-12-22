@@ -5,7 +5,7 @@
         <h3>物流公司管理</h3>
         <el-button type="primary" @click="openCreate">新增公司</el-button>
       </div>
-      <AppTable :columns="companyColumns" :data="companies">
+      <AppTable :columns="companyColumns" :data="companies" :loading="loading" :error="loadError" @retry="load">
         <template #status="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
         </template>
@@ -60,6 +60,8 @@ import {
 } from '@/api/admin'
 
 const companies = ref([])
+const loading = ref(false)
+const loadError = ref(false)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
 const saving = ref(false)
@@ -75,10 +77,16 @@ const companyColumns = [
 ]
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
-    companies.value = (await getLogisticsCompanies()) || []
+    const data = await getLogisticsCompanies()
+    companies.value = Array.isArray(data) ? data : data?.records || data?.list || []
   } catch {
     companies.value = []
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

@@ -1,7 +1,7 @@
 <template>
   <div class="order-detail">
     <div v-if="loadFailed" class="loading">
-      <el-empty description="订单加载失败或订单不存在">
+      <el-empty :description="loadFailedText">
         <el-button type="primary" @click="loadOrder">重新加载</el-button>
       </el-empty>
     </div>
@@ -307,6 +307,8 @@ function handleImgError(event) {
 
 let orderLoadSeq = 0
 const loadFailed = ref(false)
+// #32 D8-03：区分订单不存在（40005）与网络/服务异常
+const loadFailedText = ref('订单加载失败，请稍后重试')
 async function loadOrder() {
   const seq = ++orderLoadSeq
   loadFailed.value = false
@@ -315,11 +317,14 @@ async function loadOrder() {
     if (seq !== orderLoadSeq) return
     order.value = data || {}
     loadFailed.value = !order.value.orderId
+    loadFailedText.value = '订单不存在或无权查看'
     loadReviewedState()
-  } catch {
+  } catch (err) {
     if (seq === orderLoadSeq) {
       order.value = {}
       loadFailed.value = true
+      const code = err?.businessCode ?? err?.code
+      loadFailedText.value = code === 40005 ? '订单不存在或无权查看' : '订单加载失败，请稍后重试'
     }
   }
 }

@@ -12,7 +12,7 @@
   * 评分矩阵：同一用户-商品对多条行为累加，再按"每用户最大值"归一化（normalize）
   * UserCF：倒排索引 + 余弦相似度，取 Top-K 近邻（默认 K=20）
   * ItemCF：倒排索引 + 余弦相似度，取 Top-M 相似商品（默认 M=10）
-  * 混合：UserCF/ItemCF 分数各自 min-max 归一化后按动态 α 加权
+  * 混合：UserCF/ItemCF 分数各自按最大值归一化（score / max，与线上一致）后按动态 α 加权
           （行为商品数 ≥ T_HIGH=20 → α=0.6，否则 α=0.4）
   * 冷启动：行为商品数 < T_LOW=5 → ItemCF + 热门补位
   * 热门：hot = 0.7 × 归一化销量 + 0.3 × 归一化交互用户数
@@ -377,19 +377,22 @@ def itemcf_scores(uid, matrix, item_sim, m=ITEMCF_M):
 
 
 def normalize_scores(scores):
-    """min-max 归一化到 [0,1]；全部相等时返回 0.5。"""
+    """按最大值归一化到 (0,1]：score / max，与线上 RecommendCalculateService.normalizeScores 一致。
+    全部值 ≤ 0 或非有限数时返回 0.5，避免除零或 NaN 扩散。"""
     if not scores:
         return {}
-    vals = list(scores.values())
-    mn, mx = min(vals), max(vals)
-    rng = mx - mn
-    if rng == 0:
+    finite = [v for v in scores.values() if v is not None and math.isfinite(v)]
+    mx = max(finite, default=0.0)
+    if mx <= 0 or not math.isfinite(mx):
         return {pid: 0.5 for pid in scores}
-    return {pid: (v - mn) / rng for pid, v in scores.items()}
+    return {
+        pid: max(v if v is not None and math.isfinite(v) else 0.0, 0.0) / mx
+        for pid, v in scores.items()
+    }
 
 
 def hybrid_scores(uid, matrix, user_sim, item_sim, k=USERCF_K, m=ITEMCF_M):
-    """动态 α 混合：alpha×UserCF + (1-alpha)×ItemCF（各自 min-max 归一化后）。"""
+    """动态 α 混合：alpha×UserCF + (1-alpha)×ItemCF（各自按最大值归一化后）。"""
     ur = matrix.get(uid, {})
     ucf = normalize_scores(usercf_scores(uid, matrix, user_sim, k))
     icf = normalize_scores(itemcf_scores(uid, matrix, item_sim, m))

@@ -51,12 +51,14 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
+import { useMerchantStore } from '@/store/merchant'
 import { rules as formRules, validateForm } from '@/utils/useFormValidate'
 import request from '@/utils/request'
 
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
+const merchantStore = useMerchantStore()
 const formRef = ref(null)
 const loading = ref(false)
 const form = ref({ username: '', password: '' })
@@ -91,7 +93,16 @@ async function handleLogin() {
     const role = Number(data.role)
     let fallback = '/'
     if (role === 3) fallback = '/admin/dashboard'
-    else if (role === 2) fallback = '/merchant/products'
+    else if (role === 2) {
+      fallback = '/merchant/products'
+      // #32：登录阶段预取店铺状态，冻结商家直接落履约订单页，不先闪经营页
+      if (await merchantStore.fetchApplyStatus()) {
+        const status = Number(merchantStore.shopStatus)
+        if (status === 3) fallback = '/merchant/orders'
+        else if (status === 0) fallback = '/merchant/apply-pending'
+        else if (status === 2) fallback = '/merchant/apply'
+      }
+    }
     // 审计修复（P2）：校验 redirect 为站内已注册路径且角色权限匹配，否则回退角色默认首页
     // （原实现直接 router.push(route.query.redirect)：外部 URL / 越权路径会被带去 403 或空白页）
     let target = fallback
@@ -117,6 +128,14 @@ async function handleLogin() {
       } catch {
         // resolve 失败（非法路径）→ 回退默认首页
       }
+    }
+    // #32：冻结商家即便带经营页 redirect，也直接落到履约订单页
+    if (
+      role === 2 &&
+      merchantStore.shopStatus === 3 &&
+      !/^\/merchant\/(orders|refunds|statistics)(\/|$)/.test(target)
+    ) {
+      target = '/merchant/orders'
     }
     router.push(target)
   } catch {

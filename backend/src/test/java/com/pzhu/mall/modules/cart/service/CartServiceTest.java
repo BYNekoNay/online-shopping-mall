@@ -7,8 +7,10 @@ import com.pzhu.mall.common.exception.BusinessException;
 import com.pzhu.mall.modules.cart.entity.Cart;
 import com.pzhu.mall.modules.cart.mapper.CartMapper;
 import com.pzhu.mall.modules.cart.vo.CartVO;
+import com.pzhu.mall.modules.product.entity.Category;
 import com.pzhu.mall.modules.product.entity.Product;
 import com.pzhu.mall.modules.product.entity.Sku;
+import com.pzhu.mall.modules.product.mapper.CategoryMapper;
 import com.pzhu.mall.modules.product.mapper.ProductMapper;
 import com.pzhu.mall.modules.product.mapper.SkuMapper;
 import com.pzhu.mall.security.LoginUserContext;
@@ -639,6 +641,33 @@ class CartServiceTest {
         assertEquals(0, v3.getSelected());
     }
 
+    @Test
+    void listVO_parentCategoryDisabled_marksUnavailable() {
+        // #32：直属分类启用但父级分类禁用时，购物车行同样标记失效
+        Cart c = new Cart();
+        c.setId(1L);
+        c.setProductId(10L);
+        c.setQuantity(1);
+        c.setSelected(1);
+        when(cartMapper.selectList(any())).thenReturn(Collections.singletonList(c));
+
+        Product p = onlineProduct(10L, 50);
+        p.setCategoryId(100L);
+        when(productMapper.selectBatchIdsIncludeDeleted(any())).thenReturn(Collections.singletonList(p));
+
+        CategoryMapper categoryMapper = mock(CategoryMapper.class);
+        Category child = category(100L, 10L, 1);
+        Category root = category(10L, 0L, 0);
+        when(categoryMapper.selectBatchIds(any())).thenReturn(Arrays.asList(child), Arrays.asList(root));
+        inject(service, "categoryMapper", categoryMapper);
+
+        List<CartVO> vos = service.listVO();
+
+        assertEquals(1, vos.size());
+        assertEquals(Boolean.FALSE, vos.get(0).getAvailable());
+        assertEquals("商品分类已下架", vos.get(0).getAvailableReason());
+    }
+
     // ==================== selectAll（D-4 全选/反选） ====================
 
     @Test
@@ -690,6 +719,15 @@ class CartServiceTest {
         p.setStock(stock);
         p.setIsDeleted(0);
         return p;
+    }
+
+    private static Category category(Long id, Long parentId, int status) {
+        Category c = new Category();
+        c.setId(id);
+        c.setParentId(parentId);
+        c.setStatus(status);
+        c.setIsDeleted(0);
+        return c;
     }
 
     private static Cart cartRow(Long id, Long productId, Long skuId, int quantity) {

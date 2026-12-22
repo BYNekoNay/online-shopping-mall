@@ -573,8 +573,8 @@ public class CouponService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "优惠规则必须包含门槛 threshold");
         }
         BigDecimal threshold = ruleNumber(ruleNode.get("threshold"));
-        // #25 L-9：营销规则金额/折扣率统一最多两位小数
-        if (threshold.compareTo(BigDecimal.ZERO) < 0) {
+        // #32：threshold 非数字/null 时 ruleNumber 返回 null，必须显式拒绝，避免后续 compareTo NPE
+        if (threshold == null || threshold.compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "门槛 threshold 必须为非负数字");
         }
         requireMaxTwoDecimals(threshold, "门槛 threshold");

@@ -4,7 +4,15 @@
       <div class="header">
         <h3>操作日志</h3>
       </div>
-      <AppTable :columns="logColumns" :data="logs" :pagination="pagination" @page-change="handlePageChange">
+      <AppTable
+        :columns="logColumns"
+        :data="logs"
+        :pagination="pagination"
+        :loading="loading"
+        :error="loadError"
+        @retry="load"
+        @page-change="handlePageChange"
+      >
         <template #operatorRole="{ row }">
           <el-tag>{{ roleMap[row.operatorRole] ?? row.operatorRole ?? '-' }}</el-tag>
         </template>
@@ -19,6 +27,8 @@ import AppTable from '@/components/common/AppTable.vue'
 import request from '@/api/admin'
 
 const logs = ref([])
+const loading = ref(false)
+const loadError = ref(false)
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -36,16 +46,22 @@ const logColumns = [
 const pagination = computed(() => ({ currentPage: pageNum.value, pageSize: pageSize.value, total: total.value }))
 
 async function load() {
+  loading.value = true
+  loadError.value = false
   try {
     const data = await request.getLogs({ pageNum: pageNum.value, pageSize: pageSize.value })
     // 第9批 P2：records/list 空值与总数字符串兜底
     if (Array.isArray(data?.records)) logs.value = data.records
     else if (Array.isArray(data?.list)) logs.value = data.list
+    else if (Array.isArray(data)) logs.value = data
     else logs.value = []
     total.value = Number(data?.total ?? 0) || 0
   } catch {
     logs.value = []
     total.value = 0
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 

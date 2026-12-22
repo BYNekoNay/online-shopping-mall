@@ -597,3 +597,18 @@ body {
   max-width: 100%;
   overflow-x: hidden;
 }
+
+/* #32：移动端固定宽弹窗（480/500/560/700px 等）统一收敛到视口内，避免横向溢出 */
+@media (max-width: 640px) {
+  .el-dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    margin-top: 8vh !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+  .el-message-box {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+}

@@ -115,20 +115,12 @@ public class CartService {
                 }
             }
 
-            // #23：批量加载商品分类，分类禁用/删除时购物车行标记失效
+            // #23/#32：批量加载商品分类及父级链，自身或任一父级禁用/删除时购物车行标记失效
             Set<Long> categoryIds = products.stream()
                     .map(Product::getCategoryId)
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
-            Map<Long, com.pzhu.mall.modules.product.entity.Category> categoryMap = new HashMap<>();
-            if (!categoryIds.isEmpty() && categoryMapper != null) {
-                List<com.pzhu.mall.modules.product.entity.Category> categories = categoryMapper.selectBatchIds(categoryIds);
-                if (categories != null) {
-                    for (com.pzhu.mall.modules.product.entity.Category c : categories) {
-                        categoryMap.put(c.getId(), c);
-                    }
-                }
-            }
+            Map<Long, com.pzhu.mall.modules.product.entity.Category> categoryMap = loadCategoryChain(categoryIds);
 
         List<CartVO> voList = new ArrayList<>();
         for (Cart item : items) {
@@ -182,11 +174,8 @@ public class CartService {
                     reason = "店铺已冻结或停业";
                 }
             }
-            if (available && product.getCategoryId() != null && !categoryMap.isEmpty()) {
-                com.pzhu.mall.modules.product.entity.Category category = categoryMap.get(product.getCategoryId());
-                if (category == null
-                        || (category.getIsDeleted() != null && category.getIsDeleted() == 1)
-                        || !Integer.valueOf(1).equals(category.getStatus())) {
+            if (available && product.getCategoryId() != null && categoryMapper != null) {
+                if (!isCategoryChainEnabled(product.getCategoryId(), categoryMap)) {
                     available = false;
                     reason = "商品分类已下架";
                 }
@@ -220,6 +209,54 @@ public class CartService {
         return voList;
     }
 
+    /** #32：批量加载分类及其全部祖先分类（防环，缺失父级跳过）。 */
+    private Map<Long, com.pzhu.mall.modules.product.entity.Category> loadCategoryChain(Set<Long> categoryIds) {
+        Map<Long, com.pzhu.mall.modules.product.entity.Category> map = new HashMap<>();
+        if (categoryMapper == null || categoryIds == null || categoryIds.isEmpty()) {
+            return map;
+        }
+        Set<Long> pending = new HashSet<>(categoryIds);
+        while (!pending.isEmpty()) {
+            List<com.pzhu.mall.modules.product.entity.Category> batch = categoryMapper.selectBatchIds(pending);
+            pending = new HashSet<>();
+            if (batch == null) {
+                break;
+            }
+            for (com.pzhu.mall.modules.product.entity.Category c : batch) {
+                if (c == null || c.getId() == null) {
+                    continue;
+                }
+                map.putIfAbsent(c.getId(), c);
+                Long parentId = c.getParentId();
+                if (parentId != null && parentId != 0L && !map.containsKey(parentId)) {
+                    pending.add(parentId);
+                }
+            }
+        }
+        return map;
+    }
+
+    /** #32：分类自身及所有父级均未删除且启用；直属分类缺失视为失效。 */
+    private boolean isCategoryChainEnabled(Long categoryId,
+            Map<Long, com.pzhu.mall.modules.product.entity.Category> categoryMap) {
+        Set<Long> visited = new HashSet<>();
+        Long cursor = categoryId;
+        boolean direct = true;
+        while (cursor != null && cursor != 0L && visited.add(cursor)) {
+            com.pzhu.mall.modules.product.entity.Category category = categoryMap.get(cursor);
+            if (category == null) {
+                return !direct;
+            }
+            direct = false;
+            if ((category.getIsDeleted() != null && category.getIsDeleted() == 1)
+                    || !Integer.valueOf(1).equals(category.getStatus())) {
+                return false;
+            }
+            cursor = category.getParentId();
+        }
+        return true;
+    }
+
     /**
      * 添加到购物车（已存在时原子累加数量）。
      */
@@ -239,6 +276,12 @@ public class CartService {
         }
         if (ProductStatus.of(product.getStatus()) != ProductStatus.ONLINE) {
             throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER);
+        }
+        // #32：加购同样校验分类自身及父级链，禁用/已删除分类下商品禁止加购
+        if (product.getCategoryId() != null && categoryMapper != null
+                && !isCategoryChainEnabled(product.getCategoryId(),
+                        loadCategoryChain(Collections.singleton(product.getCategoryId())))) {
+            throw new BusinessException(ErrorCode.PRODUCT_OFFLINE_ORDER, "该商品所属分类已停用");
         }
         int stock;
         if (cart.getSkuId() != null) {
